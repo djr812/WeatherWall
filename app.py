@@ -139,6 +139,10 @@ WMO_WEATHER_MAP = {
 AQ_CO2_COL = "co2"
 AQ_PM10_COL = "pm10_0"
 
+RAIN_CACHE_TTL = int(os.getenv("RAIN_CACHE_TTL", "300"))
+RAIN_CACHE_FILE = Path("/tmp/weatherwall_rain_cache.json")
+RAIN_DAY_THRESHOLD_MM = float(os.getenv("RAIN_DAY_THRESHOLD_MM", "0.2"))
+
 LIGHTNING_DIST_COL = "lightning_distance"
 LIGHTNING_COUNT_COL = "lightning_strike_count"
 
@@ -154,6 +158,20 @@ AUSTRALIAN_CAPITALS = [
 ]
 
 app = FastAPI(title="Weather Wall API")
+
+
+def _rain_to_mm_exact(val, us_units: int) -> float:
+    if val is None:
+        return 0.0
+    v = float(val)
+    if us_units == 1:      # US (inches)
+        return v * 25.4
+    if us_units == 16:     # METRIC (cm)
+        return v * 10.0
+    return v               # METRICWX (mm)
+
+def _fmt_day(d) -> str:
+    return d.strftime("%d %b %Y").lstrip("0")
 
 def _is_relevant_bom_warning(title: str) -> bool:
     t = title.lower()
@@ -1315,6 +1333,178 @@ async def get_bom_warnings(
             for w in filtered
         ],
     }
+
+@app.get("/api/rainfall")
+def get_rainfall_summary():
+    now_local = datetime.now(TIMEZONE)
+    now_epoch = time.time()
+    today_date = now_local.date()
+    today_iso = today_date.isoformat()
+
+    if RAIN_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(RAIN_CACHE_FILE.read_text(encoding="utf-8"))
+            if (
+                cached.get("date_iso") == today_iso
+                and now_epoch - cached.get("fetched_epoch", 0) < RAIN_CACHE_TTL
+            ):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            unit_row = _safe_one(cur, "SELECT usUnits FROM archive ORDER BY dateTime DESC LIMIT 1")
+            if not unit_row:
+                raise HTTPException(status_code=404, detail="No WeeWX records found")
+            units = unit_row["usUnits"]
+
+            cur.execute("""
+                SELECT dateTime, sum
+                FROM archive_day_rain
+                WHERE sum IS NOT NULL
+                ORDER BY dateTime ASC
+            """)
+            rows = cur.fetchall() or []
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    # Map each local calendar day to its exact rainfall in mm
+    day_map = {}
+    for row in rows:
+        d = datetime.fromtimestamp(int(row["dateTime"]), tz=TIMEZONE).date()
+        mm = _rain_to_mm_exact(row["sum"], units)
+        day_map[d] = day_map.get(d, 0.0) + mm
+
+    today_mm = day_map.get(today_date, 0.0)
+    seven_day_start = today_date - timedelta(days=6)
+    month_start = today_date.replace(day=1)
+    year_start = today_date.replace(month=1, day=1)
+
+    last_7d_mm = 0.0
+    last_7d_wet = 0
+    mtd_mm = 0.0
+    mtd_wet = 0
+    ytd_mm = 0.0
+    ytd_wet = 0
+    last_rain_date = None
+    last_rain_mm = 0.0
+
+    for d, mm in sorted(day_map.items()):
+        is_wet = mm >= RAIN_DAY_THRESHOLD_MM
+        if is_wet and d <= today_date:
+            last_rain_date = d
+            last_rain_mm = mm
+        if seven_day_start <= d <= today_date:
+            last_7d_mm += mm
+            if is_wet:
+                last_7d_wet += 1
+        if month_start <= d <= today_date:
+            mtd_mm += mm
+            if is_wet:
+                mtd_wet += 1
+        if year_start <= d <= today_date:
+            ytd_mm += mm
+            if is_wet:
+                ytd_wet += 1
+
+    # Current consecutive dry or wet streak ending today
+    streak_type = "wet" if today_mm >= RAIN_DAY_THRESHOLD_MM else "dry"
+    streak_days = 0
+    streak_start = today_date
+    cursor = today_date
+
+    while True:
+        if cursor == today_date:
+            mm = today_mm
+        elif cursor in day_map:
+            mm = day_map[cursor]
+        else:
+            break
+
+        is_wet = mm >= RAIN_DAY_THRESHOLD_MM
+        if (streak_type == "wet" and is_wet) or (streak_type == "dry" and not is_wet):
+            streak_days += 1
+            streak_start = cursor
+            cursor -= timedelta(days=1)
+        else:
+            break
+
+    # All-time longest dry and wet streaks (strictly consecutive recorded days)
+    scan_map = dict(day_map)
+    if today_date not in scan_map:
+        scan_map[today_date] = today_mm
+
+    longest_dry = {"days": 0, "start": None, "end": None}
+    longest_wet = {"days": 0, "start": None, "end": None}
+
+    prev_date = None
+    run_type = None
+    run_len = 0
+    run_start = None
+
+    for d in sorted(scan_map.keys()):
+        if d > today_date:
+            continue
+        day_type = "wet" if scan_map[d] >= RAIN_DAY_THRESHOLD_MM else "dry"
+        if prev_date is not None and (d - prev_date).days == 1 and day_type == run_type:
+            run_len += 1
+        else:
+            run_type = day_type
+            run_len = 1
+            run_start = d
+
+        target = longest_wet if run_type == "wet" else longest_dry
+        if run_len >= target["days"]:
+            target["days"] = run_len
+            target["start"] = _fmt_day(run_start)
+            target["end"] = _fmt_day(d)
+
+        prev_date = d
+
+    last_rain_payload = None
+    if last_rain_date is not None:
+        last_rain_payload = {
+            "mm": round(last_rain_mm, 1),
+            "date": _fmt_day(last_rain_date),
+            "days_ago": max(0, (today_date - last_rain_date).days),
+        }
+
+    payload = {
+        "date_iso": today_iso,
+        "fetched_epoch": now_epoch,
+        "threshold_mm": RAIN_DAY_THRESHOLD_MM,
+        "totals": {
+            "today_mm": round(today_mm, 1),
+            "last_7d_mm": round(last_7d_mm, 1),
+            "last_7d_wet_days": last_7d_wet,
+            "mtd_mm": round(mtd_mm, 1),
+            "mtd_wet_days": mtd_wet,
+            "mtd_label": now_local.strftime("%B"),
+            "ytd_mm": round(ytd_mm, 1),
+            "ytd_wet_days": ytd_wet,
+            "ytd_label": now_local.strftime("%Y"),
+        },
+        "current_streak": {
+            "type": streak_type,
+            "days": streak_days,
+            "since": _fmt_day(streak_start),
+        },
+        "last_rain": last_rain_payload,
+        "records": {
+            "longest_dry": longest_dry,
+            "longest_wet": longest_wet,
+        },
+    }
+
+    try:
+        RAIN_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
 
 FAVICON_PATH = Path(__file__).resolve().parent / "static" / "favicon.svg"
 

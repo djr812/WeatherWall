@@ -672,6 +672,109 @@ function renderRecords(data) {
   });
 }
 
+function pluralDay(n) {
+  return n === 1 ? "1 day" : `${n} days`;
+}
+
+function renderRainfall(data) {
+  const t = data?.totals;
+  if (!t) return;
+
+  const threshold = data.threshold_mm ?? 0.2;
+  setText("rain-summary-meta", `Rain day threshold: ≥ ${threshold} mm`);
+
+  setText("rain-sum-today", `${Number(t.today_mm).toFixed(1)} mm`);
+  setText(
+    "rain-sum-today-sub",
+    t.today_mm >= threshold ? "Wet day recorded" : "Dry so far today"
+  );
+
+  setText("rain-sum-7d", `${Number(t.last_7d_mm).toFixed(1)} mm`);
+  setText(
+    "rain-sum-7d-sub",
+    `${t.last_7d_wet_days} wet ${t.last_7d_wet_days === 1 ? "day" : "days"} in past 7`
+  );
+
+  setText("rain-sum-mtd-label", t.mtd_label ? `${t.mtd_label} (MTD)` : "This Month");
+  setText("rain-sum-mtd", `${Number(t.mtd_mm).toFixed(1)} mm`);
+  setText(
+    "rain-sum-mtd-sub",
+    `${t.mtd_wet_days} wet ${t.mtd_wet_days === 1 ? "day" : "days"} this month`
+  );
+
+  setText("rain-sum-ytd-label", t.ytd_label ? `${t.ytd_label} (YTD)` : "Year to Date");
+  setText("rain-sum-ytd", `${Number(t.ytd_mm).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mm`);
+  setText(
+    "rain-sum-ytd-sub",
+    `${t.ytd_wet_days} wet ${t.ytd_wet_days === 1 ? "day" : "days"} this year`
+  );
+
+  // Current streak tile
+  const streak = data.current_streak;
+  const streakTile = document.getElementById("rain-current-streak-tile");
+  if (streak && streakTile) {
+    const isDry = streak.type === "dry";
+    streakTile.classList.toggle("is-dry", isDry);
+    streakTile.classList.toggle("is-wet", !isDry);
+
+    const dayLabel = streak.days === 1 ? "Day" : "Days";
+    setText(
+      "rain-current-streak",
+      `${streak.days} ${isDry ? "Dry" : "Wet"} ${dayLabel}`
+    );
+
+    if (isDry && streak.days === 1 && data.last_rain?.days_ago === 1) {
+      setText("rain-current-streak-sub", "Dry today · Last rain yesterday");
+    } else {
+      setText("rain-current-streak-sub", `Consecutive since ${streak.since}`);
+    }
+  }
+
+  // Last measurable rain tile
+  const last = data.last_rain;
+  if (last) {
+    setText("rain-last-val", `${Number(last.mm).toFixed(1)} mm`);
+    let agoText = `${last.days_ago} days ago`;
+    if (last.days_ago === 0) agoText = "Today";
+    else if (last.days_ago === 1) agoText = "Yesterday";
+    setText("rain-last-sub", `${last.date} (${agoText})`);
+  } else {
+    setText("rain-last-val", "--");
+    setText("rain-last-sub", "No measurable rain recorded");
+  }
+
+  // All-time longest streaks
+  const dryRec = data.records?.longest_dry;
+  if (dryRec && dryRec.days > 0) {
+    setText("rain-longest-dry", pluralDay(dryRec.days));
+    setText("rain-longest-dry-dates", `(${dryRec.start} – ${dryRec.end})`);
+  } else {
+    setText("rain-longest-dry", "--");
+    setText("rain-longest-dry-dates", "");
+  }
+
+  const wetRec = data.records?.longest_wet;
+  if (wetRec && wetRec.days > 0) {
+    setText("rain-longest-wet", pluralDay(wetRec.days));
+    setText("rain-longest-wet-dates", `(${wetRec.start} – ${wetRec.end})`);
+  } else {
+    setText("rain-longest-wet", "--");
+    setText("rain-longest-wet-dates", "");
+  }
+}
+
+async function fetchRainfall() {
+  try {
+    const res = await fetch("/api/rainfall", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderRainfall(data);
+  } catch (err) {
+    console.error("Rainfall summary fetch failed:", err);
+    setText("rain-summary-meta", "Unavailable");
+  }
+}
+
 async function fetchRecords(period = activeRecordsPeriod, force = false) {
   const cached = recordsCache[period];
   const isFresh = cached && (Date.now() - cached.fetchedAt) < RECORDS_TTL_MS;
@@ -1190,6 +1293,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchCapitals();
   fetchForecast();
   fetchWarnings();
+  fetchRainfall();
 
   setInterval(fetchWeather, 60 * 1000);
   setInterval(refreshCam, 5 * 60 * 1000);
@@ -1199,4 +1303,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(updateSunCountdown, 30 * 1000);
   setInterval(fetchForecast, 30 * 60 * 1000);
   setInterval(fetchWarnings, 10 * 60 * 1000);
+  setInterval(fetchRainfall, 10 * 60 * 1000);
 });

@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=22" />
+  <link rel="stylesheet" href="/styles.css?v=23" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=22" defer></script>
+  <script src="/app.js?v=23" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -299,6 +299,67 @@
           referrerpolicy="no-referrer-when-downgrade"
           src="https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h&zoom=9&overlay=radar&product=radar&level=surface&lat=-27.4028&lon=152.9282&marker=true"
         ></iframe>
+      </div>
+    </section>
+
+    <!-- Rainfall Summary & Streaks Card -->
+    <section class="card card-rainfall">
+      <div class="card-header-row">
+        <div class="card-label">Rainfall Summary &amp; Streaks</div>
+        <span class="muted small" id="rain-summary-meta">Loading rainfall history...</span>
+      </div>
+
+      <div class="rain-totals-grid" id="rain-totals-grid">
+        <div class="rain-tile">
+          <div class="record-label">Today</div>
+          <div class="rain-val" id="rain-sum-today">--</div>
+          <div class="rain-sub" id="rain-sum-today-sub">--</div>
+        </div>
+        <div class="rain-tile">
+          <div class="record-label">Last 7 Days</div>
+          <div class="rain-val" id="rain-sum-7d">--</div>
+          <div class="rain-sub" id="rain-sum-7d-sub">--</div>
+        </div>
+        <div class="rain-tile">
+          <div class="record-label" id="rain-sum-mtd-label">This Month</div>
+          <div class="rain-val" id="rain-sum-mtd">--</div>
+          <div class="rain-sub" id="rain-sum-mtd-sub">--</div>
+        </div>
+        <div class="rain-tile">
+          <div class="record-label" id="rain-sum-ytd-label">Year to Date</div>
+          <div class="rain-val" id="rain-sum-ytd">--</div>
+          <div class="rain-sub" id="rain-sum-ytd-sub">--</div>
+        </div>
+      </div>
+
+      <div class="rain-streaks-grid">
+        <div class="rain-streak-tile" id="rain-current-streak-tile">
+          <div class="record-label">Current Streak</div>
+          <div class="rain-streak-val" id="rain-current-streak">--</div>
+          <div class="rain-sub" id="rain-current-streak-sub">--</div>
+        </div>
+
+        <div class="rain-streak-tile">
+          <div class="record-label">Last Measurable Rain</div>
+          <div class="rain-streak-val tone-cool" id="rain-last-val">--</div>
+          <div class="rain-sub" id="rain-last-sub">--</div>
+        </div>
+
+        <div class="rain-streak-tile">
+          <div class="record-label">All-Time Streak Records</div>
+          <div class="rain-record-lines">
+            <div class="rain-record-line">
+              <span class="rain-pill pill-dry">Longest Dry</span>
+              <strong id="rain-longest-dry">--</strong>
+              <span class="muted small" id="rain-longest-dry-dates"></span>
+            </div>
+            <div class="rain-record-line">
+              <span class="rain-pill pill-wet">Longest Wet</span>
+              <strong id="rain-longest-wet">--</strong>
+              <span class="muted small" id="rain-longest-wet-dates"></span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 

@@ -953,7 +953,112 @@ header > :last-child  { justify-self: end; }
   text-decoration: underline;
 }
 
+/* Rainfall Summary & Streaks Card */
+.card-rainfall {
+  grid-column: span 12;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.rain-totals-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.75rem;
+}
+
+.rain-streaks-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+}
+
+.rain-tile,
+.rain-streak-tile {
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.rain-streak-tile.is-dry {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.1) 0%, rgba(15, 23, 42, 0.55) 100%);
+}
+
+.rain-streak-tile.is-wet {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.12) 0%, rgba(15, 23, 42, 0.55) 100%);
+}
+
+.rain-val,
+.rain-streak-val {
+  font-size: 1.55rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--cool);
+}
+
+.rain-streak-tile.is-dry .rain-streak-val { color: #fbbf24; }
+.rain-streak-tile.is-wet .rain-streak-val { color: #38bdf8; }
+
+.rain-sub {
+  margin-top: auto;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--surface-border);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.rain-record-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.15rem;
+}
+
+.rain-record-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+}
+
+.rain-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+}
+
+.rain-pill.pill-dry {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+.rain-pill.pill-wet {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
 /* Tablet & Mobile Responsive */
+@media (max-width: 1024px) {
+  .rain-totals-grid { grid-template-columns: repeat(2, 1fr); }
+  .rain-streaks-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+  .rain-totals-grid { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 768px) {
   .radar-frame-wrap {
     height: 360px;
