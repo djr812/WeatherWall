@@ -1726,12 +1726,17 @@ body.lightbox-open {
 .lightbox-stage img,
 .lightbox-stage video {
   display: block;
+  width: 100%;
   max-width: 100%;
   max-height: calc(92vh - 5.2rem);
-  width: auto;
   height: auto;
   object-fit: contain;
   border-radius: 10px;
+}
+
+.lightbox-stage img[hidden],
+.lightbox-stage video[hidden] {
+  display: none;
 }
 
 @media (max-width: 600px) {
