@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=21" />
+  <link rel="stylesheet" href="/styles.css?v=22" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=21" defer></script>
+  <script src="/app.js?v=22" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -56,6 +56,9 @@
       <span id="last-updated">--</span>
     </div>
   </header>
+
+  <!-- Conditional BOM Queensland Weather Warnings Banner -->
+  <section class="warnings-banner" id="warnings-banner" aria-live="polite" hidden></section>
 
   <main class="bento-grid">
     <!-- Hero Temperature Card -->

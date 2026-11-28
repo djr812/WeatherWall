@@ -10,6 +10,8 @@ from typing import Literal
 import httpx
 import pymysql
 import math
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -51,6 +53,57 @@ RECORDS_CACHE_DIR = Path("/tmp")
 
 FORECAST_CACHE_TTL = int(os.getenv("FORECAST_CACHE_TTL", "1800"))
 FORECAST_CACHE_FILE = Path("/tmp/weatherwall_forecast_cache.json")
+
+BOM_WARNINGS_RSS_URL = os.getenv(
+    "BOM_WARNINGS_RSS_URL",
+    "https://www.bom.gov.au/fwo/IDZ00056.warnings_qld.xml",
+)
+WARNINGS_CACHE_TTL = int(os.getenv("WARNINGS_CACHE_TTL", "600"))
+WARNINGS_CACHE_FILE = Path("/tmp/weatherwall_warnings_cache.json")
+
+BOM_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+}
+
+SEQ_KEYWORDS = (
+    "brisbane",
+    "south east",
+    "southeast",
+    "moreton",
+    "ferny grove",
+    "kedron",
+    "pine river",
+    "somerset",
+    "lockyer",
+    "ipswich",
+    "logan",
+    "redland",
+    "gold coast",
+    "sunshine coast",
+    "caboolture",
+    "bremer",
+    "warrill",
+)
+
+STATEWIDE_ALERT_TYPES = (
+    "heatwave",
+    "tsunami",
+    "tropical cyclone",
+    "fire weather",
+)
+
+IGNORE_WARNING_KEYWORDS = (
+    "cancellation",
+    "cancelled",
+    "final flood",
+    "marine wind",
+    "coastal waters",
+    "sheep graziers",
+)
 
 WMO_WEATHER_MAP = {
     0: ("Clear", "clear"),
@@ -101,6 +154,43 @@ AUSTRALIAN_CAPITALS = [
 ]
 
 app = FastAPI(title="Weather Wall API")
+
+def _is_relevant_bom_warning(title: str) -> bool:
+    t = title.lower()
+    if any(skip in t for skip in IGNORE_WARNING_KEYWORDS):
+        return False
+    if any(kw in t for kw in SEQ_KEYWORDS):
+        return True
+    if any(kind in t for kind in STATEWIDE_ALERT_TYPES) and (
+        "queensland" in t or "(qld)" in t
+    ):
+        return True
+    return False
+
+
+def _classify_bom_severity(title: str) -> str:
+    t = title.lower()
+    severe_terms = (
+        "severe thunderstorm",
+        "severe weather",
+        "tropical cyclone",
+        "tsunami",
+        "major flood",
+        "extreme heatwave",
+        "emergency",
+        "catastrophic",
+    )
+    return "severe" if any(term in t for term in severe_terms) else "watch"
+
+
+def _format_rss_pubdate(raw_date: str | None) -> str:
+    if not raw_date:
+        return ""
+    try:
+        dt = parsedate_to_datetime(raw_date).astimezone(TIMEZONE)
+        return dt.strftime("%d %b, %I:%M %p").lstrip("0")
+    except (TypeError, ValueError):
+        return raw_date.strip()
 
 def _wmo_info(code) -> tuple[str, str]:
     if code is None:
@@ -1102,6 +1192,129 @@ async def get_forecast():
         pass
 
     return _build_forecast_response(cache_payload, now_local)
+
+@app.get("/api/warnings")
+async def get_bom_warnings(
+    scope: Literal["local", "all"] = Query(default="local"),
+    preview: str | None = Query(default=None),
+):
+    now_local = datetime.now(TIMEZONE)
+
+    if preview == "storm":
+        return {
+            "active": True,
+            "highest_severity": "severe",
+            "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+            "source_url": "https://www.bom.gov.au/qld/warnings.shtml",
+            "warnings": [
+                {
+                    "title": "Severe Thunderstorm Warning for Damaging Winds and Heavy Rainfall — Brisbane & Southeast Coast (Preview)",
+                    "link": "https://www.bom.gov.au/qld/warnings.shtml",
+                    "issued": now_local.strftime("%d %b, %I:%M %p").lstrip("0"),
+                    "severity": "severe",
+                },
+                {
+                    "title": "Initial Flood Watch for parts of South East Queensland (Preview)",
+                    "link": "https://www.bom.gov.au/qld/warnings.shtml",
+                    "issued": now_local.strftime("%d %b, %I:%M %p").lstrip("0"),
+                    "severity": "watch",
+                },
+            ],
+        }
+
+    now_epoch = time.time()
+    all_items = None
+    updated_display = now_local.strftime("%I:%M %p").lstrip("0")
+    stale_cache = None
+
+    if WARNINGS_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(WARNINGS_CACHE_FILE.read_text(encoding="utf-8"))
+            stale_cache = cached
+            if now_epoch - cached.get("fetched_epoch", 0) < WARNINGS_CACHE_TTL:
+                all_items = cached.get("items", [])
+                updated_display = cached.get("updated_display", updated_display)
+        except (OSError, ValueError):
+            pass
+
+    if all_items is None:
+        try:
+            async with httpx.AsyncClient(
+                timeout=10.0,
+                follow_redirects=True,
+                headers=BOM_HEADERS,
+            ) as client:
+                resp = await client.get(BOM_WARNINGS_RSS_URL)
+                resp.raise_for_status()
+                xml_bytes = resp.content
+
+            root = ET.fromstring(xml_bytes)
+            parsed = []
+            for item in root.findall("./channel/item"):
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                pub_date = item.findtext("pubDate")
+                if not title or not link:
+                    continue
+                if not link.startswith(("http://", "https://")):
+                    continue
+                parsed.append({
+                    "title": title,
+                    "link": link,
+                    "issued": _format_rss_pubdate(pub_date),
+                    "severity": _classify_bom_severity(title),
+                    "is_local": _is_relevant_bom_warning(title),
+                })
+
+            all_items = parsed
+            cache_payload = {
+                "fetched_epoch": now_epoch,
+                "updated_display": updated_display,
+                "items": all_items,
+            }
+            try:
+                WARNINGS_CACHE_FILE.write_text(json.dumps(cache_payload), encoding="utf-8")
+            except OSError:
+                pass
+        except (httpx.HTTPError, ET.ParseError):
+            if stale_cache:
+                all_items = stale_cache.get("items", [])
+                updated_display = stale_cache.get("updated_display", updated_display)
+            else:
+                all_items = []
+
+    if scope == "all":
+        filtered = [
+            w for w in all_items
+            if not any(s in w["title"].lower() for s in ("cancellation", "cancelled"))
+        ]
+    else:
+        filtered = [w for w in all_items if w.get("is_local")]
+
+    # Put severe warnings first
+    filtered.sort(key=lambda w: 0 if w["severity"] == "severe" else 1)
+
+    highest = "none"
+    if any(w["severity"] == "severe" for w in filtered):
+        highest = "severe"
+    elif filtered:
+        highest = "watch"
+
+    return {
+        "active": bool(filtered),
+        "highest_severity": highest,
+        "updated_display": updated_display,
+        "source_url": "https://www.bom.gov.au/qld/warnings.shtml",
+        "warnings": [
+            {
+                "title": w["title"],
+                "link": w["link"],
+                "issued": w["issued"],
+                "severity": w["severity"],
+            }
+            for w in filtered
+        ],
+    }
 
 FAVICON_PATH = Path(__file__).resolve().parent / "static" / "favicon.svg"
 

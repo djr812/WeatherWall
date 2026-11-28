@@ -947,6 +947,107 @@ async function fetchForecast() {
   }
 }
 
+function renderWarnings(data) {
+  const banner = document.getElementById("warnings-banner");
+  if (!banner) return;
+
+  const warnings = Array.isArray(data?.warnings) ? data.warnings : [];
+  if (!data?.active || warnings.length === 0) {
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+
+  const isSevere = data.highest_severity === "severe";
+  banner.className = `warnings-banner ${isSevere ? "sev-severe" : "sev-watch"}`;
+  banner.innerHTML = "";
+
+  const head = document.createElement("div");
+  head.className = "warnings-head";
+
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "warnings-title-wrap";
+  const pulse = document.createElement("span");
+  pulse.className = "warn-pulse";
+  pulse.setAttribute("aria-hidden", "true");
+  const titleText = document.createElement("span");
+  titleText.textContent = isSevere
+    ? `Active BOM Weather Warning (${warnings.length})`
+    : `BOM Weather Watch / Advisory (${warnings.length})`;
+  titleWrap.append(pulse, titleText);
+
+  const source = document.createElement("div");
+  source.className = "warnings-source";
+  const sourceLabel = document.createTextNode(
+    `Source: `
+  );
+  const sourceLink = document.createElement("a");
+  sourceLink.href = data.source_url || "https://www.bom.gov.au/qld/warnings.shtml";
+  sourceLink.target = "_blank";
+  sourceLink.rel = "noopener noreferrer";
+  sourceLink.textContent = "Bureau of Meteorology";
+  const updatedSuffix = document.createTextNode(
+    data.updated_display ? ` · Checked ${data.updated_display}` : ""
+  );
+  source.append(sourceLabel, sourceLink, updatedSuffix);
+
+  head.append(titleWrap, source);
+
+  const list = document.createElement("div");
+  list.className = "warnings-list";
+
+  warnings.forEach((w) => {
+    const row = document.createElement("div");
+    row.className = `warning-item ${w.severity === "severe" ? "is-severe" : "is-watch"}`;
+
+    const textWrap = document.createElement("div");
+    textWrap.className = "warning-text";
+
+    const nameLink = document.createElement("a");
+    nameLink.className = "warning-name";
+    nameLink.href = w.link;
+    nameLink.target = "_blank";
+    nameLink.rel = "noopener noreferrer";
+    nameLink.textContent = w.title;
+    textWrap.appendChild(nameLink);
+
+    if (w.issued) {
+      const issuedEl = document.createElement("div");
+      issuedEl.className = "warning-issued";
+      issuedEl.textContent = `Issued: ${w.issued}`;
+      textWrap.appendChild(issuedEl);
+    }
+
+    const actionBtn = document.createElement("a");
+    actionBtn.className = "warning-link-btn";
+    actionBtn.href = w.link;
+    actionBtn.target = "_blank";
+    actionBtn.rel = "noopener noreferrer";
+    actionBtn.textContent = "View on BOM ↗";
+
+    row.append(textWrap, actionBtn);
+    list.appendChild(row);
+  });
+
+  banner.append(head, list);
+  banner.hidden = false;
+}
+
+async function fetchWarnings() {
+  try {
+    const pageParams = new URLSearchParams(window.location.search);
+    const preview = pageParams.get("preview");
+    const url = preview === "storm" ? "/api/warnings?preview=storm" : "/api/warnings";
+
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderWarnings(data);
+  } catch (err) {
+    console.error("BOM warnings fetch failed:", err);
+  }
+}
+
 async function fetchCapitals() {
   const grid = document.getElementById("capitals-grid");
   if (!grid) return;
@@ -1088,6 +1189,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchRecords(activeRecordsPeriod, true);
   fetchCapitals();
   fetchForecast();
+  fetchWarnings();
 
   setInterval(fetchWeather, 60 * 1000);
   setInterval(refreshCam, 5 * 60 * 1000);
@@ -1096,4 +1198,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(fetchCapitals, 15 * 60 * 1000);
   setInterval(updateSunCountdown, 30 * 1000);
   setInterval(fetchForecast, 30 * 60 * 1000);
+  setInterval(fetchWarnings, 10 * 60 * 1000);
 });
