@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=24" />
+  <link rel="stylesheet" href="/styles.css?v=25" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=24" defer></script>
+  <script src="/app.js?v=25" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -71,6 +71,7 @@
       <div class="hero-meta">
         <span>Feels like <strong id="feels-like">--</strong>°C</span>
         <span>Dew point <strong id="dewpoint-value">--</strong>°C</span>
+        <span class="comfort-pill" id="dewpoint-comfort" title="Dew point humidity comfort">--</span>
       </div>
       <div class="extremes-bar">
         <div class="extreme-item">
@@ -80,6 +81,16 @@
         <div class="extreme-item">
           <span class="muted">Today High</span>
           <strong class="warm" id="temp-high">--°C</strong>
+        </div>
+      </div>
+      <div class="hero-baro-cue cue-neutral" id="hero-baro-cue" title="3-hour barometric trend outlook">
+        <span class="baro-cue-arrow" id="baro-cue-arrow" aria-hidden="true">→</span>
+        <div class="baro-cue-body">
+          <div class="baro-cue-top">
+            <strong id="baro-cue-label">Steady Pressure</strong>
+            <span class="baro-cue-delta" id="baro-cue-delta">-- hPa / 3h</span>
+          </div>
+          <div class="baro-cue-text" id="baro-cue-text">Waiting for 3-hour barometer trend...</div>
         </div>
       </div>
     </section>

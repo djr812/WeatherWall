@@ -243,6 +243,132 @@ function setAqiBadge(id, rating) {
   el.className = `aqi-pill ${rating.cls}`;
 }
 
+function rateDewPointComfort(dewC) {
+  if (dewC === null || dewC === undefined || !Number.isFinite(Number(dewC))) {
+    return { label: "--", cls: "", tip: "Dew point unavailable" };
+  }
+  const dp = Number(dewC);
+  if (dp < 10) {
+    return { label: "Crisp / Dry", cls: "comfort-dry", tip: "Low moisture, crisp air" };
+  }
+  if (dp < 16) {
+    return { label: "Comfortable", cls: "comfort-good", tip: "Pleasant humidity for most people" };
+  }
+  if (dp < 19) {
+    return { label: "Slightly Humid", cls: "comfort-mild", tip: "Noticeable warmth and moisture" };
+  }
+  if (dp < 21) {
+    return { label: "Humid", cls: "comfort-fair", tip: "Sticky feel outdoors" };
+  }
+  if (dp < 24) {
+    return { label: "Muggy", cls: "comfort-poor", tip: "Heavy subtropical humidity" };
+  }
+  return { label: "Oppressive", cls: "comfort-bad", tip: "Very high moisture; heat feels intense" };
+}
+
+function rateBarometerCue(baroHpa, delta3h) {
+  const hasBaro = baroHpa !== null && baroHpa !== undefined && Number.isFinite(Number(baroHpa));
+  const hasDelta = delta3h !== null && delta3h !== undefined && Number.isFinite(Number(delta3h));
+
+  if (!hasDelta) {
+    return {
+      arrow: "→",
+      label: "Barometer Trend",
+      text: "Waiting for 3-hour history",
+      deltaText: "-- hPa / 3h",
+      cls: "cue-neutral",
+    };
+  }
+
+  const p = hasBaro ? Number(baroHpa) : 1013;
+  const rawDelta = Number(delta3h);
+  const cleanDelta = Math.abs(rawDelta) < 0.05 ? 0 : rawDelta;
+  const sign = cleanDelta > 0 ? "+" : "";
+  const deltaText = `${sign}${cleanDelta.toFixed(1)} hPa / 3h`;
+
+  if (cleanDelta <= -3.0) {
+    return {
+      arrow: "↓",
+      label: "Rapid Pressure Drop",
+      text: "Stormy or squally weather approaching",
+      deltaText,
+      cls: "cue-storm",
+    };
+  }
+  if (cleanDelta <= -1.5) {
+    if (p < 1010) {
+      return {
+        arrow: "↘",
+        label: "Low & Falling",
+        text: "Unsettled — rain or storms likely",
+        deltaText,
+        cls: "cue-warn",
+      };
+    }
+    return {
+      arrow: "↘",
+      label: "Pressure Falling",
+      text: "Cloud building; change or showers possible",
+      deltaText,
+      cls: "cue-fair",
+    };
+  }
+  if (cleanDelta >= 3.0) {
+    return {
+      arrow: "↑",
+      label: "Rapid Pressure Rise",
+      text: "Clearing quickly; brisk breeze possible",
+      deltaText,
+      cls: "cue-good",
+    };
+  }
+  if (cleanDelta >= 1.5) {
+    if (p >= 1018) {
+      return {
+        arrow: "↗",
+        label: "High & Rising",
+        text: "Settled, fine conditions ahead",
+        deltaText,
+        cls: "cue-good",
+      };
+    }
+    return {
+      arrow: "↗",
+      label: "Pressure Rising",
+      text: "Gradually clearing and improving",
+      deltaText,
+      cls: "cue-good",
+    };
+  }
+
+  // Steady within ±1.4 hPa over 3 hours
+  if (p >= 1020) {
+    return {
+      arrow: "→",
+      label: "High & Steady",
+      text: "Continued fine, settled weather",
+      deltaText,
+      cls: "cue-good",
+    };
+  }
+  if (p <= 1008) {
+    return {
+      arrow: "→",
+      label: "Low & Steady",
+      text: "Unsettled or showery pattern persisting",
+      deltaText,
+      cls: "cue-fair",
+    };
+  }
+  return {
+    arrow: "→",
+    label: "Steady Pressure",
+    text: "Little change expected in the short term",
+    deltaText,
+    cls: "cue-neutral",
+  };
+}
+
 function formatRelativeAge(ageMin, fallbackText) {
   if (ageMin === null || ageMin === undefined) return "No strikes in last 30 days";
   if (ageMin < 1) return "Just now";
@@ -287,6 +413,29 @@ async function fetchWeather() {
     setText("barometer-value", fmt(d.barometer));
     const deltaSign = d.barometer_delta > 0 ? "+" : "";
     setText("barometer-trend", `${d.barometer_trend} (${deltaSign}${d.barometer_delta} hPa)`);
+
+    // Hero Dew Point comfort badge
+    const dpComfort = rateDewPointComfort(d.dewpoint);
+    const dpBadge = document.getElementById("dewpoint-comfort");
+    if (dpBadge) {
+      dpBadge.textContent = dpComfort.label;
+      dpBadge.className = `comfort-pill ${dpComfort.cls}`;
+      dpBadge.title = dpComfort.tip;
+    }
+
+    // Hero 3-hour Barometric forecast cue
+    const baroCue = rateBarometerCue(d.barometer, d.barometer_delta);
+    const cueWrap = document.getElementById("hero-baro-cue");
+    if (cueWrap) {
+      cueWrap.className = `hero-baro-cue ${baroCue.cls}`;
+      if (d.barometer !== null && d.barometer !== undefined) {
+        cueWrap.title = `Current barometer: ${d.barometer} hPa (${baroCue.deltaText})`;
+      }
+    }
+    setText("baro-cue-arrow", baroCue.arrow);
+    setText("baro-cue-label", baroCue.label);
+    setText("baro-cue-delta", baroCue.deltaText);
+    setText("baro-cue-text", baroCue.text);
 
     setText("rain-today", fmt(d.rain_today, "0.0"));
     setText("rain-rate", fmt(d.rain_rate, "0.0"));

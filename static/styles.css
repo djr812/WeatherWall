@@ -1106,6 +1106,102 @@ header > :last-child  { justify-self: end; }
   display: inline-block;
 }
 
+/* Hero Dew Point Comfort Badge */
+.comfort-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.45rem;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.comfort-pill.comfort-dry  { color: #bae6fd; background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.35); }
+.comfort-pill.comfort-good { color: #6ee7b7; background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.35); }
+.comfort-pill.comfort-mild { color: #7dd3fc; background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.35); }
+.comfort-pill.comfort-fair { color: #fde68a; background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.38); }
+.comfort-pill.comfort-poor { color: #fdba74; background: rgba(249, 115, 22, 0.18); border-color: rgba(251, 146, 60, 0.42); }
+.comfort-pill.comfort-bad  { color: #fca5a5; background: rgba(239, 68, 68, 0.20);  border-color: rgba(248, 113, 113, 0.45); }
+
+/* Hero 3-Hour Barometric Forecast Cue */
+.hero-baro-cue {
+  margin-top: auto;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.52);
+  border: 1px solid var(--surface-border);
+  border-left: 3px solid var(--accent);
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.baro-cue-arrow {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent);
+}
+
+.baro-cue-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.baro-cue-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.baro-cue-top strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.baro-cue-delta {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.baro-cue-text {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+/* Tone variants for the 3-hour barometer cue */
+.hero-baro-cue.cue-good { border-left-color: #34d399; }
+.hero-baro-cue.cue-good .baro-cue-arrow { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+
+.hero-baro-cue.cue-fair { border-left-color: #fbbf24; }
+.hero-baro-cue.cue-fair .baro-cue-arrow { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+
+.hero-baro-cue.cue-warn { border-left-color: #fb923c; }
+.hero-baro-cue.cue-warn .baro-cue-arrow { background: rgba(249, 115, 22, 0.18); color: #fb923c; }
+
+.hero-baro-cue.cue-storm { border-left-color: #f87171; }
+.hero-baro-cue.cue-storm .baro-cue-arrow { background: rgba(239, 68, 68, 0.20); color: #f87171; }
 
 /* Tablet & Mobile Responsive */
 @media (max-width: 600px) {
