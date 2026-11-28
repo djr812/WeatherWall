@@ -1302,7 +1302,10 @@ header > :last-child  { justify-self: end; }
 }
 
 @media (max-width: 480px) {
-  .sun-label { display: none; }
+  .sun-rise .sun-label,
+  .sun-set .sun-label {
+    display: none;
+  }
 }
 
 @media (max-width: 1180px) {
@@ -1316,4 +1319,268 @@ header > :last-child  { justify-self: end; }
     gap: 0.55rem;
   }
   .sun-divider { display: none; }
+}
+
+/* ==========================================================================
+   Global Grid Overflow Protection & Touch Ergonomics
+   ========================================================================== */
+html,
+body {
+  overflow-x: clip;
+}
+
+.bento-grid > *,
+.card,
+.card-header-row > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.card {
+  overflow-x: clip;
+}
+
+button {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ==========================================================================
+   Tablet Layout (up to 1024px)
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .card-hero,
+  .card-wind,
+  .card-metrics,
+  .card-cam,
+  .card-timelapse,
+  .card-aqi,
+  .card-lightning {
+    grid-column: span 12;
+  }
+
+  .station-columns {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+}
+
+/* ==========================================================================
+   Mobile Layout (up to 600px)
+   ========================================================================== */
+@media (max-width: 600px) {
+  body {
+    padding:
+      max(0.85rem, env(safe-area-inset-top))
+      max(0.75rem, env(safe-area-inset-right))
+      max(1.25rem, env(safe-area-inset-bottom))
+      max(0.75rem, env(safe-area-inset-left));
+  }
+
+  .bento-grid {
+    gap: 0.75rem;
+  }
+
+  .card {
+    padding: 0.95rem;
+    border-radius: 14px;
+  }
+
+  .card-header-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+
+  /* Header & 2x2 Balanced Sun/Moon Pill */
+  header {
+    margin-bottom: 0.9rem;
+    gap: 0.65rem;
+  }
+
+  header > .sun-pill {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 14px;
+  }
+
+  .sun-pill .sun-item {
+    justify-content: center;
+    white-space: nowrap;
+    font-size: 0.8rem;
+  }
+
+  .sun-pill .moon-meta {
+    display: inline;
+    font-size: 0.75rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Warnings Banner mobile spacing */
+  .warnings-banner {
+    padding: 0.75rem 0.85rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .warning-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.55rem;
+  }
+
+  .warning-link-btn {
+    align-self: flex-start;
+  }
+
+  /* Hero Card: Temp, Dew Point Comfort Pill & 3h Barometer Cue */
+  .card-hero {
+    gap: 0.65rem;
+  }
+
+  .comfort-pill {
+    margin-left: 0.3rem;
+    padding: 0.12rem 0.48rem;
+    font-size: 0.68rem;
+  }
+
+  .hero-baro-cue {
+    margin-top: 0.35rem;
+    padding: 0.55rem 0.65rem;
+    gap: 0.55rem;
+  }
+
+  .baro-cue-top {
+    font-size: 0.78rem;
+  }
+
+  .baro-cue-text {
+    font-size: 0.74rem;
+  }
+
+  /* Keep the 4 Metric tiles in a tight 2x2 grid instead of stacking tall */
+  .card-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  /* Trends Card: Clean Wrapping Tabs (Contained Inside Card) */
+  .card-chart .card-header-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+  }
+
+  .card-chart .card-header-row > * {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .chart-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    gap: 0.35rem;
+  }
+
+  .tab-btn {
+    flex: 0 1 auto;
+    white-space: nowrap;
+    padding: 0.36rem 0.65rem;
+    font-size: 0.78rem;
+  }
+
+  .chart-wrap {
+    height: 245px;
+  }
+
+  .chart-wrap.is-polar {
+    height: 300px;
+  }
+
+  .windrose-meta {
+    padding: 0.5rem 0.65rem;
+    gap: 0.45rem;
+    font-size: 0.76rem;
+  }
+
+  .windrose-stats {
+    gap: 0.35rem 0.75rem;
+  }
+
+  .windrose-legend {
+    gap: 0.3rem 0.6rem;
+    font-size: 0.72rem;
+  }
+
+  /* Live Rain Radar: Swipeable Layer Bar & Thumb-Friendly Height */
+  .radar-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.45rem;
+  }
+
+  .radar-controls .range-toggle {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .radar-controls .range-toggle::-webkit-scrollbar {
+    display: none;
+  }
+
+  .radar-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 0.35rem 0.6rem;
+  }
+
+  .btn-subtle {
+    flex-shrink: 0;
+    padding: 0.35rem 0.65rem;
+  }
+
+  .radar-frame-wrap {
+    height: clamp(290px, 52vh, 340px);
+  }
+
+  /* Forecast & Records Header Controls */
+  .forecast-controls,
+  .records-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.45rem;
+  }
+
+  .period-btn,
+  .forecast-btn,
+  .range-btn {
+    padding: 0.34rem 0.6rem;
+  }
+}
+
+/* Extra-narrow phones (up to 390px) */
+@media (max-width: 390px) {
+  header > .sun-pill {
+    padding: 0.55rem 0.6rem;
+    gap: 0.4rem 0.5rem;
+  }
+
+  .sun-pill .sun-item {
+    font-size: 0.76rem;
+  }
 }
