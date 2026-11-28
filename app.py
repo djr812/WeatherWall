@@ -143,6 +143,8 @@ RAIN_CACHE_TTL = int(os.getenv("RAIN_CACHE_TTL", "300"))
 RAIN_CACHE_FILE = Path("/tmp/weatherwall_rain_cache.json")
 RAIN_DAY_THRESHOLD_MM = float(os.getenv("RAIN_DAY_THRESHOLD_MM", "0.2"))
 
+LUX_TO_WM2 = 126.7
+
 LIGHTNING_DIST_COL = "lightning_distance"
 LIGHTNING_COUNT_COL = "lightning_strike_count"
 
@@ -166,6 +168,12 @@ COMPASS_16 = [
 
 app = FastAPI(title="Weather Wall API")
 
+def _calc_solar_wm2(radiation, luminosity) -> int | None:
+    if radiation is not None:
+        return int(round(float(radiation)))
+    if luminosity is not None:
+        return int(round(float(luminosity) / LUX_TO_WM2))
+    return None
 
 def _rain_to_mm_exact(val, us_units: int) -> float:
     if val is None:
@@ -365,7 +373,7 @@ def get_current_weather():
             cur.execute(f"""
                 SELECT dateTime, usUnits, outTemp, outHumidity, dewpoint,
                        barometer, windSpeed, windDir, windGust, rainRate,
-                       heatindex, windchill, UV, radiation,
+                       heatindex, windchill, UV, radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
                        {AQ_PM10_COL} AS pm10_0
                 FROM archive
@@ -545,7 +553,7 @@ def get_current_weather():
         "rain_today": to_metric(today.get("total_rain") or 0.0, "rain", units),
         "rain_rate": to_metric(latest["rainRate"] or 0.0, "rain", units),
         "uv": round(float(latest["UV"]), 1) if latest["UV"] is not None else None,
-        "solar": round(float(latest["radiation"]), 0) if latest["radiation"] is not None else None,
+        "solar": _calc_solar_wm2(latest["radiation"], latest.get("luminosity")),
         "co2": round_or_none(latest.get("co2"), 0),
         "co2_max": round_or_none(today.get("max_co2"), 0),
         "pm10_0": round_or_none(latest.get("pm10_0"), 1),
@@ -983,6 +991,22 @@ def get_station_records(
                 LIMIT 1
             """, params)
 
+            high_solar_wm2 = (
+                int(round(float(high_solar["val"])))
+                if high_solar and high_solar.get("val") is not None
+                else None
+            )
+            if high_solar_wm2 is None:
+                high_lum = _safe_one(cur, f"""
+                    SELECT max AS val
+                    FROM archive_day_luminosity
+                    WHERE max IS NOT NULL AND max > 0 {date_clause}
+                    ORDER BY max DESC, maxtime DESC
+                    LIMIT 1
+                """, params)
+                if high_lum and high_lum.get("val") is not None:
+                    high_solar_wm2 = int(round(float(high_lum["val"]) / LUX_TO_WM2))
+
             closest_strike = _safe_one(cur, f"""
                 SELECT d.min AS val, d.mintime AS ts
                 FROM archive_day_{LIGHTNING_DIST_COL} AS d
@@ -1090,7 +1114,7 @@ def get_station_records(
             {
                 "label": "Peak UV Index",
                 "value": f"{round(float(high_uv['val']), 1)} UV" if high_uv else "--",
-                "sub": f"Max Solar: {int(round(float(high_solar['val'])))} W/m²" if high_solar else "",
+                "sub": f"Max Solar: {high_solar_wm2} W/m²" if high_solar_wm2 is not None else "",
                 "meta": _fmt_ts(high_uv["ts"]) if high_uv else "--",
                 "tone": "warm",
             },
