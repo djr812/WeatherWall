@@ -1049,7 +1049,71 @@ header > :last-child  { justify-self: end; }
   border: 1px solid rgba(56, 189, 248, 0.35);
 }
 
+/* Wind Rose Polar View inside Trends Card */
+.chart-wrap.is-polar {
+  height: 390px;
+}
+
+.windrose-meta[hidden] {
+  display: none;
+}
+
+.windrose-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1.25rem;
+  padding: 0.5rem 0.8rem;
+  margin-bottom: 0.5rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--surface-border);
+  font-size: 0.8rem;
+}
+
+.windrose-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  color: var(--muted);
+}
+
+.windrose-stats strong {
+  color: var(--text);
+}
+
+.windrose-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.wr-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.wr-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+
 /* Tablet & Mobile Responsive */
+@media (max-width: 600px) {
+  .chart-wrap.is-polar {
+    height: 320px;
+  }
+}
+
 @media (max-width: 1024px) {
   .rain-totals-grid { grid-template-columns: repeat(2, 1fr); }
   .rain-streaks-grid { grid-template-columns: 1fr; }

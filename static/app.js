@@ -114,6 +114,10 @@ const METRIC_CONFIG = {
     suggestedMax: 5,
     integerTicks: true,
   },
+  windrose: {
+    label: "Wind Rose (% of readings)",
+    type: "polarArea",
+  },
 };
 
 const thresholdLinesPlugin = {
@@ -547,6 +551,54 @@ function checkTimelapseUpdate(timelapseMtime) {
   }
 }
 
+function windSpeedBandColor(avgKmh, pctVal) {
+  if (!pctVal || pctVal <= 0) {
+    return { bg: "rgba(56, 189, 248, 0.08)", border: "rgba(148, 163, 184, 0.15)" };
+  }
+  if (avgKmh < 10) {
+    return { bg: "rgba(56, 189, 248, 0.58)", border: "#38bdf8" };
+  }
+  if (avgKmh < 20) {
+    return { bg: "rgba(52, 211, 153, 0.64)", border: "#34d399" };
+  }
+  if (avgKmh < 30) {
+    return { bg: "rgba(251, 191, 36, 0.70)", border: "#fbbf24" };
+  }
+  return { bg: "rgba(251, 146, 60, 0.78)", border: "#fb923c" };
+}
+
+function renderWindRoseMeta(wr) {
+  const meta = document.getElementById("windrose-meta");
+  if (!meta) return;
+
+  if (!wr) {
+    meta.hidden = true;
+    meta.innerHTML = "";
+    return;
+  }
+
+  const prevailingText =
+    wr.prevailing_dir === "Calm"
+      ? "Calm"
+      : `${wr.prevailing_dir} (${wr.prevailing_pct}%)`;
+
+  meta.innerHTML = `
+    <div class="windrose-stats">
+      <span>Prevailing: <strong>${prevailingText}</strong></span>
+      <span>Calm: <strong>${wr.calm_pct}%</strong></span>
+      <span>Samples: <strong>${Number(wr.total_samples || 0).toLocaleString()}</strong></span>
+    </div>
+    <div class="windrose-legend" aria-label="Average wind speed color scale">
+      <span>Avg Speed:</span>
+      <span class="wr-legend-item"><span class="wr-swatch" style="background:#38bdf8"></span>&lt;10 km/h</span>
+      <span class="wr-legend-item"><span class="wr-swatch" style="background:#34d399"></span>10–20</span>
+      <span class="wr-legend-item"><span class="wr-swatch" style="background:#fbbf24"></span>20–30</span>
+      <span class="wr-legend-item"><span class="wr-swatch" style="background:#fb923c"></span>30+ km/h</span>
+    </div>
+  `;
+  meta.hidden = false;
+}
+
 function renderChart(metricKey) {
   const entry = historyCache[activeRange];
   const cfg = METRIC_CONFIG[metricKey];
@@ -555,8 +607,99 @@ function renderChart(metricKey) {
 
   activeMetric = metricKey;
   const ctx = canvas.getContext("2d");
+  const chartWrap = canvas.closest(".chart-wrap");
+  const wrMeta = document.getElementById("windrose-meta");
 
   if (trendChart) trendChart.destroy();
+
+  if (metricKey === "windrose") {
+    const wr = entry.data.windrose;
+    if (chartWrap) chartWrap.classList.add("is-polar");
+    renderWindRoseMeta(wr);
+    if (!wr) return;
+
+    const bgColors = wr.labels.map((_, i) =>
+      windSpeedBandColor(wr.avg_speed[i], wr.pct[i]).bg
+    );
+    const borderColors = wr.labels.map((_, i) =>
+      windSpeedBandColor(wr.avg_speed[i], wr.pct[i]).border
+    );
+
+    const cardinals = new Set(["N", "E", "S", "W"]);
+
+    trendChart = new Chart(ctx, {
+      type: "polarArea",
+      data: {
+        labels: wr.labels,
+        datasets: [{
+          label: "Frequency (%)",
+          data: wr.pct,
+          backgroundColor: bgColors,
+          borderColor: borderColors,
+          borderWidth: 1.5,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: (items) => {
+                const dir = items[0]?.label || "";
+                return `Direction: ${dir}`;
+              },
+              label: (context) => {
+                const i = context.dataIndex;
+                return [
+                  `Frequency: ${wr.pct[i]}% (${wr.counts[i]} readings)`,
+                  `Avg Speed: ${wr.avg_speed[i]} km/h`,
+                  `Peak Gust: ${wr.max_gust[i]} km/h`,
+                ];
+              },
+            },
+          },
+        },
+        scales: {
+          r: {
+            startAngle: -11.25,
+            beginAtZero: true,
+            suggestedMax: 20,
+            grid: {
+              circular: true,
+              color: "rgba(148, 163, 184, 0.16)",
+            },
+            angleLines: {
+              display: true,
+              color: "rgba(148, 163, 184, 0.14)",
+            },
+            pointLabels: {
+              display: true,
+              centerPointLabels: true,
+              padding: 8,
+              color: (c) => (cardinals.has(c.label) ? "#f8fafc" : "#94a3b8"),
+              font: (c) => ({
+                size: cardinals.has(c.label) ? 13 : 11,
+                weight: cardinals.has(c.label) ? "700" : "500",
+              }),
+            },
+            ticks: {
+              color: "#94a3b8",
+              backdropColor: "rgba(15, 23, 42, 0.78)",
+              backdropPadding: 3,
+              callback: (val) => `${val}%`,
+            },
+          },
+        },
+      },
+    });
+    return;
+  }
+
+  // Standard Cartesian charts (Temp, Pressure, Rain, CO2, PM10, Lightning)
+  if (chartWrap) chartWrap.classList.remove("is-polar");
+  if (wrMeta) wrMeta.hidden = true;
 
   trendChart = new Chart(ctx, {
     type: cfg.type,

@@ -157,6 +157,13 @@ AUSTRALIAN_CAPITALS = [
     {"name": "Darwin", "state": "NT", "query": "Darwin,Northern Territory,Australia"},
 ]
 
+COMPASS_16 = [
+    "N", "NNE", "NE", "ENE",
+    "E", "ESE", "SE", "SSE",
+    "S", "SSW", "SW", "WSW",
+    "W", "WNW", "NW", "NNW",
+]
+
 app = FastAPI(title="Weather Wall API")
 
 
@@ -565,6 +572,76 @@ def get_current_weather():
         "timelapse_updated": timelapse_updated,
     }
 
+def _build_wind_rose(rows: list[dict]) -> dict:
+    counts = [0] * 16
+    speed_sums = [0.0] * 16
+    max_gusts = [0.0] * 16
+    total_samples = 0
+    calm_samples = 0
+
+    for row in rows:
+        raw_spd = row.get("windSpeed")
+        if raw_spd is None:
+            continue
+
+        units = row["usUnits"]
+        spd = to_metric(raw_spd, "wind", units)
+        if spd is None:
+            continue
+
+        total_samples += 1
+        raw_dir = row.get("windDir")
+
+        # Treat sub-0.5 km/h readings or missing direction as calm
+        if spd <= 0.5 or raw_dir is None:
+            calm_samples += 1
+            continue
+
+        idx = int(((float(raw_dir) % 360.0) + 11.25) // 22.5) % 16
+        counts[idx] += 1
+        speed_sums[idx] += float(spd)
+
+        raw_gust = row.get("windGust")
+        gust = to_metric(raw_gust, "wind", units) if raw_gust is not None else spd
+        if gust is not None and float(gust) > max_gusts[idx]:
+            max_gusts[idx] = float(gust)
+
+    if total_samples > 0:
+        pct = [round((c / total_samples) * 100.0, 1) for c in counts]
+        calm_pct = round((calm_samples / total_samples) * 100.0, 1)
+    else:
+        pct = [0.0] * 16
+        calm_pct = 0.0
+
+    avg_speed = [
+        round(speed_sums[i] / counts[i], 1) if counts[i] > 0 else 0.0
+        for i in range(16)
+    ]
+    max_gust = [
+        round(max_gusts[i], 1) if counts[i] > 0 else 0.0
+        for i in range(16)
+    ]
+
+    max_count = max(counts) if counts else 0
+    if max_count > 0:
+        top_idx = counts.index(max_count)
+        prevailing_dir = COMPASS_16[top_idx]
+        prevailing_pct = pct[top_idx]
+    else:
+        prevailing_dir = "Calm"
+        prevailing_pct = calm_pct
+
+    return {
+        "labels": COMPASS_16,
+        "pct": pct,
+        "counts": counts,
+        "avg_speed": avg_speed,
+        "max_gust": max_gust,
+        "calm_pct": calm_pct,
+        "total_samples": total_samples,
+        "prevailing_dir": prevailing_dir,
+        "prevailing_pct": prevailing_pct,
+    }
 
 @app.get("/api/history")
 def get_history(
@@ -585,6 +662,7 @@ def get_history(
         with conn.cursor() as cur:
             cur.execute(f"""
                 SELECT dateTime, usUnits, outTemp, barometer, rain,
+                       windSpeed, windDir, windGust,
                        {AQ_CO2_COL} AS co2,
                        {AQ_PM10_COL} AS pm10_0,
                        {LIGHTNING_COUNT_COL} AS lightning_strikes
@@ -645,6 +723,7 @@ def get_history(
         "co2": co2_vals,
         "pm10": pm10_vals,
         "lightning": lightning_vals,
+        "windrose": _build_wind_rose(rows),
     }
 
 @app.get("/api/cam/latest")
