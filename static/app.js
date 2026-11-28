@@ -1508,6 +1508,185 @@ async function fetchCapitals() {
   }
 }
 
+let activeInlineVideo = null;
+
+function createExpandButton(ariaLabel, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "media-expand-btn";
+  btn.setAttribute("aria-label", ariaLabel);
+  btn.title = ariaLabel;
+  btn.innerHTML = `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </svg>
+    <span>Expand</span>
+  `;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+function openImageLightbox(imgEl) {
+  const overlay = document.getElementById("media-lightbox");
+  const lbImg = document.getElementById("lightbox-img");
+  const lbVideo = document.getElementById("lightbox-video");
+  if (!overlay || !lbImg || !lbVideo || !imgEl) return;
+
+  const src = imgEl.currentSrc || imgEl.getAttribute("src");
+  if (!src) return;
+
+  // Reset video element when switching to image view
+  lbVideo.pause();
+  lbVideo.removeAttribute("src");
+  lbVideo.load();
+  lbVideo.hidden = true;
+  activeInlineVideo = null;
+
+  lbImg.src = src;
+  lbImg.alt = imgEl.alt || "Full-size Weather Cam snapshot";
+  lbImg.hidden = false;
+
+  setText("lightbox-title", "Weather Cam — Ferny Grove");
+  const camTs = document.getElementById("cam-timestamp")?.textContent?.trim() || "";
+  setText("lightbox-subtitle", camTs);
+
+  overlay.hidden = false;
+  document.body.classList.add("lightbox-open");
+}
+
+function openVideoLightbox(videoEl) {
+  const overlay = document.getElementById("media-lightbox");
+  const lbImg = document.getElementById("lightbox-img");
+  const lbVideo = document.getElementById("lightbox-video");
+  if (!overlay || !lbImg || !lbVideo || !videoEl) return;
+
+  const sourceEl = videoEl.querySelector("source");
+  const src = videoEl.currentSrc || sourceEl?.getAttribute("src") || videoEl.getAttribute("src");
+  if (!src) return;
+
+  const resumeTime = Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
+  videoEl.pause();
+  activeInlineVideo = videoEl;
+
+  lbImg.hidden = true;
+  lbImg.removeAttribute("src");
+
+  lbVideo.hidden = false;
+  lbVideo.src = src;
+  lbVideo.load();
+
+  const seekAndPlay = () => {
+    if (resumeTime > 0 && Number.isFinite(lbVideo.duration) && resumeTime < lbVideo.duration) {
+      lbVideo.currentTime = resumeTime;
+    }
+    lbVideo.play().catch(() => {});
+  };
+
+  if (lbVideo.readyState >= 1) {
+    seekAndPlay();
+  } else {
+    lbVideo.addEventListener("loadedmetadata", seekAndPlay, { once: true });
+  }
+
+  setText("lightbox-title", "Daily Timelapse — Ferny Grove");
+  const tlTs = document.getElementById("timelapse-updated")?.textContent?.trim() || "";
+  setText("lightbox-subtitle", tlTs && tlTs !== "--" ? `Updated ${tlTs}` : "");
+
+  overlay.hidden = false;
+  document.body.classList.add("lightbox-open");
+}
+
+function closeMediaLightbox() {
+  const overlay = document.getElementById("media-lightbox");
+  const lbImg = document.getElementById("lightbox-img");
+  const lbVideo = document.getElementById("lightbox-video");
+  if (!overlay || overlay.hidden) return;
+
+  if (lbVideo && !lbVideo.hidden) {
+    if (activeInlineVideo && Number.isFinite(lbVideo.currentTime)) {
+      try {
+        activeInlineVideo.currentTime = lbVideo.currentTime;
+      } catch (_err) {
+        // Ignore seek errors if inline video metadata is not loaded
+      }
+    }
+    lbVideo.pause();
+    lbVideo.removeAttribute("src");
+    lbVideo.load();
+    lbVideo.hidden = true;
+  }
+
+  if (lbImg) {
+    lbImg.hidden = true;
+    lbImg.removeAttribute("src");
+  }
+
+  activeInlineVideo = null;
+  overlay.hidden = true;
+  document.body.classList.remove("lightbox-open");
+}
+
+function initMediaLightbox() {
+  const overlay = document.getElementById("media-lightbox");
+  const closeBtn = document.getElementById("lightbox-close");
+  if (!overlay) return;
+
+  // Close on X button, backdrop tap/click, or Escape key
+  closeBtn?.addEventListener("click", closeMediaLightbox);
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) closeMediaLightbox();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !overlay.hidden) closeMediaLightbox();
+  });
+
+  // Wire Weather Cam snapshot
+  const camImg = document.getElementById("cam-image");
+  if (camImg) {
+    camImg.classList.add("media-clickable");
+    camImg.title = "Click to view full size";
+    camImg.addEventListener("click", () => openImageLightbox(camImg));
+
+    const camHost = camImg.parentElement;
+    if (camHost && !camHost.querySelector(".media-expand-btn")) {
+      camHost.classList.add("media-zoom-host");
+      camHost.appendChild(
+        createExpandButton("Expand Weather Cam snapshot", () => openImageLightbox(camImg))
+      );
+    }
+  }
+
+  // Wire Daily Timelapse video
+  const tlVideo =
+    document.getElementById("timelapse-video") ||
+    document.querySelector(".card-timelapse video");
+  if (tlVideo) {
+    tlVideo.setAttribute("playsinline", "");
+    tlVideo.classList.add("media-clickable");
+
+    // Clicking the picture area (above the bottom ~54px playback bar) opens the overlay
+    tlVideo.addEventListener("click", (e) => {
+      const rect = tlVideo.getBoundingClientRect();
+      const clickY = e.clientY - rect.top;
+      if (rect.height > 100 && clickY < rect.height - 54) {
+        e.preventDefault();
+        openVideoLightbox(tlVideo);
+      }
+    });
+
+    const tlHost = tlVideo.parentElement;
+    if (tlHost && !tlHost.querySelector(".media-expand-btn")) {
+      tlHost.classList.add("media-zoom-host");
+      tlHost.appendChild(
+        createExpandButton("Expand Daily Timelapse video", () => openVideoLightbox(tlVideo))
+      );
+    }
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   // Attach all UI listeners first so controls are always interactive
   document.getElementById("btn-refresh-cam")?.addEventListener("click", refreshCam);
@@ -1586,6 +1765,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchForecast();
   fetchWarnings();
   fetchRainfall();
+  initMediaLightbox();
 
   setInterval(fetchWeather, 60 * 1000);
   setInterval(refreshCam, 5 * 60 * 1000);

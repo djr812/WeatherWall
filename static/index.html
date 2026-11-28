@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=27" />
+  <link rel="stylesheet" href="/styles.css?v=28" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=25" defer></script>
+  <script src="/app.js?v=28" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -451,5 +451,36 @@
       </div>
     </section>
   </main>
+  <!-- Full-Size Media Lightbox Overlay -->
+  <div
+    class="media-lightbox"
+    id="media-lightbox"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="lightbox-title"
+    hidden
+  >
+    <div class="lightbox-dialog">
+      <div class="lightbox-header">
+        <div class="lightbox-meta">
+          <strong id="lightbox-title">Weather Media</strong>
+          <span class="muted small" id="lightbox-subtitle"></span>
+        </div>
+        <button
+          class="lightbox-close"
+          id="lightbox-close"
+          type="button"
+          aria-label="Close full-size view"
+        >
+          &times;
+        </button>
+      </div>
+
+      <div class="lightbox-stage">
+        <img id="lightbox-img" alt="Full-size Weather Cam snapshot" hidden />
+        <video id="lightbox-video" controls playsinline preload="metadata" hidden></video>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
