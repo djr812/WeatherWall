@@ -1775,22 +1775,34 @@ body.lightbox-open {
 .uv-pill.uv-vhigh { color: #fca5a5; background: rgba(239, 68, 68, 0.20);   border-color: rgba(248, 113, 113, 0.48); }
 .uv-pill.uv-ext   { color: #e9d5ff; background: rgba(168, 85, 247, 0.22);  border-color: rgba(192, 132, 252, 0.52); }
 
-/* Current Condition Statement */
+/* Hero Temperature + Current Condition Row */
+.hero-primary-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.15rem;
+}
+
+.condition-row[hidden] {
+  display: none;
+}
+
 .condition-row {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  margin-top: 0.35rem;
-  padding: 0.28rem 0.72rem 0.28rem 0.55rem;
+  margin-top: 0;
+  padding: 0.3rem 0.78rem 0.3rem 0.58rem;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.12);
   border: 1px solid rgba(148, 163, 184, 0.2);
-  width: fit-content;
+  max-width: 100%;
 }
 
 .condition-emoji {
   font-size: 1.45rem;
   line-height: 1;
+  flex-shrink: 0;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
 }
 
