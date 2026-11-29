@@ -79,6 +79,15 @@ const METRIC_CONFIG = {
     type: "bar",
     beginAtZero: true,
   },
+  solar: {
+    label: "Solar Radiation (W/m²)",
+    type: "line",
+    color: "#fbbf24",
+    bg: "rgba(251, 191, 36, 0.16)",
+    beginAtZero: true,
+    suggestedMax: 1000,
+    integerTicks: true,
+  },
   co2: {
     label: "CO₂ (ppm)",
     color: "#34d399",

@@ -671,6 +671,7 @@ def get_history(
             cur.execute(f"""
                 SELECT dateTime, usUnits, outTemp, barometer, rain,
                        windSpeed, windDir, windGust,
+                       radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
                        {AQ_PM10_COL} AS pm10_0,
                        {LIGHTNING_COUNT_COL} AS lightning_strikes
@@ -684,7 +685,9 @@ def get_history(
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
 
     step = max(1, len(rows) // max_points)
-    labels, temps, pressures, rains, co2_vals, pm10_vals, lightning_vals = [], [], [], [], [], [], []
+    labels, temps, pressures, rains, solar_vals, co2_vals, pm10_vals, lightning_vals = (
+        [], [], [], [], [], [], [], []
+    )
 
     for i in range(0, len(rows), step):
         bucket = rows[i:i + step]
@@ -710,6 +713,12 @@ def get_history(
         )
         rains.append(round(bucket_rain, 2))
 
+        bucket_solar = [
+            val for row in bucket
+            if (val := _calc_solar_wm2(row.get("radiation"), row.get("luminosity"))) is not None
+        ]
+        solar_vals.append(int(round(sum(bucket_solar) / len(bucket_solar))) if bucket_solar else None)
+
         bucket_co2 = [float(row["co2"]) for row in bucket if row["co2"] is not None]
         co2_vals.append(int(round(sum(bucket_co2) / len(bucket_co2))) if bucket_co2 else None)
 
@@ -728,6 +737,7 @@ def get_history(
         "temp": temps,
         "barometer": pressures,
         "rain": rains,
+        "solar": solar_vals,
         "co2": co2_vals,
         "pm10": pm10_vals,
         "lightning": lightning_vals,
