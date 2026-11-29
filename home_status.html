@@ -7,6 +7,7 @@
   <title>Home Status — Weather Wall</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
   <style>
     :root {
       --bg: #0b1120;
@@ -15,6 +16,7 @@
       --text: #f1f5f9;
       --muted: #94a3b8;
       --accent: #38bdf8;
+      --bar: #f59e0b;
       --ok: #34d399;
       --dc: #60a5fa;
       --warn: #fbbf24;
@@ -105,7 +107,8 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 0.5rem;
+      flex-wrap: wrap;
+      gap: 0.6rem;
       margin-bottom: 0.9rem;
     }
 
@@ -177,6 +180,42 @@
     .pill.warn { color: #fde68a; background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); }
     .pill.crit { color: #fca5a5; background: rgba(239, 68, 68, 0.2);  border-color: rgba(248, 113, 113, 0.48); }
 
+    /* Comparison Chart */
+    .chart-controls {
+      display: inline-flex;
+      gap: 0.35rem;
+      background: rgba(15, 23, 42, 0.75);
+      padding: 0.22rem;
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 0.34rem 0.72rem;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      color: #e0f2fe;
+    }
+
+    .chart-wrap {
+      position: relative;
+      width: 100%;
+      height: 260px;
+    }
+
+    /* Battery Grid */
     .batt-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -200,20 +239,9 @@
       gap: 0.5rem;
     }
 
-    .batt-name {
-      font-size: 0.88rem;
-      font-weight: 600;
-    }
-
-    .batt-reading {
-      font-size: 1.25rem;
-      font-weight: 700;
-    }
-
-    .batt-detail {
-      font-size: 0.76rem;
-      color: var(--muted);
-    }
+    .batt-name { font-size: 0.88rem; font-weight: 600; }
+    .batt-reading { font-size: 1.25rem; font-weight: 700; }
+    .batt-detail { font-size: 0.76rem; color: var(--muted); }
 
     .bar-track {
       height: 6px;
@@ -239,6 +267,7 @@
       body { padding: 0.85rem; }
       .climate-grid { grid-template-columns: 1fr; }
       .big-temp { font-size: 2.25rem; }
+      .chart-wrap { height: 220px; }
     }
   </style>
 </head>
@@ -310,6 +339,19 @@
 
     <section class="card">
       <div class="card-header">
+        <span class="card-title">24h Comparison — Inside vs. Bar Area</span>
+        <div class="chart-controls">
+          <button class="tab-btn active" data-metric="temp" type="button">Temp (°C)</button>
+          <button class="tab-btn" data-metric="hum" type="button">Humidity (%)</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="climate-chart"></canvas>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
         <span class="card-title">Ecowitt Sensor Battery Health</span>
         <span class="pill" id="battery-overall">--</span>
       </div>
@@ -318,6 +360,10 @@
   </main>
 
   <script>
+    let climateChart = null;
+    let latestHistory = null;
+    let activeMetric = "temp";
+
     function fmtTemp(v) {
       return v === null || v === undefined ? "--" : `${Number(v).toFixed(1)}°C`;
     }
@@ -346,6 +392,113 @@
       pill.className = `pill ${c.cls}`.trim();
     }
 
+    function renderComparisonChart() {
+      if (!latestHistory || typeof Chart === "undefined") return;
+
+      const isTemp = activeMetric === "temp";
+      const unit = isTemp ? "°C" : "%";
+      const insideSeries = isTemp ? latestHistory.inside_temp : latestHistory.inside_hum;
+      const barSeries = isTemp ? latestHistory.bar_temp : latestHistory.bar_hum;
+
+      const datasets = [
+        {
+          label: "Inside",
+          data: insideSeries,
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56, 189, 248, 0.12)",
+          borderWidth: 2,
+          tension: 0.3,
+          fill: false,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          spanGaps: false,
+        },
+        {
+          label: "Bar Area",
+          data: barSeries,
+          borderColor: "#f59e0b",
+          backgroundColor: "rgba(245, 158, 11, 0.12)",
+          borderWidth: 2,
+          tension: 0.3,
+          fill: false,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          spanGaps: false,
+        },
+      ];
+
+      const canvas = document.getElementById("climate-chart");
+      if (climateChart) {
+        climateChart.destroy();
+      }
+
+      climateChart = new Chart(canvas, {
+        type: "line",
+        data: {
+          labels: latestHistory.labels,
+          datasets,
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: {
+              position: "top",
+              align: "end",
+              labels: {
+                color: "#cbd5e1",
+                usePointStyle: true,
+                boxWidth: 8,
+                padding: 14,
+                font: { size: 12, weight: "600" },
+              },
+            },
+            tooltip: {
+              backgroundColor: "rgba(15, 23, 42, 0.94)",
+              borderColor: "rgba(148, 163, 184, 0.25)",
+              borderWidth: 1,
+              titleColor: "#f1f5f9",
+              bodyColor: "#e2e8f0",
+              padding: 10,
+              callbacks: {
+                label: (ctx) => {
+                  const v = ctx.parsed.y;
+                  if (v === null || v === undefined) return `${ctx.dataset.label}: --`;
+                  return `${ctx.dataset.label}: ${Number(v).toFixed(1)}${unit}`;
+                },
+                afterBody: (items) => {
+                  const inPt = items.find((i) => i.dataset.label === "Inside")?.parsed.y;
+                  const barPt = items.find((i) => i.dataset.label === "Bar Area")?.parsed.y;
+                  if (inPt == null || barPt == null) return "";
+                  const diff = barPt - inPt;
+                  const sign = diff >= 0 ? "+" : "";
+                  return `\nBar vs Inside: ${sign}${diff.toFixed(1)}${unit}`;
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              grid: { color: "rgba(148, 163, 184, 0.08)" },
+              ticks: { color: "#94a3b8", maxTicksLimit: 8, font: { size: 11 } },
+            },
+            y: {
+              min: isTemp ? undefined : 0,
+              max: isTemp ? undefined : 100,
+              grid: { color: "rgba(148, 163, 184, 0.1)" },
+              ticks: {
+                color: "#94a3b8",
+                font: { size: 11 },
+                callback: (val) => `${val}${unit}`,
+              },
+            },
+          },
+        },
+      });
+    }
+
     async function loadHomeStatus() {
       const btn = document.getElementById("btn-refresh");
       btn.disabled = true;
@@ -369,6 +522,11 @@
 
         setZone("inside", d.inside);
         setZone("bar", d.bar_area);
+
+        if (d.history_24h) {
+          latestHistory = d.history_24h;
+          renderComparisonChart();
+        }
 
         const overall = document.getElementById("battery-overall");
         overall.textContent = d.battery_summary.text;
@@ -398,9 +556,22 @@
       }
     }
 
-    document.getElementById("btn-refresh").addEventListener("click", loadHomeStatus);
-    loadHomeStatus();
-    setInterval(loadHomeStatus, 60000);
+    document.addEventListener("DOMContentLoaded", () => {
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const metric = btn.dataset.metric;
+          if (!metric || metric === activeMetric) return;
+          activeMetric = metric;
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderComparisonChart();
+        });
+      });
+
+      document.getElementById("btn-refresh").addEventListener("click", loadHomeStatus);
+      loadHomeStatus();
+      setInterval(loadHomeStatus, 60000);
+    });
   </script>
 </body>
 </html>

@@ -1783,12 +1783,14 @@ def get_home_status_data(
             latest = cur.fetchone()
 
             cur.execute("""
-                SELECT MIN(inTemp) AS in_min, MAX(inTemp) AS in_max,
-                       MIN(extraTemp1) AS bar_min, MAX(extraTemp1) AS bar_max
+                SELECT dateTime, usUnits,
+                       inTemp, inHumidity,
+                       extraTemp1, extraHumid1
                 FROM archive
                 WHERE dateTime >= %s
+                ORDER BY dateTime ASC
             """, (since_24h,))
-            minmax = cur.fetchone() or {}
+            hist_rows = cur.fetchall()
         conn.close()
     except pymysql.MySQLError as exc:
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
@@ -1811,6 +1813,35 @@ def get_home_status_data(
     bar_temp = to_metric(latest["extraTemp1"], "temp", units) if latest["extraTemp1"] is not None else None
     bar_hum = round(float(latest["extraHumid1"]), 0) if latest["extraHumid1"] is not None else None
     bar_dew = _calc_dewpoint_c(bar_temp, bar_hum)
+
+    # 24h min/max directly from history rows
+    all_in_temps = [
+        to_metric(r["inTemp"], "temp", r["usUnits"])
+        for r in hist_rows if r["inTemp"] is not None
+    ]
+    all_bar_temps = [
+        to_metric(r["extraTemp1"], "temp", r["usUnits"])
+        for r in hist_rows if r["extraTemp1"] is not None
+    ]
+
+    # Downsample to ~96 buckets (15-min resolution across 24h)
+    step = max(1, len(hist_rows) // 96)
+    h_labels, h_in_temp, h_bar_temp, h_in_hum, h_bar_hum = [], [], [], [], []
+
+    for i in range(0, len(hist_rows), step):
+        bucket = hist_rows[i:i + step]
+        mid_row = bucket[len(bucket) // 2]
+        h_labels.append(datetime.fromtimestamp(mid_row["dateTime"], tz=TIMEZONE).strftime("%H:%M"))
+
+        b_in_t = [to_metric(r["inTemp"], "temp", r["usUnits"]) for r in bucket if r["inTemp"] is not None]
+        b_bar_t = [to_metric(r["extraTemp1"], "temp", r["usUnits"]) for r in bucket if r["extraTemp1"] is not None]
+        b_in_h = [float(r["inHumidity"]) for r in bucket if r["inHumidity"] is not None]
+        b_bar_h = [float(r["extraHumid1"]) for r in bucket if r["extraHumid1"] is not None]
+
+        h_in_temp.append(round(sum(b_in_t) / len(b_in_t), 1) if b_in_t else None)
+        h_bar_temp.append(round(sum(b_bar_t) / len(b_bar_t), 1) if b_bar_t else None)
+        h_in_hum.append(round(sum(b_in_h) / len(b_in_h), 1) if b_in_h else None)
+        h_bar_hum.append(round(sum(b_bar_h) / len(b_bar_h), 1) if b_bar_h else None)
 
     batteries = [
         _eval_battery("Console", "voltage", latest.get("consBatteryVoltage")),
@@ -1837,15 +1868,22 @@ def get_home_status_data(
             "temp": round(in_temp, 1) if in_temp is not None else None,
             "humidity": int(in_hum) if in_hum is not None else None,
             "dewpoint": round(in_dew, 1) if in_dew is not None else None,
-            "min_24h": round(to_metric(minmax["in_min"], "temp", units), 1) if minmax.get("in_min") is not None else None,
-            "max_24h": round(to_metric(minmax["in_max"], "temp", units), 1) if minmax.get("in_max") is not None else None,
+            "min_24h": round(min(all_in_temps), 1) if all_in_temps else None,
+            "max_24h": round(max(all_in_temps), 1) if all_in_temps else None,
         },
         "bar_area": {
             "temp": round(bar_temp, 1) if bar_temp is not None else None,
             "humidity": int(bar_hum) if bar_hum is not None else None,
             "dewpoint": round(bar_dew, 1) if bar_dew is not None else None,
-            "min_24h": round(to_metric(minmax["bar_min"], "temp", units), 1) if minmax.get("bar_min") is not None else None,
-            "max_24h": round(to_metric(minmax["bar_max"], "temp", units), 1) if minmax.get("bar_max") is not None else None,
+            "min_24h": round(min(all_bar_temps), 1) if all_bar_temps else None,
+            "max_24h": round(max(all_bar_temps), 1) if all_bar_temps else None,
+        },
+        "history_24h": {
+            "labels": h_labels,
+            "inside_temp": h_in_temp,
+            "bar_temp": h_bar_temp,
+            "inside_hum": h_in_hum,
+            "bar_hum": h_bar_hum,
         },
         "battery_summary": overall,
         "batteries": batteries,
