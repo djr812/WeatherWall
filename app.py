@@ -1785,7 +1785,8 @@ def get_home_status_data(
             cur.execute("""
                 SELECT dateTime, usUnits,
                        inTemp, inHumidity,
-                       extraTemp1, extraHumid1
+                       extraTemp1, extraHumid1,
+                       outTemp, outHumidity
                 FROM archive
                 WHERE dateTime >= %s
                 ORDER BY dateTime ASC
@@ -1826,7 +1827,9 @@ def get_home_status_data(
 
     # Downsample to ~96 buckets (15-min resolution across 24h)
     step = max(1, len(hist_rows) // 96)
-    h_labels, h_in_temp, h_bar_temp, h_in_hum, h_bar_hum = [], [], [], [], []
+    h_labels, h_in_temp, h_bar_temp, h_out_temp, h_in_hum, h_bar_hum, h_out_hum = (
+        [], [], [], [], [], [], []
+    )
 
     for i in range(0, len(hist_rows), step):
         bucket = hist_rows[i:i + step]
@@ -1835,13 +1838,17 @@ def get_home_status_data(
 
         b_in_t = [to_metric(r["inTemp"], "temp", r["usUnits"]) for r in bucket if r["inTemp"] is not None]
         b_bar_t = [to_metric(r["extraTemp1"], "temp", r["usUnits"]) for r in bucket if r["extraTemp1"] is not None]
+        b_out_t = [to_metric(r["outTemp"], "temp", r["usUnits"]) for r in bucket if r["outTemp"] is not None]
         b_in_h = [float(r["inHumidity"]) for r in bucket if r["inHumidity"] is not None]
         b_bar_h = [float(r["extraHumid1"]) for r in bucket if r["extraHumid1"] is not None]
+        b_out_h = [float(r["outHumidity"]) for r in bucket if r["outHumidity"] is not None]
 
         h_in_temp.append(round(sum(b_in_t) / len(b_in_t), 1) if b_in_t else None)
         h_bar_temp.append(round(sum(b_bar_t) / len(b_bar_t), 1) if b_bar_t else None)
+        h_out_temp.append(round(sum(b_out_t) / len(b_out_t), 1) if b_out_t else None)
         h_in_hum.append(round(sum(b_in_h) / len(b_in_h), 1) if b_in_h else None)
         h_bar_hum.append(round(sum(b_bar_h) / len(b_bar_h), 1) if b_bar_h else None)
+        h_out_hum.append(round(sum(b_out_h) / len(b_out_h), 1) if b_out_h else None)
 
     batteries = [
         _eval_battery("Console", "voltage", latest.get("consBatteryVoltage")),
@@ -1882,8 +1889,10 @@ def get_home_status_data(
             "labels": h_labels,
             "inside_temp": h_in_temp,
             "bar_temp": h_bar_temp,
+            "out_temp": h_out_temp,
             "inside_hum": h_in_hum,
             "bar_hum": h_bar_hum,
+            "out_hum": h_out_hum,
         },
         "battery_summary": overall,
         "batteries": batteries,

@@ -339,7 +339,7 @@
 
     <section class="card">
       <div class="card-header">
-        <span class="card-title">24h Comparison — Inside vs. Bar Area</span>
+        <span class="card-title">24h Comparison — Inside, Bar Area &amp; Outdoor</span>
         <div class="chart-controls">
           <button class="tab-btn active" data-metric="temp" type="button">Temp (°C)</button>
           <button class="tab-btn" data-metric="hum" type="button">Humidity (%)</button>
@@ -399,6 +399,7 @@
       const unit = isTemp ? "°C" : "%";
       const insideSeries = isTemp ? latestHistory.inside_temp : latestHistory.inside_hum;
       const barSeries = isTemp ? latestHistory.bar_temp : latestHistory.bar_hum;
+      const outSeries = isTemp ? latestHistory.out_temp : latestHistory.out_hum;
 
       const datasets = [
         {
@@ -423,6 +424,19 @@
           fill: false,
           pointRadius: 0,
           pointHoverRadius: 4,
+          spanGaps: false,
+        },
+        {
+          label: "Outdoor",
+          data: outSeries,
+          borderColor: "rgba(148, 163, 184, 0.72)",
+          backgroundColor: "transparent",
+          borderWidth: 1.6,
+          borderDash: [5, 4],
+          tension: 0.3,
+          fill: false,
+          pointRadius: 0,
+          pointHoverRadius: 3,
           spanGaps: false,
         },
       ];
@@ -471,10 +485,17 @@
                 afterBody: (items) => {
                   const inPt = items.find((i) => i.dataset.label === "Inside")?.parsed.y;
                   const barPt = items.find((i) => i.dataset.label === "Bar Area")?.parsed.y;
-                  if (inPt == null || barPt == null) return "";
-                  const diff = barPt - inPt;
-                  const sign = diff >= 0 ? "+" : "";
-                  return `\nBar vs Inside: ${sign}${diff.toFixed(1)}${unit}`;
+                  const outPt = items.find((i) => i.dataset.label === "Outdoor")?.parsed.y;
+                  const lines = [];
+                  if (inPt != null && barPt != null) {
+                    const diff = barPt - inPt;
+                    lines.push(`Bar vs Inside: ${diff >= 0 ? "+" : ""}${diff.toFixed(1)}${unit}`);
+                  }
+                  if (inPt != null && outPt != null) {
+                    const diff = inPt - outPt;
+                    lines.push(`Inside vs Outdoor: ${diff >= 0 ? "+" : ""}${diff.toFixed(1)}${unit}`);
+                  }
+                  return lines.length ? `\n${lines.join("\n")}` : "";
                 },
               },
             },
