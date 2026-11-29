@@ -266,6 +266,26 @@ function rateDewPointComfort(dewC) {
   return { label: "Oppressive", cls: "comfort-bad", tip: "Very high moisture; heat feels intense" };
 }
 
+function rateUvRisk(uvVal) {
+  if (uvVal === null || uvVal === undefined || !Number.isFinite(Number(uvVal))) {
+    return { label: "--", cls: "", tip: "UV index unavailable" };
+  }
+  const uv = Number(uvVal);
+  if (uv < 3) {
+    return { label: "Low", cls: "uv-low", tip: "Low UV: minimal sun protection needed" };
+  }
+  if (uv < 6) {
+    return { label: "Moderate", cls: "uv-mod", tip: "Moderate UV: hat, sunscreen, and shade near midday" };
+  }
+  if (uv < 8) {
+    return { label: "High", cls: "uv-high", tip: "High UV: sun protection required; reduce midday exposure" };
+  }
+  if (uv < 11) {
+    return { label: "Very High", cls: "uv-vhigh", tip: "Very High UV: extra protection required; avoid midday sun" };
+  }
+  return { label: "Extreme", cls: "uv-ext", tip: "Extreme UV: maximum protection required; skin burns quickly" };
+}
+
 function rateBarometerCue(baroHpa, delta3h) {
   const hasBaro = baroHpa !== null && baroHpa !== undefined && Number.isFinite(Number(baroHpa));
   const hasDelta = delta3h !== null && delta3h !== undefined && Number.isFinite(Number(delta3h));
@@ -450,6 +470,15 @@ async function fetchWeather() {
       "transform",
       `rotate(${d.wind_dir_deg} 60 60)`
     );
+
+    // UV Risk Level badge
+    const uvRisk = rateUvRisk(d.uv);
+    const uvBadge = document.getElementById("uv-risk-badge");
+    if (uvBadge) {
+      uvBadge.textContent = uvRisk.label;
+      uvBadge.className = `uv-pill ${uvRisk.cls}`.trim();
+      uvBadge.title = uvRisk.tip;
+    }
 
     // Air Quality (CO2 & PM10)
     setText("co2-value", fmt(d.co2));

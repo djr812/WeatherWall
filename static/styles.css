@@ -1751,3 +1751,26 @@ body.lightbox-open {
     font-size: 0.72rem;
   }
 }
+
+/* UV Risk Level Badge */
+.uv-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.4rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+  white-space: nowrap;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.uv-pill.uv-low   { color: #6ee7b7; background: rgba(16, 185, 129, 0.16);  border-color: rgba(52, 211, 153, 0.38); }
+.uv-pill.uv-mod   { color: #fde68a; background: rgba(245, 158, 11, 0.16);  border-color: rgba(251, 191, 36, 0.40); }
+.uv-pill.uv-high  { color: #fdba74; background: rgba(249, 115, 22, 0.18);  border-color: rgba(251, 146, 60, 0.44); }
+.uv-pill.uv-vhigh { color: #fca5a5; background: rgba(239, 68, 68, 0.20);   border-color: rgba(248, 113, 113, 0.48); }
+.uv-pill.uv-ext   { color: #e9d5ff; background: rgba(168, 85, 247, 0.22);  border-color: rgba(192, 132, 252, 0.52); }
