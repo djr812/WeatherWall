@@ -101,6 +101,14 @@ const METRIC_CONFIG = {
       { value: 1500, label: "Poor ≤ 1500", color: "#fb923c" },
     ],
   },
+  pm25: {
+    label: "PM2.5 (µg/m³)",
+    type: "line",
+    color: "#2dd4bf",
+    bg: "rgba(45, 212, 191, 0.16)",
+    beginAtZero: true,
+    suggestedMax: 25,
+  },
   pm10: {
     label: "PM10 (µg/m³)",
     color: "#a78bfa",
@@ -293,6 +301,26 @@ function rateUvRisk(uvVal) {
     return { label: "Very High", cls: "uv-vhigh", tip: "Very High UV: extra protection required; avoid midday sun" };
   }
   return { label: "Extreme", cls: "uv-ext", tip: "Extreme UV: maximum protection required; skin burns quickly" };
+}
+
+function ratePm25(pmVal) {
+  if (pmVal === null || pmVal === undefined || !Number.isFinite(Number(pmVal))) {
+    return { label: "--", cls: "", tip: "PM2.5 unavailable" };
+  }
+  const v = Number(pmVal);
+  if (v < 12.5) {
+    return { label: "Good", cls: "pm25-good", tip: "Good air quality: normal background levels" };
+  }
+  if (v < 25) {
+    return { label: "Fair", cls: "pm25-fair", tip: "Fair air quality: sensitive groups monitor symptoms" };
+  }
+  if (v < 50) {
+    return { label: "Poor", cls: "pm25-poor", tip: "Poor air quality: exceeds 25 µg/m³ hourly guideline" };
+  }
+  if (v < 150) {
+    return { label: "Very Poor", cls: "pm25-vpoor", tip: "Very poor air quality: reduce outdoor activity" };
+  }
+  return { label: "Extremely Poor", cls: "pm25-ext", tip: "Extremely poor: stay indoors with windows closed" };
 }
 
 function rateBarometerCue(baroHpa, delta3h) {
@@ -508,6 +536,19 @@ async function fetchWeather() {
     if (overall) {
       overall.textContent = worst.label;
       overall.className = `badge aqi-badge ${worst.cls}`;
+    }
+
+    // PM2.5 Air Quality
+    setText(
+      "pm25-value",
+      d.pm25 !== null && d.pm25 !== undefined ? `${Number(d.pm25).toFixed(1)} µg/m³` : "--"
+    );
+    const pm25Rating = ratePm25(d.pm25);
+    const pm25Badge = document.getElementById("pm25-badge");
+    if (pm25Badge) {
+      pm25Badge.textContent = pm25Rating.label;
+      pm25Badge.className = `pm25-pill ${pm25Rating.cls}`.trim();
+      pm25Badge.title = pm25Rating.tip;
     }
 
     // Lightning Activity

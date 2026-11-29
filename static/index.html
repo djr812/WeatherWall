@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=33" />
+  <link rel="stylesheet" href="/styles.css?v=34" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=32" defer></script>
+  <script src="/app.js?v=34" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -208,6 +208,7 @@
             <button class="tab-btn" data-metric="rain" type="button">Rain</button>
             <button class="tab-btn" data-metric="solar" type="button">Solar</button>
             <button class="tab-btn" data-metric="co2" type="button">CO₂</button>
+            <button class="tab-btn" data-metric="pm25" type="button">PM2.5</button>
             <button class="tab-btn" data-metric="pm10" type="button">PM10</button>
             <button class="tab-btn" data-metric="lightning" type="button">Lightning</button>
             <button class="tab-btn" data-metric="windrose" type="button">Wind Rose</button>
@@ -246,6 +247,15 @@
           <div class="aqi-reading">
             <span class="aqi-val" id="pm10-value">--</span><small> µg/m³</small>
             <span class="aqi-pill" id="pm10-status">--</span>
+          </div>
+        </div>
+        <div class="aqi-row">
+          <div class="aq-metric">
+            <span class="muted">PM2.5</span>
+            <div class="aq-value-row">
+              <strong id="pm25-value">--</strong>
+              <span class="pm25-pill" id="pm25-badge" title="PM2.5 Air Quality">--</span>
+            </div>
           </div>
         </div>
       </div>

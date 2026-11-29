@@ -140,6 +140,7 @@ WMO_WEATHER_MAP = {
 
 AQ_CO2_COL = "co2"
 AQ_PM10_COL = "pm10_0"
+AQ_PM25_COL = os.getenv("AQ_PM25_COL", "pm2_5")
 
 RAIN_CACHE_TTL = int(os.getenv("RAIN_CACHE_TTL", "300"))
 RAIN_CACHE_FILE = Path("/tmp/weatherwall_rain_cache.json")
@@ -568,7 +569,8 @@ def get_current_weather():
                        barometer, windSpeed, windDir, windGust, rainRate,
                        heatindex, windchill, UV, radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
-                       {AQ_PM10_COL} AS pm10_0
+                       {AQ_PM10_COL} AS pm10_0,
+                       {AQ_PM25_COL} AS pm2_5
                 FROM archive
                 ORDER BY dateTime DESC
                 LIMIT 1
@@ -751,6 +753,7 @@ def get_current_weather():
         "co2_max": round_or_none(today.get("max_co2"), 0),
         "pm10_0": round_or_none(latest.get("pm10_0"), 1),
         "pm10_0_max": round_or_none(today.get("max_pm10_0"), 1),
+        "pm25": round(float(latest["pm2_5"]), 1) if latest.get("pm2_5") is not None else None,
         "lightning_today": lightning_today,
         "lightning_1h": lightning_1h,
         "lightning_closest_today": lightning_closest_today,
@@ -867,6 +870,7 @@ def get_history(
                        windSpeed, windDir, windGust,
                        radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
+                       {AQ_PM25_COL} AS pm2_5,
                        {AQ_PM10_COL} AS pm10_0,
                        {LIGHTNING_COUNT_COL} AS lightning_strikes
                 FROM archive
@@ -879,8 +883,8 @@ def get_history(
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
 
     step = max(1, len(rows) // max_points)
-    labels, temps, pressures, rains, solar_vals, co2_vals, pm10_vals, lightning_vals = (
-        [], [], [], [], [], [], [], []
+    labels, temps, pressures, rains, solar_vals, co2_vals, pm25_vals, pm10_vals, lightning_vals = (
+        [], [], [], [], [], [], [], [], []
     )
 
     for i in range(0, len(rows), step):
@@ -916,6 +920,9 @@ def get_history(
         bucket_co2 = [float(row["co2"]) for row in bucket if row["co2"] is not None]
         co2_vals.append(int(round(sum(bucket_co2) / len(bucket_co2))) if bucket_co2 else None)
 
+        bucket_pm25 = [float(row["pm2_5"]) for row in bucket if row["pm2_5"] is not None]
+        pm25_vals.append(round(sum(bucket_pm25) / len(bucket_pm25), 1) if bucket_pm25 else None)
+
         bucket_pm10 = [float(row["pm10_0"]) for row in bucket if row["pm10_0"] is not None]
         pm10_vals.append(round(sum(bucket_pm10) / len(bucket_pm10), 1) if bucket_pm10 else None)
 
@@ -933,6 +940,7 @@ def get_history(
         "rain": rains,
         "solar": solar_vals,
         "co2": co2_vals,
+        "pm25": pm25_vals,
         "pm10": pm10_vals,
         "lightning": lightning_vals,
         "windrose": _build_wind_rose(rows),
