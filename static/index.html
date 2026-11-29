@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=30" />
+  <link rel="stylesheet" href="/styles.css?v=32" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=31" defer></script>
+  <script src="/app.js?v=32" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -67,6 +67,10 @@
       <div class="hero-temp-row">
         <span id="temp-value" class="hero-temp">--</span>
         <span class="hero-unit">°C</span>
+      </div>
+      <div class="condition-row" id="current-condition" hidden>
+          <span class="condition-emoji" id="condition-emoji" aria-hidden="true"></span>
+          <span class="condition-text" id="condition-text">--</span>
       </div>
       <div class="hero-meta">
         <span>Feels like <strong id="feels-like">--</strong>°C</span>

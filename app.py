@@ -168,10 +168,89 @@ COMPASS_16 = [
     "W", "WNW", "NW", "NNW",
 ]
 
+CONDITION_CACHE_FILE = Path("/tmp/weatherwall_condition.json")
+CONDITION_CACHE_TTL = 600
+
 HOME_STATUS_FILE = Path(__file__).resolve().parent / "home_status.html"
 home_security = HTTPBasic()
 
 app = FastAPI(title="Weather Wall API")
+
+def _condition_code_to_emoji(code: int | None, is_day: bool) -> str:
+    if code == 1000:
+        return "☀️" if is_day else "🌙"
+    if code == 1003:
+        return "⛅" if is_day else "☁️"
+    if code in (1006, 1009):
+        return "☁️"
+    if code in (1030, 1135, 1147):
+        return "🌫️"
+    if code in (1087, 1273, 1276, 1279, 1282):
+        return "⛈️"
+    if code in (1063, 1150, 1153, 1180, 1183, 1240):
+        return "🌦️" if is_day else "🌧️"
+    if code in (1168, 1171, 1186, 1189, 1192, 1195, 1198, 1201, 1243, 1246):
+        return "🌧️"
+    if code in (1237, 1261, 1264):
+        return "🌨️"
+    if code in (1066, 1069, 1072, 1114, 1117, 1204, 1207, 1210, 1213,
+                1216, 1219, 1222, 1225, 1249, 1252, 1255, 1258):
+        return "❄️"
+    return "☀️" if is_day else "🌙"
+
+
+def _fetch_current_condition() -> dict | None:
+    now_ts = time.time()
+    if CONDITION_CACHE_FILE.exists():
+        try:
+            cached = json.loads(CONDITION_CACHE_FILE.read_text())
+            if now_ts - cached.get("_ts", 0) < CONDITION_CACHE_TTL:
+                return cached.get("condition")
+        except Exception:
+            pass
+
+    if not WEATHERAPI_KEY:
+        return None
+
+    try:
+        resp = httpx.get(
+            "https://api.weatherapi.com/v1/current.json",
+            params={
+                "key": WEATHERAPI_KEY,
+                "q": f"{STATION_LAT},{STATION_LON}",
+                "aqi": "no",
+            },
+            timeout=8.0,
+        )
+        resp.raise_for_status()
+        cur_data = resp.json().get("current", {})
+        cond = cur_data.get("condition", {})
+        code = cond.get("code")
+        is_day = bool(cur_data.get("is_day", 1))
+        text = (cond.get("text") or "").strip()
+        icon = cond.get("icon") or ""
+        if icon.startswith("//"):
+            icon = f"https:{icon}"
+
+        if not text:
+            return None
+
+        result = {
+            "text": text,
+            "code": code,
+            "is_day": is_day,
+            "emoji": _condition_code_to_emoji(code, is_day),
+            "icon": icon,
+        }
+        CONDITION_CACHE_FILE.write_text(json.dumps({"_ts": now_ts, "condition": result}))
+        return result
+    except Exception:
+        if CONDITION_CACHE_FILE.exists():
+            try:
+                return json.loads(CONDITION_CACHE_FILE.read_text()).get("condition")
+            except Exception:
+                pass
+        return None
 
 def require_home_auth(credentials: HTTPBasicCredentials = Depends(home_security)) -> str:
     expected_user = os.getenv("HOME_STATUS_USER", "dave")
@@ -692,6 +771,7 @@ def get_current_weather():
         "cam_resume": cam_resume_text,
         "timelapse_mtime": timelapse_mtime,
         "timelapse_updated": timelapse_updated,
+        "condition": _fetch_current_condition(),
     }
 
 def _build_wind_rose(rows: list[dict]) -> dict:

@@ -575,6 +575,18 @@ async function fetchWeather() {
       sunPill.title = `Ferny Grove daylight: ${d.daylight}`;
     }
 
+    // Current sky condition (WeatherAPI)
+    const condRow = document.getElementById("current-condition");
+    if (condRow) {
+      if (d.condition && d.condition.text) {
+        setText("condition-emoji", d.condition.emoji || "");
+        setText("condition-text", d.condition.text);
+        condRow.hidden = false;
+      } else {
+        condRow.hidden = true;
+      }
+    }
+
     const nextCamNight = Boolean(d.cam_is_night);
     const camModeChanged = nextCamNight !== camIsNight;
     camIsNight = nextCamNight;
