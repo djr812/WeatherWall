@@ -10,12 +10,14 @@ from typing import Literal
 import httpx
 import pymysql
 import math
+import secrets
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Depends, Response, status
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from astral import LocationInfo, moon
 from astral.sun import sun
 
@@ -166,7 +168,119 @@ COMPASS_16 = [
     "W", "WNW", "NW", "NNW",
 ]
 
+HOME_STATUS_FILE = Path(__file__).resolve().parent / "home_status.html"
+home_security = HTTPBasic()
+
 app = FastAPI(title="Weather Wall API")
+
+def require_home_auth(credentials: HTTPBasicCredentials = Depends(home_security)) -> str:
+    expected_user = os.getenv("HOME_STATUS_USER", "dave")
+    expected_pass = os.getenv("HOME_STATUS_PASS", "")
+    if not expected_pass:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="HOME_STATUS_PASS is not configured in .env",
+        )
+    user_ok = secrets.compare_digest(credentials.username.encode("utf-8"), expected_user.encode("utf-8"))
+    pass_ok = secrets.compare_digest(credentials.password.encode("utf-8"), expected_pass.encode("utf-8"))
+    if not (user_ok and pass_ok):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+            headers={"WWW-Authenticate": 'Basic realm="Weather Wall Home Status"'},
+        )
+    return credentials.username
+
+
+def _calc_dewpoint_c(temp_c: float | None, rh: float | None) -> float | None:
+    if temp_c is None or rh is None or rh <= 0:
+        return None
+    a, b = 17.625, 243.04
+    gamma = math.log(rh / 100.0) + (a * temp_c) / (b + temp_c)
+    return round((b * gamma) / (a - gamma), 1)
+
+
+def _eval_battery(name: str, kind: str, raw_val) -> dict:
+    if raw_val is None:
+        return {
+            "name": name,
+            "kind": kind,
+            "state": "unknown",
+            "badge": "No Data",
+            "reading": "--",
+            "detail": "Waiting for sensor telemetry",
+            "pct": None,
+        }
+
+    val = float(raw_val)
+
+    if kind == "voltage":
+        if val >= 3.7:
+            state, badge, detail = "ok", "Healthy", "Normal operating voltage"
+        elif val >= 3.5:
+            state, badge, detail = "warn", "Low", "Check power or backup battery"
+        else:
+            state, badge, detail = "crit", "Critical", "Battery critically low"
+        pct = max(0, min(100, int(round((val - 3.3) / (4.3 - 3.3) * 100))))
+        return {
+            "name": name,
+            "kind": kind,
+            "state": state,
+            "badge": badge,
+            "reading": f"{val:.2f} V",
+            "detail": detail,
+            "pct": pct,
+        }
+
+    if kind == "binary":
+        if int(round(val)) == 0:
+            return {
+                "name": name,
+                "kind": kind,
+                "state": "ok",
+                "badge": "OK",
+                "reading": "Normal",
+                "detail": "Battery level good",
+                "pct": 100,
+            }
+        return {
+            "name": name,
+            "kind": kind,
+            "state": "crit",
+            "badge": "Replace",
+            "reading": "Low",
+            "detail": "Low battery alert active",
+            "pct": 15,
+        }
+
+    # 0–5 bar scale where 6 = DC / USB powered
+    bars = int(round(val))
+    if bars >= 6:
+        return {
+            "name": name,
+            "kind": kind,
+            "state": "dc",
+            "badge": "USB / DC",
+            "reading": "External Power",
+            "detail": "Running on external power",
+            "pct": 100,
+        }
+    if bars >= 3:
+        state, badge, detail = "ok", "OK", f"{bars} of 5 bars remaining"
+    elif bars == 2:
+        state, badge, detail = "warn", "Low", "Plan battery replacement soon"
+    else:
+        state, badge, detail = "crit", "Replace", "Battery nearly depleted"
+
+    return {
+        "name": name,
+        "kind": kind,
+        "state": state,
+        "badge": badge,
+        "reading": f"{bars}/5 bars",
+        "detail": detail,
+        "pct": max(0, min(100, bars * 20)),
+    }
 
 def _calc_solar_wm2(radiation, luminosity) -> int | None:
     if radiation is not None:
@@ -1630,6 +1744,112 @@ def get_favicon():
         media_type="image/svg+xml",
         headers={"Cache-Control": "public, max-age=86400"},
     )
+
+@app.get("/home", include_in_schema=False)
+def get_home_status_page(_user: str = Depends(require_home_auth)):
+    if not HOME_STATUS_FILE.exists():
+        raise HTTPException(status_code=404, detail="home_status.html not found")
+    return FileResponse(
+        HOME_STATUS_FILE,
+        media_type="text/html",
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.get("/api/home", include_in_schema=False)
+def get_home_status_data(
+    response: Response,
+    _user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    since_24h = int((datetime.now(TIMEZONE) - timedelta(hours=24)).timestamp())
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT dateTime, usUnits,
+                       inTemp, inHumidity, inDewpoint,
+                       extraTemp1, extraHumid1,
+                       consBatteryVoltage,
+                       outTempBatteryStatus,
+                       txBatteryStatus,
+                       batteryStatus1,
+                       batteryStatus2
+                FROM archive
+                ORDER BY dateTime DESC
+                LIMIT 1
+            """)
+            latest = cur.fetchone()
+
+            cur.execute("""
+                SELECT MIN(inTemp) AS in_min, MAX(inTemp) AS in_max,
+                       MIN(extraTemp1) AS bar_min, MAX(extraTemp1) AS bar_max
+                FROM archive
+                WHERE dateTime >= %s
+            """, (since_24h,))
+            minmax = cur.fetchone() or {}
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    if not latest:
+        raise HTTPException(status_code=404, detail="No WeeWX archive records found")
+
+    units = latest["usUnits"]
+    obs_dt = datetime.fromtimestamp(latest["dateTime"], tz=TIMEZONE)
+    age_min = max(0, int(round((datetime.now(TIMEZONE) - obs_dt).total_seconds() / 60)))
+
+    in_temp = to_metric(latest["inTemp"], "temp", units) if latest["inTemp"] is not None else None
+    in_hum = round(float(latest["inHumidity"]), 0) if latest["inHumidity"] is not None else None
+    in_dew = (
+        to_metric(latest["inDewpoint"], "temp", units)
+        if latest["inDewpoint"] is not None
+        else _calc_dewpoint_c(in_temp, in_hum)
+    )
+
+    bar_temp = to_metric(latest["extraTemp1"], "temp", units) if latest["extraTemp1"] is not None else None
+    bar_hum = round(float(latest["extraHumid1"]), 0) if latest["extraHumid1"] is not None else None
+    bar_dew = _calc_dewpoint_c(bar_temp, bar_hum)
+
+    batteries = [
+        _eval_battery("Console", "voltage", latest.get("consBatteryVoltage")),
+        _eval_battery("Outdoor T/RH Sensor", "binary", latest.get("outTempBatteryStatus")),
+        _eval_battery("Sensor Array", "binary", latest.get("txBatteryStatus")),
+        _eval_battery("Lightning Sensor", "bars", latest.get("batteryStatus1")),
+        _eval_battery("AQI Combo Sensor", "bars", latest.get("batteryStatus2")),
+    ]
+
+    states = {b["state"] for b in batteries}
+    if "crit" in states:
+        overall = {"state": "crit", "text": "Battery replacement required"}
+    elif "warn" in states:
+        overall = {"state": "warn", "text": "One or more batteries getting low"}
+    elif "unknown" in states:
+        overall = {"state": "warn", "text": "Some sensor telemetry missing"}
+    else:
+        overall = {"state": "ok", "text": "All sensors healthy"}
+
+    return {
+        "updated_at": obs_dt.strftime("%a %d %b %Y, %I:%M %p"),
+        "age_minutes": age_min,
+        "inside": {
+            "temp": round(in_temp, 1) if in_temp is not None else None,
+            "humidity": int(in_hum) if in_hum is not None else None,
+            "dewpoint": round(in_dew, 1) if in_dew is not None else None,
+            "min_24h": round(to_metric(minmax["in_min"], "temp", units), 1) if minmax.get("in_min") is not None else None,
+            "max_24h": round(to_metric(minmax["in_max"], "temp", units), 1) if minmax.get("in_max") is not None else None,
+        },
+        "bar_area": {
+            "temp": round(bar_temp, 1) if bar_temp is not None else None,
+            "humidity": int(bar_hum) if bar_hum is not None else None,
+            "dewpoint": round(bar_dew, 1) if bar_dew is not None else None,
+            "min_24h": round(to_metric(minmax["bar_min"], "temp", units), 1) if minmax.get("bar_min") is not None else None,
+            "max_24h": round(to_metric(minmax["bar_max"], "temp", units), 1) if minmax.get("bar_max") is not None else None,
+        },
+        "battery_summary": overall,
+        "batteries": batteries,
+    }
 
 # Serve static frontend files at the root path
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
