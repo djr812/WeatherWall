@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=44" />
+  <link rel="stylesheet" href="/styles.css?v=45" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=44" defer></script>
+  <script src="/app.js?v=45" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -350,6 +350,23 @@
         <div class="creek-header-meta">
           <span class="badge creek-badge sev-normal" id="creek-overall-badge">--</span>
           <span class="muted small" id="creek-updated">Loading BCC gauges...</span>
+          <button
+            class="btn-subtle creek-cam-btn"
+            id="btn-creek-cams"
+            type="button"
+            title="View live QLDTraffic corridor cameras near Kedron Brook"
+          >
+            Live Corridor Cams
+          </button>
+          <a
+            class="btn-subtle creek-ext-link"
+            href="https://www.brisbane.qld.gov.au/community-support-and-safety/natural-disasters-and-emergencies/emergency-dashboard"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open Brisbane City Council Emergency Dashboard (flood cameras & alerts)"
+          >
+            BCC Flood Map ↗
+          </a>
         </div>
       </div>
 
@@ -569,6 +586,8 @@
           &times;
         </button>
       </div>
+
+      <div class="lightbox-cam-bar" id="lightbox-cam-bar" hidden></div>
 
       <div class="lightbox-stage">
         <img id="lightbox-img" alt="Full-size Weather Cam snapshot" hidden />

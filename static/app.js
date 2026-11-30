@@ -1972,6 +1972,18 @@ function createExpandButton(ariaLabel, onClick) {
   return btn;
 }
 
+let corridorCamsCache = null;
+let activeCorridorCamId = null;
+
+function hideLightboxCamBar() {
+  const bar = document.getElementById("lightbox-cam-bar");
+  if (bar) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+  }
+  activeCorridorCamId = null;
+}
+
 function openImageLightbox(imgEl) {
   const overlay = document.getElementById("media-lightbox");
   const lbImg = document.getElementById("lightbox-img");
@@ -1980,6 +1992,8 @@ function openImageLightbox(imgEl) {
 
   const src = imgEl.currentSrc || imgEl.getAttribute("src");
   if (!src) return;
+
+  hideLightboxCamBar();
 
   // Reset video element when switching to image view
   lbVideo.pause();
@@ -2009,6 +2023,8 @@ function openVideoLightbox(videoEl) {
   const sourceEl = videoEl.querySelector("source");
   const src = videoEl.currentSrc || sourceEl?.getAttribute("src") || videoEl.getAttribute("src");
   if (!src) return;
+
+  hideLightboxCamBar();
 
   const resumeTime = Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
   videoEl.pause();
@@ -2042,6 +2058,91 @@ function openVideoLightbox(videoEl) {
   document.body.classList.add("lightbox-open");
 }
 
+function selectCorridorCam(cam, attribution, forceRefresh = false) {
+  const lbImg = document.getElementById("lightbox-img");
+  const bar = document.getElementById("lightbox-cam-bar");
+  if (!lbImg || !cam) return;
+
+  activeCorridorCamId = cam.id;
+
+  if (bar) {
+    bar.querySelectorAll(".lightbox-cam-pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.camId === cam.id);
+    });
+  }
+
+  const nowStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  setText("lightbox-title", cam.title);
+  setText("lightbox-subtitle", `Loaded ${nowStr} · ${attribution || "QLDTraffic"}`);
+
+  const forceParam = forceRefresh ? "&force=1" : "";
+  lbImg.alt = cam.title;
+  lbImg.src = `/api/creek/cam/${encodeURIComponent(cam.id)}?t=${Date.now()}${forceParam}`;
+  lbImg.hidden = false;
+}
+
+async function openCorridorCamsLightbox(initialCamId = null) {
+  const overlay = document.getElementById("media-lightbox");
+  const lbImg = document.getElementById("lightbox-img");
+  const lbVideo = document.getElementById("lightbox-video");
+  const bar = document.getElementById("lightbox-cam-bar");
+  if (!overlay || !lbImg || !lbVideo || !bar) return;
+
+  // Reset video element
+  lbVideo.pause();
+  lbVideo.removeAttribute("src");
+  lbVideo.load();
+  lbVideo.hidden = true;
+  activeInlineVideo = null;
+
+  if (!corridorCamsCache) {
+    try {
+      const res = await fetch("/api/creek/cameras", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      corridorCamsCache = await res.json();
+    } catch (err) {
+      console.error("Corridor cameras load failed:", err);
+      return;
+    }
+  }
+
+  const cams = corridorCamsCache?.cameras || [];
+  const attribution = corridorCamsCache?.attribution || "QLDTraffic";
+  if (!cams.length) return;
+
+  bar.innerHTML = "";
+  const pillsWrap = document.createElement("div");
+  pillsWrap.className = "lightbox-cam-pills";
+
+  cams.forEach((cam) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "lightbox-cam-pill";
+    btn.dataset.camId = cam.id;
+    btn.textContent = cam.label;
+    btn.addEventListener("click", () => selectCorridorCam(cam, attribution, false));
+    pillsWrap.appendChild(btn);
+  });
+
+  const refreshBtn = document.createElement("button");
+  refreshBtn.type = "button";
+  refreshBtn.className = "btn-subtle";
+  refreshBtn.textContent = "Refresh Shot";
+  refreshBtn.addEventListener("click", () => {
+    const cur = cams.find((c) => c.id === activeCorridorCamId) || cams[0];
+    selectCorridorCam(cur, attribution, true);
+  });
+
+  bar.append(pillsWrap, refreshBtn);
+  bar.hidden = false;
+
+  const chosen = cams.find((c) => c.id === initialCamId) || cams[0];
+  selectCorridorCam(chosen, attribution, false);
+
+  overlay.hidden = false;
+  document.body.classList.add("lightbox-open");
+}
+
 function closeMediaLightbox() {
   const overlay = document.getElementById("media-lightbox");
   const lbImg = document.getElementById("lightbox-img");
@@ -2067,6 +2168,7 @@ function closeMediaLightbox() {
     lbImg.removeAttribute("src");
   }
 
+  hideLightboxCamBar();
   activeInlineVideo = null;
   overlay.hidden = true;
   document.body.classList.remove("lightbox-open");
@@ -2295,6 +2397,7 @@ async function fetchCreek() {
 document.addEventListener("DOMContentLoaded", () => {
   // Attach all UI listeners first so controls are always interactive
   document.getElementById("btn-refresh-cam")?.addEventListener("click", refreshCam);
+  document.getElementById("btn-creek-cams")?.addEventListener("click", () => openCorridorCamsLightbox());
 
   document.querySelectorAll(".range-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

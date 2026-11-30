@@ -190,6 +190,47 @@ KEDRON_GAUGES = [
     },
 ]
 
+CORRIDOR_CAM_CACHE_TTL = 30
+CORRIDOR_CAM_CACHE_DIR = Path("/tmp")
+
+KEDRON_CORRIDOR_CAMS = [
+    {
+        "id": "134",
+        "label": "Everton Park (South Pine)",
+        "title": "Everton Park — South Pine Rd & Stafford Rd (North)",
+        "direction": "North",
+        "href": "https://cameras.qldtraffic.qld.gov.au/Metropolitan/MRMETRO-1217.jpg",
+    },
+    {
+        "id": "128",
+        "label": "Everton Park (Old Northern)",
+        "title": "Everton Park — Old Northern Rd & Rogers Pde (North)",
+        "direction": "North",
+        "href": "https://cameras.qldtraffic.qld.gov.au/Metropolitan/MRMETRO-1225.jpg",
+    },
+    {
+        "id": "87",
+        "label": "Enoggera (Samford Rd)",
+        "title": "Enoggera — Samford Rd & Wardell St (West)",
+        "direction": "West",
+        "href": "https://cameras.qldtraffic.qld.gov.au/Metropolitan/MRMETRO-1456.jpg",
+    },
+    {
+        "id": "35",
+        "label": "Kedron (Gympie Rd)",
+        "title": "Kedron — Gympie Rd & Leckie Rd (South)",
+        "direction": "South",
+        "href": "https://cameras.qldtraffic.qld.gov.au/Metropolitan/Gympie_Stafford_Rd_Sth.jpg",
+    },
+    {
+        "id": "138",
+        "label": "Chermside (Gympie Rd)",
+        "title": "Chermside — Gympie Rd & Webster Rd (Southeast)",
+        "direction": "SouthEast",
+        "href": "https://cameras.qldtraffic.qld.gov.au/Metropolitan/MRMETRO-1213.jpg",
+    },
+]
+
 LUX_TO_WM2 = 126.7
 
 LIGHTNING_DIST_COL = "lightning_distance"
@@ -2726,6 +2767,81 @@ async def get_kedron_brook():
         pass
 
     return payload
+
+@app.get("/api/creek/cameras")
+def get_corridor_cameras():
+    return {
+        "attribution": "© State of Queensland (TMR) · QLDTraffic",
+        "cameras": [
+            {
+                "id": c["id"],
+                "label": c["label"],
+                "title": c["title"],
+                "direction": c["direction"],
+            }
+            for c in KEDRON_CORRIDOR_CAMS
+        ],
+    }
+
+
+@app.get("/api/creek/cam/{cam_id}")
+async def get_corridor_cam_image(
+    cam_id: str,
+    force: int = Query(default=0),
+):
+    cam = next((c for c in KEDRON_CORRIDOR_CAMS if c["id"] == cam_id), None)
+    if not cam:
+        raise HTTPException(status_code=404, detail="Unknown camera ID")
+
+    no_cache_headers = {"Cache-Control": "no-store, no-cache"}
+    cache_file = CORRIDOR_CAM_CACHE_DIR / f"weatherwall_corridor_cam_{cam_id}.jpg"
+    now_epoch = time.time()
+
+    if not force and cache_file.is_file():
+        try:
+            if now_epoch - cache_file.stat().st_mtime < CORRIDOR_CAM_CACHE_TTL:
+                return Response(
+                    content=cache_file.read_bytes(),
+                    media_type="image/jpeg",
+                    headers=no_cache_headers,
+                )
+        except OSError:
+            pass
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=10.0,
+            follow_redirects=True,
+            headers={"User-Agent": "WeatherWall/1.0"},
+        ) as client:
+            resp = await client.get(cam["href"])
+            resp.raise_for_status()
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if not resp.content or not ctype.startswith("image/"):
+                raise ValueError("Upstream did not return an image")
+            img_bytes = resp.content
+
+        try:
+            cache_file.write_bytes(img_bytes)
+        except OSError:
+            pass
+
+        return Response(
+            content=img_bytes,
+            media_type="image/jpeg",
+            headers=no_cache_headers,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        if cache_file.is_file():
+            try:
+                return Response(
+                    content=cache_file.read_bytes(),
+                    media_type="image/jpeg",
+                    headers=no_cache_headers,
+                )
+            except OSError:
+                pass
+        raise HTTPException(status_code=503, detail=f"Unable to load camera snapshot: {exc}")
 
 FAVICON_PATH = Path(__file__).resolve().parent / "static" / "favicon.svg"
 
