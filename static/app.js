@@ -2394,10 +2394,212 @@ async function fetchCreek() {
   }
 }
 
+function scrollToFireCard() {
+  const card = document.getElementById("card-fire");
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+  card.classList.remove("is-highlighted");
+  void card.offsetWidth;
+  card.classList.add("is-highlighted");
+  setTimeout(() => card.classList.remove("is-highlighted"), 1800);
+}
+
+function renderFire(data) {
+  if (!data) return;
+
+  const today = data.today || {
+    code: "none",
+    label: "No Rating",
+    action: "No proactive action required",
+  };
+  const nearbyCount = Number(data.nearby_count || 0);
+  const radiusKm = Number(data.radius_km || 25);
+
+  // 1. Compact clickable Fire Danger bar inside Forecast card
+  const promptBar = document.getElementById("fire-prompt-bar");
+  const promptPill = document.getElementById("fire-prompt-pill");
+  const promptText = document.getElementById("fire-prompt-text");
+  const promptCta = document.getElementById("fire-prompt-cta");
+
+  if (promptBar && promptPill && promptText) {
+    let barCode = today.code || "none";
+    const incRank = data.highest_incident_level?.rank || 0;
+    if (incRank >= 4) barCode = "catastrophic";
+    else if (incRank === 3 && (today.rank || 0) < 3) barCode = "extreme";
+    else if (incRank === 2 && (today.rank || 0) < 2) barCode = "high";
+
+    promptBar.className = `fire-prompt-bar fdr-${barCode}`;
+    promptPill.className = `fdr-pill fdr-${today.code || "none"}`;
+    promptPill.textContent = `Fire Danger: ${today.label}`;
+
+    if (nearbyCount > 0) {
+      const noun = nearbyCount === 1 ? "incident" : "incidents";
+      promptText.textContent = `${nearbyCount} active ${noun} within ${radiusKm} km · ${today.action}`;
+    } else {
+      promptText.textContent = `${today.action} · No active incidents within ${radiusKm} km`;
+    }
+
+    if (promptCta) {
+      promptCta.textContent =
+        nearbyCount > 0 ? `View ${nearbyCount} nearby ↓` : "4-day outlook & map ↓";
+    }
+    promptBar.hidden = false;
+  }
+
+  // 2. Full-width Fire Danger card header
+  const todayBadge = document.getElementById("fire-today-badge");
+  if (todayBadge) {
+    todayBadge.className = `fdr-pill fdr-${today.code || "none"}`;
+    todayBadge.textContent = `Today: ${today.label}`;
+  }
+
+  setText(
+    "fire-updated",
+    data.updated_display ? `Checked ${data.updated_display} · BOM & QFD` : "BOM & QFD"
+  );
+
+  // 3. 4-Day AFDRS Outlook tiles
+  const outlookGrid = document.getElementById("fire-outlook-grid");
+  if (outlookGrid) {
+    outlookGrid.innerHTML = "";
+    const days = Array.isArray(data.outlook) ? data.outlook : [];
+    if (!days.length) {
+      outlookGrid.innerHTML = `<div class="muted small">Fire Danger outlook currently unavailable.</div>`;
+    } else {
+      days.forEach((d, idx) => {
+        const tile = document.createElement("div");
+        tile.className = `fire-day-tile fdr-${d.code || "none"}${idx === 0 ? " is-today" : ""}`;
+
+        const head = document.createElement("div");
+        head.className = "fire-day-head";
+        const nameEl = document.createElement("span");
+        nameEl.className = "fire-day-name";
+        nameEl.textContent = d.day_label;
+        const dateEl = document.createElement("span");
+        dateEl.className = "fire-day-date";
+        dateEl.textContent = d.date_short;
+        head.append(nameEl, dateEl);
+
+        const pill = document.createElement("span");
+        pill.className = `fdr-pill fdr-${d.code || "none"}`;
+        pill.style.alignSelf = "flex-start";
+        pill.textContent = d.label;
+
+        const actionEl = document.createElement("div");
+        actionEl.className = "fire-day-action";
+        actionEl.textContent = d.action || "";
+
+        tile.append(head, pill, actionEl);
+        outlookGrid.appendChild(tile);
+      });
+    }
+  }
+
+  // 4. Nearby QFD Bushfire Incidents (within 25 km)
+  setText("fire-incidents-heading", `Active Incidents Within ${radiusKm} km`);
+  const statewide = Number(data.statewide_count || 0);
+  setText(
+    "fire-incidents-summary",
+    nearbyCount > 0
+      ? `${nearbyCount} nearby · ${statewide} statewide (QFD)`
+      : `0 nearby · ${statewide} statewide (QFD)`
+  );
+
+  const list = document.getElementById("fire-incidents-list");
+  if (!list) return;
+  list.innerHTML = "";
+
+  const incidents = Array.isArray(data.incidents) ? data.incidents : [];
+  if (!incidents.length) {
+    const clear = document.createElement("div");
+    clear.className = "fire-all-clear";
+    clear.textContent = `All clear — no active bushfire warnings or vegetation fire incidents reported within ${radiusKm} km of Ferny Grove.`;
+    list.appendChild(clear);
+    return;
+  }
+
+  incidents.forEach((inc) => {
+    const lvlCode = inc.level?.code || "info";
+    const row = document.createElement("div");
+    row.className = `fire-incident-item lvl-${lvlCode}`;
+
+    const top = document.createElement("div");
+    top.className = "fire-inc-top";
+
+    const badges = document.createElement("div");
+    badges.className = "fire-inc-badges";
+
+    const lvlPill = document.createElement("span");
+    lvlPill.className = `qfd-lvl-pill lvl-${lvlCode}`;
+    lvlPill.textContent = inc.level?.label || "Information";
+    badges.appendChild(lvlPill);
+
+    const distEl = document.createElement("span");
+    distEl.className = "fire-inc-dist";
+    distEl.textContent = `${Number(inc.distance_km).toFixed(1)} km ${inc.bearing || ""}`.trim();
+    badges.appendChild(distEl);
+
+    const typeEl = document.createElement("span");
+    typeEl.className = "muted small";
+    typeEl.textContent = inc.incident_type || "Vegetation Fire";
+
+    top.append(badges, typeEl);
+
+    const titleEl = document.createElement("div");
+    titleEl.className = "fire-inc-title";
+    titleEl.textContent = inc.title;
+
+    row.append(top, titleEl);
+
+    if (inc.call_to_action) {
+      const ctaEl = document.createElement("div");
+      ctaEl.className = "fire-inc-cta";
+      ctaEl.textContent = inc.call_to_action;
+      row.appendChild(ctaEl);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "fire-inc-meta";
+    const parts = [];
+    if (inc.status) parts.push(`Status: ${inc.status}`);
+    if (inc.vehicles_on_scene > 0 || inc.vehicles_enroute > 0) {
+      const enroute = inc.vehicles_enroute > 0 ? `, ${inc.vehicles_enroute} en route` : "";
+      parts.push(`Crews: ${inc.vehicles_on_scene} on scene${enroute}`);
+    }
+    if (inc.updated) parts.push(`Updated: ${inc.updated}`);
+    parts.forEach((txt) => {
+      const sp = document.createElement("span");
+      sp.textContent = txt;
+      meta.appendChild(sp);
+    });
+    if (parts.length) row.appendChild(meta);
+
+    list.appendChild(row);
+  });
+}
+
+async function fetchFire() {
+  try {
+    const pageParams = new URLSearchParams(window.location.search);
+    const preview = pageParams.get("preview");
+    const url = preview === "fire" ? "/api/fire?preview=fire" : "/api/fire";
+
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderFire(data);
+  } catch (err) {
+    console.error("Fire status fetch failed:", err);
+    setText("fire-updated", "Unavailable");
+    setText("fire-incidents-summary", "Unavailable");
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   // Attach all UI listeners first so controls are always interactive
   document.getElementById("btn-refresh-cam")?.addEventListener("click", refreshCam);
   document.getElementById("btn-creek-cams")?.addEventListener("click", () => openCorridorCamsLightbox());
+  document.getElementById("fire-prompt-bar")?.addEventListener("click", scrollToFireCard);
 
   document.querySelectorAll(".range-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2475,6 +2677,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchRainfall();
   fetchOnThisDay();
   fetchCreek();
+  fetchFire();
   initMediaLightbox();
 
   setInterval(fetchWeather, 60 * 1000);
@@ -2488,4 +2691,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(fetchRainfall, 10 * 60 * 1000);
   setInterval(fetchOnThisDay, 10 * 60 * 1000);
   setInterval(fetchCreek, 10 * 60 * 1000);
+  setInterval(fetchFire, 10 * 60 * 1000);
 });

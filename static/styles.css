@@ -2419,3 +2419,285 @@ body.lightbox-open {
     white-space: nowrap;
   }
 }
+
+/* ==========================================================================
+   Fire Danger Rating (AFDRS) & QFD Bushfire Watch
+   ========================================================================== */
+.fire-prompt-bar[hidden] {
+  display: none;
+}
+
+.fire-prompt-bar {
+  width: 100%;
+  appearance: none;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.85rem;
+  padding: 0.5rem 0.8rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.52);
+  border: 1px solid var(--surface-border);
+  border-left: 3px solid #94a3b8;
+  font-size: 0.82rem;
+  color: var(--text);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.fire-prompt-bar:hover {
+  background: rgba(30, 41, 59, 0.72);
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+.fire-prompt-bar.fdr-moderate     { border-left-color: #34d399; }
+.fire-prompt-bar.fdr-high         { border-left-color: #facc15; background: linear-gradient(90deg, rgba(250, 204, 21, 0.11) 0%, rgba(15, 23, 42, 0.58) 70%); }
+.fire-prompt-bar.fdr-extreme      { border-left-color: #fb923c; background: linear-gradient(90deg, rgba(249, 115, 22, 0.16) 0%, rgba(15, 23, 42, 0.58) 70%); }
+.fire-prompt-bar.fdr-catastrophic { border-left-color: #ef4444; background: linear-gradient(90deg, rgba(220, 38, 38, 0.22) 0%, rgba(15, 23, 42, 0.62) 70%); }
+
+.fire-prompt-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+}
+
+.fire-prompt-text {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.fire-prompt-cta {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* AFDRS Rating Pills */
+.fdr-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  border: 1px solid rgba(226, 232, 240, 0.32);
+  background: rgba(148, 163, 184, 0.16);
+  color: #e2e8f0;
+}
+
+.fdr-pill.fdr-moderate     { color: #6ee7b7; background: rgba(16, 185, 129, 0.18); border-color: rgba(52, 211, 153, 0.45); }
+.fdr-pill.fdr-high         { color: #fef08a; background: rgba(234, 179, 8, 0.20);  border-color: rgba(250, 204, 21, 0.50); }
+.fdr-pill.fdr-extreme      { color: #fdba74; background: rgba(249, 115, 22, 0.22); border-color: rgba(251, 146, 60, 0.55); }
+.fdr-pill.fdr-catastrophic { color: #fecaca; background: rgba(220, 38, 38, 0.32);  border-color: rgba(239, 68, 68, 0.75); }
+
+/* Full-Width Fire Card */
+.card-fire {
+  grid-column: span 12;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  scroll-margin-top: 1rem;
+  transition: box-shadow 0.4s ease, border-color 0.4s ease;
+}
+
+.card-fire.is-highlighted {
+  border-color: rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.fire-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 0.75rem;
+}
+
+.fire-outlook-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.fire-day-tile {
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--surface-border);
+  border-top: 3px solid rgba(226, 232, 240, 0.35);
+  border-radius: 12px;
+  padding: 0.85rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.fire-day-tile.is-today         { background: rgba(30, 41, 59, 0.62); }
+.fire-day-tile.fdr-moderate     { border-top-color: #34d399; }
+.fire-day-tile.fdr-high         { border-top-color: #facc15; }
+.fire-day-tile.fdr-extreme      { border-top-color: #fb923c; }
+.fire-day-tile.fdr-catastrophic { border-top-color: #ef4444; background: linear-gradient(180deg, rgba(220, 38, 38, 0.14) 0%, rgba(15, 23, 42, 0.56) 100%); }
+
+.fire-day-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.fire-day-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.fire-day-date {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.fire-day-action {
+  font-size: 0.76rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* Nearby QFD Incidents Section */
+.fire-incidents-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--surface-border);
+}
+
+.fire-incidents-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.fire-sub-label {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.fire-incidents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.fire-all-clear {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.26);
+  font-size: 0.82rem;
+  color: #a7f3d0;
+}
+
+.fire-incident-item {
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid var(--surface-border);
+  border-left: 4px solid #38bdf8;
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.fire-incident-item.lvl-advice    { border-left-color: #facc15; }
+.fire-incident-item.lvl-watch     { border-left-color: #fb923c; background: linear-gradient(90deg, rgba(249, 115, 22, 0.12) 0%, rgba(15, 23, 42, 0.6) 65%); }
+.fire-incident-item.lvl-emergency { border-left-color: #ef4444; background: linear-gradient(90deg, rgba(220, 38, 38, 0.18) 0%, rgba(15, 23, 42, 0.65) 65%); }
+
+.fire-inc-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.fire-inc-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.qfd-lvl-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.qfd-lvl-pill.lvl-advice    { color: #fef08a; background: rgba(234, 179, 8, 0.20);  border-color: rgba(250, 204, 21, 0.48); }
+.qfd-lvl-pill.lvl-watch     { color: #fdba74; background: rgba(249, 115, 22, 0.22); border-color: rgba(251, 146, 60, 0.52); }
+.qfd-lvl-pill.lvl-emergency { color: #fecaca; background: rgba(220, 38, 38, 0.34);  border-color: rgba(239, 68, 68, 0.78); }
+
+.fire-inc-dist {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.fire-inc-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.fire-inc-cta {
+  font-size: 0.79rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.fire-inc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .fire-outlook-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .fire-prompt-bar {
+    padding: 0.5rem 0.7rem;
+    font-size: 0.78rem;
+  }
+  .fire-outlook-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+}

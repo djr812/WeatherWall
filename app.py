@@ -231,6 +231,25 @@ KEDRON_CORRIDOR_CAMS = [
     },
 ]
 
+FIRE_CACHE_TTL = int(os.getenv("FIRE_CACHE_TTL", "600"))
+FIRE_CACHE_FILE = Path("/tmp/weatherwall_fire_cache.json")
+BOM_LOCATION_GEOHASH = os.getenv("BOM_LOCATION_GEOHASH", "r7hspg")
+BOM_DAILY_URL = f"https://api.weather.bom.gov.au/v1/locations/{BOM_LOCATION_GEOHASH}/forecasts/daily"
+QFD_INCIDENTS_URL = (
+    "https://publiccontent.gis.psba.qld.gov.au/content/Feeds/"
+    "BushfireCurrentIncidents/bushfireAlert.json"
+)
+QFD_MAP_URL = "https://www.fire.qld.gov.au/Current-Incidents"
+FIRE_RADIUS_KM = float(os.getenv("FIRE_RADIUS_KM", "25.0"))
+
+AFDRS_RATINGS = {
+    "no rating": {"code": "none", "label": "No Rating", "action": "No proactive action required", "rank": 0},
+    "moderate": {"code": "moderate", "label": "Moderate", "action": "Plan and prepare", "rank": 1},
+    "high": {"code": "high", "label": "High", "action": "Be ready to act", "rank": 2},
+    "extreme": {"code": "extreme", "label": "Extreme", "action": "Take action now to protect life and property", "rank": 3},
+    "catastrophic": {"code": "catastrophic", "label": "Catastrophic", "action": "For your survival, leave bushfire risk areas", "rank": 4},
+}
+
 LUX_TO_WM2 = 126.7
 
 LIGHTNING_DIST_COL = "lightning_distance"
@@ -2842,6 +2861,283 @@ async def get_corridor_cam_image(
             except OSError:
                 pass
         raise HTTPException(status_code=503, detail=f"Unable to load camera snapshot: {exc}")
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * 6371.0 * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _bearing_cardinal(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    y = math.sin(dl) * math.cos(p2)
+    x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return deg_to_cardinal((math.degrees(math.atan2(y, x)) + 360.0) % 360.0)
+
+
+def _mercator_to_latlon(x: float, y: float) -> tuple[float, float]:
+    lon = (x / 20037508.34) * 180.0
+    lat = (y / 20037508.34) * 180.0
+    lat = (180.0 / math.pi) * (2.0 * math.atan(math.exp(lat * math.pi / 180.0)) - math.pi / 2.0)
+    return lat, lon
+
+
+def _normalize_afdrs(raw_text: str | None) -> dict:
+    key = (raw_text or "No Rating").strip().lower()
+    return dict(AFDRS_RATINGS.get(key, AFDRS_RATINGS["no rating"]))
+
+
+def _classify_qfd_level(level_raw: str | None) -> dict:
+    lvl = (level_raw or "Information").strip()
+    low = lvl.lower()
+    if "emergency" in low:
+        return {"code": "emergency", "label": "Emergency Warning", "rank": 4}
+    if "watch" in low:
+        return {"code": "watch", "label": "Watch and Act", "rank": 3}
+    if "advice" in low:
+        return {"code": "advice", "label": "Advice", "rank": 2}
+    return {"code": "info", "label": lvl or "Information", "rank": 1}
+
+
+def _fmt_qfd_time(raw_iso: str | None) -> str:
+    if not raw_iso:
+        return ""
+    try:
+        dt = datetime.fromisoformat(str(raw_iso).replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(TIMEZONE)
+        return dt.strftime("%d %b, %I:%M %p").lstrip("0")
+    except ValueError:
+        return str(raw_iso).strip()
+
+
+def _build_fire_preview(now_local: datetime) -> dict:
+    today = now_local.date()
+    outlook = []
+    for idx, rating_txt in enumerate(("Extreme", "High", "Moderate", "No Rating")):
+        d = today + timedelta(days=idx)
+        outlook.append({
+            "date": d.isoformat(),
+            "day_label": "Today" if idx == 0 else ("Tomorrow" if idx == 1 else d.strftime("%a")),
+            "date_short": d.strftime("%d %b").lstrip("0"),
+            **_normalize_afdrs(rating_txt),
+        })
+
+    ts = now_local.strftime("%d %b, %I:%M %p").lstrip("0")
+    return {
+        "fetched_epoch": time.time(),
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "radius_km": FIRE_RADIUS_KM,
+        "today": outlook[0],
+        "outlook": outlook,
+        "nearby_count": 2,
+        "statewide_count": 14,
+        "highest_incident_level": {"code": "watch", "label": "Watch and Act", "rank": 3},
+        "source_url": QFD_MAP_URL,
+        "incidents": [
+            {
+                "id": "PREVIEW-1",
+                "title": "Watch and Act — Samford Valley (Preview)",
+                "locality": "Samford Valley",
+                "status": "Going",
+                "incident_type": "Vegetation Fire",
+                "level": {"code": "watch", "label": "Watch and Act", "rank": 3},
+                "distance_km": 6.4,
+                "bearing": "NW",
+                "vehicles_on_scene": 4,
+                "vehicles_enroute": 2,
+                "updated": ts,
+                "call_to_action": "A fast-moving bushfire is burning near Samford Valley. Smoke may affect Ferny Grove and surrounding hills. Prepare to leave and monitor official QFD updates.",
+            },
+            {
+                "id": "PREVIEW-2",
+                "title": "Advice — Hazard Reduction Burn — Enoggera Reservoir (Preview)",
+                "locality": "The Gap / Enoggera Reservoir",
+                "status": "Patrolling",
+                "incident_type": "Hazard Reduction Burn",
+                "level": {"code": "advice", "label": "Advice", "rank": 2},
+                "distance_km": 4.9,
+                "bearing": "SW",
+                "vehicles_on_scene": 2,
+                "vehicles_enroute": 0,
+                "updated": ts,
+                "call_to_action": "Smoke is affecting nearby suburbs. Close doors and windows and keep respiratory medication close by.",
+            },
+        ],
+    }
+
+
+@app.get("/api/fire")
+async def get_fire_status(preview: str | None = Query(default=None)):
+    now_local = datetime.now(TIMEZONE)
+    if preview == "fire":
+        return _build_fire_preview(now_local)
+
+    now_epoch = time.time()
+    today_date = now_local.date()
+    today_iso = today_date.isoformat()
+    stale_cache = None
+
+    if FIRE_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(FIRE_CACHE_FILE.read_text(encoding="utf-8"))
+            stale_cache = cached
+            if (
+                cached.get("date_iso") == today_iso
+                and now_epoch - cached.get("fetched_epoch", 0) < FIRE_CACHE_TTL
+            ):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) WeatherWall/1.0",
+        "Accept": "application/json",
+    }
+
+    async with httpx.AsyncClient(timeout=12.0, headers=headers) as client:
+        bom_res, qfd_res = await asyncio.gather(
+            client.get(BOM_DAILY_URL),
+            client.get(QFD_INCIDENTS_URL),
+            return_exceptions=True,
+        )
+
+    outlook = []
+    bom_ok = False
+    if isinstance(bom_res, httpx.Response) and bom_res.status_code == 200:
+        try:
+            for d in bom_res.json().get("data", []):
+                raw_date = d.get("date")
+                if not raw_date:
+                    continue
+                try:
+                    local_date = (
+                        datetime.fromisoformat(str(raw_date).replace("Z", "+00:00"))
+                        .astimezone(TIMEZONE)
+                        .date()
+                    )
+                except ValueError:
+                    continue
+                if local_date < today_date:
+                    continue
+
+                cat = d.get("fire_danger_category") or {}
+                rating_txt = d.get("fire_danger") or cat.get("text")
+                delta = (local_date - today_date).days
+                outlook.append({
+                    "date": local_date.isoformat(),
+                    "day_label": "Today" if delta == 0 else ("Tomorrow" if delta == 1 else local_date.strftime("%a")),
+                    "date_short": local_date.strftime("%d %b").lstrip("0"),
+                    **_normalize_afdrs(rating_txt),
+                })
+                if len(outlook) >= 4:
+                    break
+            bom_ok = bool(outlook)
+        except ValueError:
+            pass
+
+    incidents = []
+    statewide_count = 0
+    qfd_ok = False
+    if isinstance(qfd_res, httpx.Response) and qfd_res.status_code == 200:
+        try:
+            feats = qfd_res.json().get("features", [])
+            statewide_count = len(feats)
+            for feat in feats:
+                props = feat.get("properties") or {}
+                lat_f = lon_f = None
+                try:
+                    if props.get("Latitude") is not None and props.get("Longitude") is not None:
+                        lat_f, lon_f = float(props["Latitude"]), float(props["Longitude"])
+                except (TypeError, ValueError):
+                    lat_f = lon_f = None
+
+                if lat_f is None or lon_f is None:
+                    geom = feat.get("geometry") or {}
+                    coords = geom.get("coordinates") or []
+                    if geom.get("type") == "Point" and len(coords) >= 2:
+                        try:
+                            lat_f, lon_f = _mercator_to_latlon(float(coords[0]), float(coords[1]))
+                        except (TypeError, ValueError):
+                            continue
+                    else:
+                        continue
+
+                dist_km = _haversine_km(STATION_LAT, STATION_LON, lat_f, lon_f)
+                if dist_km > FIRE_RADIUS_KM:
+                    continue
+
+                cta = (props.get("CallToAction") or props.get("WarningText") or "").strip()
+                if len(cta) > 260:
+                    cta = cta[:257].rsplit(" ", 1)[0] + "..."
+
+                incidents.append({
+                    "id": str(props.get("UniqueID") or props.get("OBJECTID") or ""),
+                    "title": str(
+                        props.get("WarningTitle")
+                        or props.get("Header")
+                        or props.get("Location_Name")
+                        or props.get("Locality")
+                        or "Bushfire Incident"
+                    ).strip(),
+                    "locality": str(props.get("Locality") or props.get("LGA") or "").strip(),
+                    "status": str(props.get("CurrentStatus") or "").strip(),
+                    "incident_type": str(
+                        props.get("GroupedType")
+                        or props.get("Incident_Type")
+                        or props.get("SubType")
+                        or "Vegetation Fire"
+                    ).strip(),
+                    "level": _classify_qfd_level(props.get("WarningLevel")),
+                    "distance_km": round(dist_km, 1),
+                    "bearing": _bearing_cardinal(STATION_LAT, STATION_LON, lat_f, lon_f),
+                    "vehicles_on_scene": int(props.get("VehiclesOnScene") or 0),
+                    "vehicles_enroute": int(props.get("VehiclesOnRoute") or 0),
+                    "updated": _fmt_qfd_time(
+                        props.get("PublishDateLocal_ISO") or props.get("ItemDateTimeLocal_ISO")
+                    ),
+                    "call_to_action": cta,
+                })
+            qfd_ok = True
+        except ValueError:
+            pass
+
+    if not bom_ok and not qfd_ok:
+        if stale_cache:
+            return stale_cache
+        raise HTTPException(status_code=503, detail="Unable to fetch BOM Fire Danger or QFD incidents")
+
+    if not outlook and stale_cache:
+        outlook = stale_cache.get("outlook", [])
+    if not qfd_ok and stale_cache:
+        incidents = stale_cache.get("incidents", [])
+        statewide_count = stale_cache.get("statewide_count", 0)
+
+    incidents.sort(key=lambda inc: (-inc["level"]["rank"], inc["distance_km"]))
+
+    payload = {
+        "date_iso": today_iso,
+        "fetched_epoch": now_epoch,
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "radius_km": FIRE_RADIUS_KM,
+        "today": outlook[0] if outlook else _normalize_afdrs("No Rating"),
+        "outlook": outlook,
+        "nearby_count": len(incidents),
+        "statewide_count": statewide_count,
+        "highest_incident_level": incidents[0]["level"] if incidents else None,
+        "source_url": QFD_MAP_URL,
+        "incidents": incidents,
+    }
+
+    try:
+        FIRE_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
 
 FAVICON_PATH = Path(__file__).resolve().parent / "static" / "favicon.svg"
 

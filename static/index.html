@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=45" />
+  <link rel="stylesheet" href="/styles.css?v=46" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=45" defer></script>
+  <script src="/app.js?v=46" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -172,6 +172,20 @@
         </div>
         <span class="uv-win-peak muted small" id="uv-win-peak"></span>
       </div>
+
+      <button
+        type="button"
+        class="fire-prompt-bar fdr-none"
+        id="fire-prompt-bar"
+        title="Jump to full Fire Danger &amp; Bushfire card"
+        hidden
+      >
+        <div class="fire-prompt-main">
+          <span class="fdr-pill fdr-none" id="fire-prompt-pill">--</span>
+          <span class="fire-prompt-text" id="fire-prompt-text">Fire Danger Rating: --</span>
+        </div>
+        <span class="fire-prompt-cta" id="fire-prompt-cta">Details &amp; 25 km incidents ↓</span>
+      </button>
 
       <div id="forecast-body">
         <div class="muted small">Loading Open-Meteo forecast...</div>
@@ -372,6 +386,39 @@
 
       <div class="creek-grid" id="creek-grid">
         <div class="muted small">Loading Kedron Brook stream heights...</div>
+      </div>
+    </section>
+
+    <!-- Fire Danger Rating & Nearby Bushfire Incidents Card -->
+    <section class="card card-fire" id="card-fire">
+      <div class="card-header-row">
+        <div class="card-label">Fire Danger &amp; Bushfire Watch — Ferny Grove</div>
+        <div class="fire-header-meta">
+          <span class="fdr-pill fdr-none" id="fire-today-badge">--</span>
+          <span class="muted small" id="fire-updated">Loading BOM &amp; QFD feeds...</span>
+          <a
+            class="btn-subtle creek-ext-link"
+            id="fire-qfd-link"
+            href="https://www.fire.qld.gov.au/Current-Incidents"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open Queensland Fire Department Current Warnings &amp; Incidents"
+          >
+            QFD Warnings Map ↗
+          </a>
+        </div>
+      </div>
+
+      <div class="fire-outlook-grid" id="fire-outlook-grid">
+        <div class="muted small">Loading 4-day Fire Danger outlook...</div>
+      </div>
+
+      <div class="fire-incidents-wrap">
+        <div class="fire-incidents-head">
+          <span class="fire-sub-label" id="fire-incidents-heading">Active Incidents Within 25 km</span>
+          <span class="muted small" id="fire-incidents-summary">Checking QFD incidents...</span>
+        </div>
+        <div class="fire-incidents-list" id="fire-incidents-list"></div>
       </div>
     </section>
 
