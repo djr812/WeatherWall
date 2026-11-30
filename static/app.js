@@ -541,14 +541,18 @@ async function fetchWeather() {
     // PM2.5 Air Quality
     setText(
       "pm25-value",
-      d.pm25 !== null && d.pm25 !== undefined ? `${Number(d.pm25).toFixed(1)} µg/m³` : "--"
+      d.pm25 !== null && d.pm25 !== undefined ? Number(d.pm25).toFixed(1) : "--"
+    );
+    setText(
+      "pm25-max",
+      d.pm25_max !== null && d.pm25_max !== undefined ? Number(d.pm25_max).toFixed(1) : "--"
     );
     const pm25Rating = ratePm25(d.pm25);
-    const pm25Badge = document.getElementById("pm25-badge");
-    if (pm25Badge) {
-      pm25Badge.textContent = pm25Rating.label;
-      pm25Badge.className = `pm25-pill ${pm25Rating.cls}`.trim();
-      pm25Badge.title = pm25Rating.tip;
+    const pm25Status = document.getElementById("pm25-status");
+    if (pm25Status) {
+      pm25Status.textContent = pm25Rating.label;
+      pm25Status.className = `aqi-pill ${pm25Rating.cls}`.trim();
+      pm25Status.title = pm25Rating.tip;
     }
 
     // Lightning Activity

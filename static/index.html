@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=34" />
+  <link rel="stylesheet" href="/styles.css?v=35" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=34" defer></script>
+  <script src="/app.js?v=35" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -250,12 +250,13 @@
           </div>
         </div>
         <div class="aqi-row">
-          <div class="aq-metric">
-            <span class="muted">PM2.5</span>
-            <div class="aq-value-row">
-              <strong id="pm25-value">--</strong>
-              <span class="pm25-pill" id="pm25-badge" title="PM2.5 Air Quality">--</span>
-            </div>
+          <div>
+            <div class="aqi-name">PM2.5 Fine Particle Pollution</div>
+            <div class="muted small">Today max: <span id="pm25-max">--</span> µg/m³</div>
+          </div>
+          <div class="aqi-reading">
+            <span class="aqi-val" id="pm25-value">--</span><small> µg/m³</small>
+            <span class="aqi-pill" id="pm25-status" title="PM2.5 Air Quality">--</span>
           </div>
         </div>
       </div>

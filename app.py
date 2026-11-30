@@ -570,7 +570,7 @@ def get_current_weather():
                        heatindex, windchill, UV, radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
                        {AQ_PM10_COL} AS pm10_0,
-                       {AQ_PM25_COL} AS pm2_5
+                       {AQ_PM25_COL} AS pm2_5,
                 FROM archive
                 ORDER BY dateTime DESC
                 LIMIT 1
@@ -588,6 +588,7 @@ def get_current_weather():
                        MAX(windGust) AS max_gust,
                        SUM(rain) AS total_rain,
                        MAX({AQ_CO2_COL}) AS max_co2,
+                       MAX({AQ_PM25_COL}) AS pm25_max,
                        MAX({AQ_PM10_COL}) AS max_pm10_0,
                        SUM(COALESCE({LIGHTNING_COUNT_COL}, 0)) AS lightning_today,
                        MIN(CASE
@@ -754,6 +755,7 @@ def get_current_weather():
         "pm10_0": round_or_none(latest.get("pm10_0"), 1),
         "pm10_0_max": round_or_none(today.get("max_pm10_0"), 1),
         "pm25": round(float(latest["pm2_5"]), 1) if latest.get("pm2_5") is not None else None,
+        "pm25_max": round(float(today["pm25_max"]), 1) if today.get("pm25_max") is not None else None,
         "lightning_today": lightning_today,
         "lightning_1h": lightning_1h,
         "lightning_closest_today": lightning_closest_today,

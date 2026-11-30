@@ -1835,8 +1835,9 @@ body.lightbox-open {
   border: 1px solid rgba(148, 163, 184, 0.25);
 }
 
-.pm25-pill.pm25-good  { color: #6ee7b7; background: rgba(16, 185, 129, 0.16);  border-color: rgba(52, 211, 153, 0.38); }
-.pm25-pill.pm25-fair  { color: #fde68a; background: rgba(245, 158, 11, 0.16);  border-color: rgba(251, 191, 36, 0.40); }
-.pm25-pill.pm25-poor  { color: #fdba74; background: rgba(249, 115, 22, 0.18);  border-color: rgba(251, 146, 60, 0.44); }
-.pm25-pill.pm25-vpoor { color: #fca5a5; background: rgba(239, 68, 68, 0.20);   border-color: rgba(248, 113, 113, 0.48); }
-.pm25-pill.pm25-ext   { color: #f5d0fe; background: rgba(162, 28, 175, 0.24);  border-color: rgba(217, 70, 239, 0.50); }
+/* PM2.5 Air Quality Pill Colors */
+.aqi-pill.pm25-good  { color: #6ee7b7; background: rgba(16, 185, 129, 0.16);  border-color: rgba(52, 211, 153, 0.38); }
+.aqi-pill.pm25-fair  { color: #fde68a; background: rgba(245, 158, 11, 0.16);  border-color: rgba(251, 191, 36, 0.40); }
+.aqi-pill.pm25-poor  { color: #fdba74; background: rgba(249, 115, 22, 0.18);  border-color: rgba(251, 146, 60, 0.44); }
+.aqi-pill.pm25-vpoor { color: #fca5a5; background: rgba(239, 68, 68, 0.20);   border-color: rgba(248, 113, 113, 0.48); }
+.aqi-pill.pm25-ext   { color: #f5d0fe; background: rgba(162, 28, 175, 0.24);  border-color: rgba(217, 70, 239, 0.50); }
