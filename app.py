@@ -146,6 +146,9 @@ RAIN_CACHE_TTL = int(os.getenv("RAIN_CACHE_TTL", "300"))
 RAIN_CACHE_FILE = Path("/tmp/weatherwall_rain_cache.json")
 RAIN_DAY_THRESHOLD_MM = float(os.getenv("RAIN_DAY_THRESHOLD_MM", "0.2"))
 
+ON_THIS_DAY_CACHE_TTL = int(os.getenv("ON_THIS_DAY_CACHE_TTL", "300"))
+ON_THIS_DAY_CACHE_FILE = Path("/tmp/weatherwall_on_this_day_cache.json")
+
 LUX_TO_WM2 = 126.7
 
 LIGHTNING_DIST_COL = "lightning_distance"
@@ -1922,6 +1925,238 @@ def get_rainfall_summary():
 
     try:
         RAIN_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
+
+def _avg_or_none(vals: list[float], digits: int = 1) -> float | None:
+    if not vals:
+        return None
+    return round(sum(vals) / len(vals), digits)
+
+
+@app.get("/api/on-this-day")
+def get_on_this_day():
+    now_local = datetime.now(TIMEZONE)
+    now_epoch = time.time()
+    today_date = now_local.date()
+    today_iso = today_date.isoformat()
+
+    if ON_THIS_DAY_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(ON_THIS_DAY_CACHE_FILE.read_text(encoding="utf-8"))
+            if (
+                cached.get("date_iso") == today_iso
+                and now_epoch - cached.get("fetched_epoch", 0) < ON_THIS_DAY_CACHE_TTL
+            ):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            unit_row = _safe_one(cur, "SELECT usUnits FROM archive ORDER BY dateTime DESC LIMIT 1")
+            if not unit_row:
+                raise HTTPException(status_code=404, detail="No WeeWX records found")
+            units = unit_row["usUnits"]
+
+            cur.execute("""
+                SELECT dateTime, min, max
+                FROM archive_day_outTemp
+                WHERE min IS NOT NULL OR max IS NOT NULL
+                ORDER BY dateTime ASC
+            """)
+            temp_rows = cur.fetchall() or []
+
+            cur.execute("""
+                SELECT dateTime, sum
+                FROM archive_day_rain
+                WHERE sum IS NOT NULL
+                ORDER BY dateTime ASC
+            """)
+            rain_rows = cur.fetchall() or []
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    temp_by_date: dict = {}
+    for row in temp_rows:
+        d = datetime.fromtimestamp(int(row["dateTime"]), tz=TIMEZONE).date()
+        t_min = to_metric(row["min"], "temp", units) if row["min"] is not None else None
+        t_max = to_metric(row["max"], "temp", units) if row["max"] is not None else None
+        if d in temp_by_date:
+            prev = temp_by_date[d]
+            if t_min is not None:
+                prev["min"] = t_min if prev["min"] is None else min(prev["min"], t_min)
+            if t_max is not None:
+                prev["max"] = t_max if prev["max"] is None else max(prev["max"], t_max)
+        else:
+            temp_by_date[d] = {"min": t_min, "max": t_max}
+
+    rain_by_date: dict = {}
+    for row in rain_rows:
+        d = datetime.fromtimestamp(int(row["dateTime"]), tz=TIMEZONE).date()
+        mm = _rain_to_mm_exact(row["sum"], units)
+        rain_by_date[d] = rain_by_date.get(d, 0.0) + mm
+
+    all_dates = list(temp_by_date.keys()) + list(rain_by_date.keys())
+    first_date = min(all_dates) if all_dates else None
+    first_record_label = first_date.strftime("%b %Y") if first_date else "--"
+
+    cur_year = today_date.year
+    cur_month = today_date.month
+    cur_day = today_date.day
+
+    # Today's values & current month-to-date rainfall
+    today_temp = temp_by_date.get(today_date, {})
+    today_high = today_temp.get("max")
+    today_low = today_temp.get("min")
+    today_rain = round(rain_by_date.get(today_date, 0.0), 1)
+
+    today_mtd_days = [
+        mm for d, mm in rain_by_date.items()
+        if d.year == cur_year and d.month == cur_month and 1 <= d.day <= cur_day
+    ]
+    today_mtd_rain = round(sum(today_mtd_days), 1)
+    today_mtd_wet = sum(1 for mm in today_mtd_days if mm >= RAIN_DAY_THRESHOLD_MM)
+
+    # Identify all prior years with data on this date or in this month-to-date window
+    prior_year_set = set()
+    for d in temp_by_date:
+        if d.year < cur_year and d.month == cur_month and d.day == cur_day:
+            prior_year_set.add(d.year)
+    for d in rain_by_date:
+        if d.year < cur_year and d.month == cur_month and 1 <= d.day <= cur_day:
+            prior_year_set.add(d.year)
+
+    years_breakdown = []
+    for y in sorted(prior_year_set, reverse=True):
+        day_temp = None
+        for d, vals in temp_by_date.items():
+            if d.year == y and d.month == cur_month and d.day == cur_day:
+                day_temp = vals
+                break
+
+        day_rain_val = None
+        for d, mm in rain_by_date.items():
+            if d.year == y and d.month == cur_month and d.day == cur_day:
+                day_rain_val = round(mm, 1)
+                break
+
+        mtd_entries = [
+            mm for d, mm in rain_by_date.items()
+            if d.year == y and d.month == cur_month and 1 <= d.day <= cur_day
+        ]
+        mtd_days_recorded = len(mtd_entries)
+        mtd_mm = round(sum(mtd_entries), 1) if mtd_days_recorded > 0 else None
+        mtd_wet = sum(1 for mm in mtd_entries if mm >= RAIN_DAY_THRESHOLD_MM)
+        # Flag partial MTD windows (e.g. station startup month)
+        mtd_partial = cur_day >= 3 and 0 < mtd_days_recorded < (cur_day - 1)
+
+        years_breakdown.append({
+            "year": y,
+            "high_c": day_temp["max"] if day_temp else None,
+            "low_c": day_temp["min"] if day_temp else None,
+            "rain_mm": day_rain_val,
+            "mtd_rain_mm": mtd_mm,
+            "mtd_wet_days": mtd_wet,
+            "mtd_days_recorded": mtd_days_recorded,
+            "mtd_partial": mtd_partial,
+        })
+
+    # High temp comparison
+    high_samples = [(r["high_c"], r["year"]) for r in years_breakdown if r["high_c"] is not None]
+    high_avg = _avg_or_none([v for v, _ in high_samples], 1)
+    high_delta = round(today_high - high_avg, 1) if (today_high is not None and high_avg is not None) else None
+    high_max = max(high_samples, key=lambda x: (x[0], x[1])) if high_samples else None
+    high_min = min(high_samples, key=lambda x: (x[0], -x[1])) if high_samples else None
+
+    # Low temp comparison
+    low_samples = [(r["low_c"], r["year"]) for r in years_breakdown if r["low_c"] is not None]
+    low_avg = _avg_or_none([v for v, _ in low_samples], 1)
+    low_delta = round(today_low - low_avg, 1) if (today_low is not None and low_avg is not None) else None
+    low_min = min(low_samples, key=lambda x: (x[0], -x[1])) if low_samples else None
+    low_max = max(low_samples, key=lambda x: (x[0], x[1])) if low_samples else None
+
+    # Same-day rainfall comparison
+    rain_samples = [(r["rain_mm"], r["year"]) for r in years_breakdown if r["rain_mm"] is not None]
+    rain_avg = _avg_or_none([v for v, _ in rain_samples], 1)
+    rain_delta = round(today_rain - rain_avg, 1) if rain_avg is not None else None
+    rain_wettest = max(rain_samples, key=lambda x: (x[0], x[1])) if rain_samples else None
+    rain_wet_years = sum(1 for v, _ in rain_samples if v >= RAIN_DAY_THRESHOLD_MM)
+
+    # Month-to-date rainfall comparison (prefer complete prior windows when available)
+    mtd_full = [
+        (r["mtd_rain_mm"], r["year"])
+        for r in years_breakdown
+        if r["mtd_rain_mm"] is not None and not r["mtd_partial"]
+    ]
+    mtd_all = [
+        (r["mtd_rain_mm"], r["year"])
+        for r in years_breakdown
+        if r["mtd_rain_mm"] is not None
+    ]
+    mtd_samples = mtd_full if mtd_full else mtd_all
+    mtd_uses_partial = not mtd_full and bool(mtd_all)
+    mtd_avg = _avg_or_none([v for v, _ in mtd_samples], 1)
+    mtd_delta = round(today_mtd_rain - mtd_avg, 1) if mtd_avg is not None else None
+    mtd_pct_of_avg = int(round((today_mtd_rain / mtd_avg) * 100)) if (mtd_avg is not None and mtd_avg > 0) else None
+    mtd_wettest = max(mtd_samples, key=lambda x: (x[0], x[1])) if mtd_samples else None
+    mtd_driest = min(mtd_samples, key=lambda x: (x[0], -x[1])) if mtd_samples else None
+
+    month_abbr = now_local.strftime("%b")
+    mtd_window_label = f"1 {month_abbr}" if cur_day == 1 else f"1–{cur_day} {month_abbr}"
+
+    payload = {
+        "date_iso": today_iso,
+        "fetched_epoch": now_epoch,
+        "date_label": now_local.strftime("%d %B").lstrip("0"),
+        "mtd_window_label": mtd_window_label,
+        "current_year": cur_year,
+        "prior_years_count": len(years_breakdown),
+        "first_record_label": first_record_label,
+        "high": {
+            "today": today_high,
+            "avg": high_avg,
+            "delta": high_delta,
+            "years_count": len(high_samples),
+            "record_high": {"val": high_max[0], "year": high_max[1]} if high_max else None,
+            "record_low": {"val": high_min[0], "year": high_min[1]} if high_min else None,
+        },
+        "low": {
+            "today": today_low,
+            "avg": low_avg,
+            "delta": low_delta,
+            "years_count": len(low_samples),
+            "record_low": {"val": low_min[0], "year": low_min[1]} if low_min else None,
+            "record_high": {"val": low_max[0], "year": low_max[1]} if low_max else None,
+        },
+        "rain_day": {
+            "today": today_rain,
+            "avg": rain_avg,
+            "delta": rain_delta,
+            "years_count": len(rain_samples),
+            "wet_years": rain_wet_years,
+            "wettest": {"val": rain_wettest[0], "year": rain_wettest[1]} if rain_wettest else None,
+        },
+        "rain_mtd": {
+            "today": today_mtd_rain,
+            "today_wet_days": today_mtd_wet,
+            "avg": mtd_avg,
+            "delta": mtd_delta,
+            "pct_of_avg": mtd_pct_of_avg,
+            "years_count": len(mtd_samples),
+            "uses_partial": mtd_uses_partial,
+            "wettest": {"val": mtd_wettest[0], "year": mtd_wettest[1]} if mtd_wettest else None,
+            "driest": {"val": mtd_driest[0], "year": mtd_driest[1]} if mtd_driest else None,
+        },
+        "years": years_breakdown[:10],
+    }
+
+    try:
+        ON_THIS_DAY_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
     except OSError:
         pass
 

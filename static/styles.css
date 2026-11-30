@@ -1846,3 +1846,190 @@ body.lightbox-open {
 .aqi-pill.pm25-poor  { color: #fdba74; background: rgba(249, 115, 22, 0.18);  border-color: rgba(251, 146, 60, 0.44); }
 .aqi-pill.pm25-vpoor { color: #fca5a5; background: rgba(239, 68, 68, 0.20);   border-color: rgba(248, 113, 113, 0.48); }
 .aqi-pill.pm25-ext   { color: #f5d0fe; background: rgba(162, 28, 175, 0.24);  border-color: rgba(217, 70, 239, 0.50); }
+
+/* ==========================================================================
+   This Day in History Comparison Card
+   ========================================================================== */
+.card-history {
+  grid-column: span 12;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.history-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.75rem;
+}
+
+.history-tile {
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.history-val-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.5rem;
+}
+
+.history-val {
+  font-size: 1.55rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.history-val.tone-warm   { color: var(--warm); }
+.history-val.tone-cool   { color: var(--cool); }
+.history-val.tone-accent { color: var(--accent); }
+
+.history-delta[hidden] {
+  display: none;
+}
+
+.history-delta {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--muted);
+}
+
+.history-delta.delta-warm {
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.18);
+  border-color: rgba(251, 146, 60, 0.42);
+}
+
+.history-delta.delta-cool {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(96, 165, 250, 0.42);
+}
+
+.history-delta.delta-wet {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.history-delta.delta-dry {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+.history-delta.delta-flat {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.history-sub {
+  margin-top: auto;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--surface-border);
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.history-years-wrap[hidden] {
+  display: none;
+}
+
+.history-years-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-top: 0.25rem;
+}
+
+.history-years-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.history-years-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.history-year-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.44);
+  border: 1px solid var(--surface-border);
+  font-size: 0.82rem;
+}
+
+.history-year-badge {
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 999px;
+  padding: 0.12rem 0.6rem;
+  font-size: 0.76rem;
+}
+
+.history-year-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.15rem;
+  color: var(--muted);
+}
+
+.history-year-metrics strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.history-partial-tag {
+  font-size: 0.7rem;
+  color: #fde68a;
+  margin-left: 0.25rem;
+}
+
+@media (max-width: 1024px) {
+  .history-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .history-grid {
+    grid-template-columns: 1fr;
+  }
+  .history-year-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .history-year-metrics {
+    gap: 0.25rem 0.85rem;
+  }
+}

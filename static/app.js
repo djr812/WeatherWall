@@ -1217,6 +1217,231 @@ async function fetchRainfall() {
   }
 }
 
+function setHistoryDelta(id, text, cls) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (!text) {
+    el.hidden = true;
+    el.textContent = "";
+    el.className = "history-delta";
+    return;
+  }
+  el.textContent = text;
+  el.className = `history-delta ${cls || "delta-flat"}`.trim();
+  el.hidden = false;
+}
+
+function formatTempDelta(delta, yearsCount, refYear) {
+  if (delta === null || delta === undefined) return null;
+  const suffix = yearsCount === 1 && refYear ? ` vs ${refYear}` : " vs avg";
+  if (Math.abs(delta) < 0.2) {
+    return { text: `On par${suffix}`, cls: "delta-flat" };
+  }
+  const sign = delta > 0 ? "+" : "";
+  return {
+    text: `${sign}${Number(delta).toFixed(1)}°C${suffix}`,
+    cls: delta > 0 ? "delta-warm" : "delta-cool",
+  };
+}
+
+function formatRainDelta(delta, todayVal, avgVal, yearsCount, refYear, tolerance = 0.2) {
+  if (delta === null || delta === undefined || avgVal === null || avgVal === undefined) return null;
+  const suffix = yearsCount === 1 && refYear ? ` vs ${refYear}` : " vs avg";
+  if (todayVal === 0 && avgVal === 0) {
+    return { text: `Dry${suffix}`, cls: "delta-flat" };
+  }
+  if (Math.abs(delta) < tolerance) {
+    return { text: `On par${suffix}`, cls: "delta-flat" };
+  }
+  const sign = delta > 0 ? "+" : "";
+  return {
+    text: `${sign}${Number(delta).toFixed(1)} mm${suffix}`,
+    cls: delta > 0 ? "delta-wet" : "delta-dry",
+  };
+}
+
+function renderOnThisDay(data) {
+  if (!data) return;
+
+  setText(
+    "history-title",
+    data.date_label ? `This Day in History — ${data.date_label}` : "This Day in History"
+  );
+
+  const priorCount = data.prior_years_count || 0;
+  const singleYear = priorCount === 1 ? data.years?.[0]?.year : null;
+  const sinceNote = data.first_record_label ? `Records since ${data.first_record_label}` : "";
+
+  if (priorCount === 0) {
+    setText(
+      "history-meta",
+      `No prior year recorded for this date yet${sinceNote ? ` · ${sinceNote}` : ""}`
+    );
+  } else if (priorCount === 1 && singleYear) {
+    setText(
+      "history-meta",
+      `Comparing against ${singleYear}${sinceNote ? ` · ${sinceNote}` : ""}`
+    );
+  } else {
+    setText(
+      "history-meta",
+      `Comparing against ${priorCount} prior years${sinceNote ? ` · ${sinceNote}` : ""}`
+    );
+  }
+
+  // 1. Today's High
+  const hi = data.high || {};
+  setText("hist-high-val", hi.today !== null && hi.today !== undefined ? `${Number(hi.today).toFixed(1)}°C` : "--");
+  const hiRefYear = hi.years_count === 1 ? hi.record_high?.year : null;
+  const hiBadge = formatTempDelta(hi.delta, hi.years_count, hiRefYear);
+  setHistoryDelta("hist-high-delta", hiBadge?.text, hiBadge?.cls);
+
+  if (!hi.years_count) {
+    setText("hist-high-sub", "No prior high recorded for this date");
+  } else if (hi.years_count === 1 && hi.record_high) {
+    setText("hist-high-sub", `${hi.record_high.year} high: ${Number(hi.record_high.val).toFixed(1)}°C`);
+  } else {
+    const rec = hi.record_high ? ` · Warmest: ${Number(hi.record_high.val).toFixed(1)}°C (${hi.record_high.year})` : "";
+    setText("hist-high-sub", `Avg: ${Number(hi.avg).toFixed(1)}°C${rec}`);
+  }
+
+  // 2. Today's Low
+  const lo = data.low || {};
+  setText("hist-low-val", lo.today !== null && lo.today !== undefined ? `${Number(lo.today).toFixed(1)}°C` : "--");
+  const loRefYear = lo.years_count === 1 ? lo.record_low?.year : null;
+  const loBadge = formatTempDelta(lo.delta, lo.years_count, loRefYear);
+  setHistoryDelta("hist-low-delta", loBadge?.text, loBadge?.cls);
+
+  if (!lo.years_count) {
+    setText("hist-low-sub", "No prior low recorded for this date");
+  } else if (lo.years_count === 1 && lo.record_low) {
+    setText("hist-low-sub", `${lo.record_low.year} low: ${Number(lo.record_low.val).toFixed(1)}°C`);
+  } else {
+    const rec = lo.record_low ? ` · Coldest: ${Number(lo.record_low.val).toFixed(1)}°C (${lo.record_low.year})` : "";
+    setText("hist-low-sub", `Avg: ${Number(lo.avg).toFixed(1)}°C${rec}`);
+  }
+
+  // 3. Rain on This Date
+  const rd = data.rain_day || {};
+  setText("hist-rain-val", rd.today !== null && rd.today !== undefined ? `${Number(rd.today).toFixed(1)} mm` : "--");
+  const rdRefYear = rd.years_count === 1 ? rd.wettest?.year : null;
+  const rdBadge = formatRainDelta(rd.delta, rd.today, rd.avg, rd.years_count, rdRefYear, 0.2);
+  setHistoryDelta("hist-rain-delta", rdBadge?.text, rdBadge?.cls);
+
+  if (!rd.years_count) {
+    setText("hist-rain-sub", "No prior rainfall recorded for this date");
+  } else if (rd.years_count === 1 && rd.wettest) {
+    const dryNote = rd.wettest.val === 0 ? " (Dry)" : "";
+    setText("hist-rain-sub", `${rd.wettest.year}: ${Number(rd.wettest.val).toFixed(1)} mm${dryNote}`);
+  } else {
+    const wettestTxt = rd.wettest && rd.wettest.val > 0
+      ? ` · Wettest: ${Number(rd.wettest.val).toFixed(1)} mm (${rd.wettest.year})`
+      : " · All prior years dry";
+    setText("hist-rain-sub", `Avg: ${Number(rd.avg).toFixed(1)} mm${wettestTxt}`);
+  }
+
+  // 4. Month-to-Date Rain
+  const mtd = data.rain_mtd || {};
+  const winLabel = data.mtd_window_label || "MTD";
+  setText("hist-mtd-label", `Month-to-Date Rain (${winLabel})`);
+  setText("hist-mtd-val", mtd.today !== null && mtd.today !== undefined ? `${Number(mtd.today).toFixed(1)} mm` : "--");
+  const mtdRefYear = mtd.years_count === 1 ? mtd.wettest?.year : null;
+  const mtdBadge = formatRainDelta(mtd.delta, mtd.today, mtd.avg, mtd.years_count, mtdRefYear, 1.0);
+  setHistoryDelta("hist-mtd-delta", mtdBadge?.text, mtdBadge?.cls);
+
+  if (!mtd.years_count) {
+    setText("hist-mtd-sub", "No prior month-to-date data yet");
+  } else if (mtd.years_count === 1 && mtd.wettest) {
+    const pctTxt = mtd.pct_of_avg !== null && mtd.pct_of_avg !== undefined ? ` (${mtd.pct_of_avg}%)` : "";
+    const partialTxt = mtd.uses_partial ? " · partial month" : "";
+    setText("hist-mtd-sub", `${mtd.wettest.year}: ${Number(mtd.wettest.val).toFixed(1)} mm${pctTxt}${partialTxt}`);
+  } else {
+    const wettestTxt = mtd.wettest ? ` · Wettest: ${Number(mtd.wettest.val).toFixed(1)} mm (${mtd.wettest.year})` : "";
+    setText("hist-mtd-sub", `Avg: ${Number(mtd.avg).toFixed(1)} mm${wettestTxt}`);
+  }
+
+  // Compact Year-by-Year Breakdown
+  const wrap = document.getElementById("history-years-wrap");
+  const list = document.getElementById("history-years-list");
+  if (!wrap || !list) return;
+
+  const years = Array.isArray(data.years) ? data.years : [];
+  if (years.length === 0) {
+    wrap.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+
+  setText(
+    "history-years-label",
+    years.length === 1
+      ? `Previous Year Snapshot (${data.date_label})`
+      : `Previous Years on ${data.date_label}`
+  );
+
+  list.innerHTML = "";
+  years.forEach((yr) => {
+    const row = document.createElement("div");
+    row.className = "history-year-row";
+
+    const badge = document.createElement("span");
+    badge.className = "history-year-badge";
+    badge.textContent = String(yr.year);
+
+    const metrics = document.createElement("div");
+    metrics.className = "history-year-metrics";
+
+    const tempSpan = document.createElement("span");
+    const hiTxt = yr.high_c !== null && yr.high_c !== undefined ? `${Number(yr.high_c).toFixed(1)}°` : "--";
+    const loTxt = yr.low_c !== null && yr.low_c !== undefined ? `${Number(yr.low_c).toFixed(1)}°` : "--";
+    tempSpan.append("High / Low: ");
+    const tempStrong = document.createElement("strong");
+    tempStrong.textContent = `${hiTxt} / ${loTxt}C`;
+    tempSpan.appendChild(tempStrong);
+
+    const dayRainSpan = document.createElement("span");
+    dayRainSpan.append("Day Rain: ");
+    const dayRainStrong = document.createElement("strong");
+    dayRainStrong.textContent =
+      yr.rain_mm !== null && yr.rain_mm !== undefined ? `${Number(yr.rain_mm).toFixed(1)} mm` : "--";
+    dayRainSpan.appendChild(dayRainStrong);
+
+    const mtdSpan = document.createElement("span");
+    mtdSpan.append(`${winLabel} Rain: `);
+    const mtdStrong = document.createElement("strong");
+    mtdStrong.textContent =
+      yr.mtd_rain_mm !== null && yr.mtd_rain_mm !== undefined
+        ? `${Number(yr.mtd_rain_mm).toFixed(1)} mm (${yr.mtd_wet_days} wet)`
+        : "--";
+    mtdSpan.appendChild(mtdStrong);
+
+    if (yr.mtd_partial) {
+      const partial = document.createElement("span");
+      partial.className = "history-partial-tag";
+      partial.textContent = `(${yr.mtd_days_recorded}d recorded)`;
+      mtdSpan.appendChild(partial);
+    }
+
+    metrics.append(tempSpan, dayRainSpan, mtdSpan);
+    row.append(badge, metrics);
+    list.appendChild(row);
+  });
+
+  wrap.hidden = false;
+}
+
+async function fetchOnThisDay() {
+  try {
+    const res = await fetch("/api/on-this-day", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderOnThisDay(data);
+  } catch (err) {
+    console.error("On-this-day fetch failed:", err);
+    setText("history-meta", "Unavailable");
+  }
+}
+
 async function fetchRecords(period = activeRecordsPeriod, force = false) {
   const cached = recordsCache[period];
   const isFresh = cached && (Date.now() - cached.fetchedAt) < RECORDS_TTL_MS;
@@ -1915,6 +2140,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchForecast();
   fetchWarnings();
   fetchRainfall();
+  fetchOnThisDay();
   initMediaLightbox();
 
   setInterval(fetchWeather, 60 * 1000);
@@ -1926,4 +2152,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(fetchForecast, 30 * 60 * 1000);
   setInterval(fetchWarnings, 10 * 60 * 1000);
   setInterval(fetchRainfall, 10 * 60 * 1000);
+  setInterval(fetchOnThisDay, 10 * 60 * 1000);
 });

@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=41" />
+  <link rel="stylesheet" href="/styles.css?v=42" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=41" defer></script>
+  <script src="/app.js?v=42" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -392,6 +392,57 @@
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- This Day in History Comparison Card -->
+    <section class="card card-history">
+      <div class="card-header-row">
+        <div class="card-label" id="history-title">This Day in History</div>
+        <span class="muted small" id="history-meta">Loading historical comparison...</span>
+      </div>
+
+      <div class="history-grid">
+        <div class="history-tile">
+          <div class="record-label">Today's High</div>
+          <div class="history-val-row">
+            <span class="history-val tone-warm" id="hist-high-val">--</span>
+            <span class="history-delta" id="hist-high-delta" hidden></span>
+          </div>
+          <div class="history-sub" id="hist-high-sub">--</div>
+        </div>
+
+        <div class="history-tile">
+          <div class="record-label">Today's Low</div>
+          <div class="history-val-row">
+            <span class="history-val tone-cool" id="hist-low-val">--</span>
+            <span class="history-delta" id="hist-low-delta" hidden></span>
+          </div>
+          <div class="history-sub" id="hist-low-sub">--</div>
+        </div>
+
+        <div class="history-tile">
+          <div class="record-label">Rain on This Date</div>
+          <div class="history-val-row">
+            <span class="history-val tone-cool" id="hist-rain-val">--</span>
+            <span class="history-delta" id="hist-rain-delta" hidden></span>
+          </div>
+          <div class="history-sub" id="hist-rain-sub">--</div>
+        </div>
+
+        <div class="history-tile">
+          <div class="record-label" id="hist-mtd-label">Month-to-Date Rain</div>
+          <div class="history-val-row">
+            <span class="history-val tone-accent" id="hist-mtd-val">--</span>
+            <span class="history-delta" id="hist-mtd-delta" hidden></span>
+          </div>
+          <div class="history-sub" id="hist-mtd-sub">--</div>
+        </div>
+      </div>
+
+      <div class="history-years-wrap" id="history-years-wrap" hidden>
+        <div class="history-years-label" id="history-years-label">Previous Years on This Date</div>
+        <div class="history-years-list" id="history-years-list"></div>
       </div>
     </section>
 
