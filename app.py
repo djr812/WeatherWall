@@ -627,6 +627,22 @@ def to_metric(val, kind: str, us_units: int):
         return round(val * 1.60934, 1) if us_units == 1 else round(val, 1)
     return round(val, 1)
 
+def _calc_bom_apparent_temp(
+    temp_c: float | None,
+    humidity_pct: float | None,
+    wind_kmh: float | None,
+) -> float | None:
+    """Australian BOM Steadman Apparent Temperature (shade, °C)."""
+    if temp_c is None:
+        return None
+    if humidity_pct is None:
+        return round(float(temp_c), 1)
+    ta = float(temp_c)
+    rh = max(0.0, min(100.0, float(humidity_pct)))
+    wind_ms = max(0.0, float(wind_kmh) / 3.6) if wind_kmh is not None else 0.0
+    e = (rh / 100.0) * 6.105 * math.exp((17.27 * ta) / (237.7 + ta))
+    at = ta + 0.33 * e - 0.70 * wind_ms - 4.00
+    return round(at, 1)
 
 def deg_to_cardinal(deg):
     if deg is None:
@@ -717,16 +733,10 @@ def get_current_weather():
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
 
     temp_c = to_metric(latest["outTemp"], "temp", units)
-    heat_c = to_metric(latest["heatindex"], "temp", units)
-    chill_c = to_metric(latest["windchill"], "temp", units)
+    wind_kmh = to_metric(latest["windSpeed"], "wind", units)
 
-    # Pick apparent temperature based on warm vs cool conditions
-    feels_like = temp_c
-    if temp_c is not None:
-        if temp_c >= 26.0 and heat_c is not None:
-            feels_like = heat_c
-        elif temp_c <= 10.0 and chill_c is not None:
-            feels_like = chill_c
+    # Australian BOM Steadman Apparent Temperature (temp + humidity + wind)
+    feels_like = _calc_bom_apparent_temp(temp_c, latest["outHumidity"], wind_kmh)
 
     baro_now = to_metric(latest["barometer"], "pressure", units)
     baro_trend = "Steady"
