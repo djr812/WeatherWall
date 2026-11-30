@@ -450,6 +450,148 @@ def _eval_battery(name: str, kind: str, raw_val) -> dict:
         "pct": max(0, min(100, bars * 20)),
     }
 
+def _build_ventilation_advisor(
+    out_temp: float | None,
+    out_hum: float | None,
+    out_dew: float | None,
+    in_temp: float | None,
+    in_dew: float | None,
+    bar_temp: float | None,
+    bar_dew: float | None,
+    rain_rate: float | None,
+    latest_rain: float | None,
+) -> dict:
+    if out_temp is None or in_temp is None:
+        return {
+            "state": "unknown",
+            "badge": "Waiting",
+            "headline": "Waiting for live indoor & outdoor telemetry",
+            "detail": "Need both outdoor and indoor sensors to evaluate ventilation.",
+        }
+
+    dt_in = round(out_temp - in_temp, 1)
+    ddp_in = (
+        round(out_dew - in_dew, 1)
+        if (out_dew is not None and in_dew is not None)
+        else None
+    )
+    dt_bar = round(out_temp - bar_temp, 1) if bar_temp is not None else None
+
+    rate = float(rain_rate) if rain_rate is not None else 0.0
+    tip = float(latest_rain) if latest_rain is not None else 0.0
+    is_raining = rate > 0.0 or tip > 0.0
+
+    dp_str = f"{out_dew:.1f}°C" if out_dew is not None else "--"
+    out_summary = f"Outdoor {out_temp:.1f}°C (DP {dp_str})"
+
+    bar_note = ""
+    if dt_bar is not None and abs(dt_bar - dt_in) >= 1.5:
+        if dt_bar <= -1.5:
+            bar_note = f" · Bar Area is {abs(dt_bar):.1f}°C warmer than outside"
+        elif dt_bar >= 1.5:
+            bar_note = f" · Bar Area is {dt_bar:.1f}°C cooler than outside"
+
+    # 1. Active rain overrides ventilation
+    if is_raining:
+        rain_txt = f"{rate:.1f} mm/h" if rate > 0 else "recent rain"
+        return {
+            "state": "warn" if rate < 5.0 else "crit",
+            "badge": "Keep Closed",
+            "headline": "Keep closed — raining outside",
+            "detail": f"Active rain ({rain_txt}) · {out_summary}{bar_note}",
+        }
+
+    # 2. High subtropical dew point outdoors
+    if out_dew is not None and out_dew >= 20.0 and (ddp_in is None or ddp_in > -1.0):
+        is_hot = dt_in >= 1.0
+        detail = (
+            f"{out_summary} vs Inside DP {in_dew:.1f}°C{bar_note}"
+            if in_dew is not None
+            else f"{out_summary}{bar_note}"
+        )
+        return {
+            "state": "crit" if (out_dew >= 22.0 or dt_in >= 2.0) else "warn",
+            "badge": "Keep Closed",
+            "headline": "Keep closed — hot & muggy outside" if is_hot else "Keep closed — muggy outside",
+            "detail": detail,
+        }
+
+    # 3. Noticeably hotter outdoors
+    if dt_in >= 1.5 and out_temp >= 24.5:
+        muggy = out_dew is not None and out_dew >= 18.5
+        return {
+            "state": "crit" if (dt_in >= 4.0 or out_temp >= 30.0) else "warn",
+            "badge": "Keep Closed",
+            "headline": "Keep closed — warmer & humid outside" if muggy else "Keep closed — warmer outside",
+            "detail": f"Outdoor is {dt_in:.1f}°C warmer than Inside · {out_summary}{bar_note}",
+        }
+
+    # 4. Cool indoor conditions (winter mornings/nights)
+    if in_temp < 20.0:
+        if dt_in <= -1.0:
+            return {
+                "state": "dc",
+                "badge": "Keep Closed",
+                "headline": "Keep closed — chilly outside",
+                "detail": f"Outdoor is {abs(dt_in):.1f}°C cooler than Inside · {out_summary}{bar_note}",
+            }
+        if dt_in >= 1.5 and out_temp <= 26.0 and (out_dew is None or out_dew < 18.0):
+            return {
+                "state": "ok",
+                "badge": "Open Up",
+                "headline": "Open up — milder & pleasant outside",
+                "detail": f"Outdoor is {dt_in:.1f}°C warmer than Inside · {out_summary}{bar_note}",
+            }
+
+    # 5. Evening/morning natural cooling & drying
+    if in_temp >= 21.0 and dt_in <= -0.8:
+        if out_dew is None or out_dew < 18.5 or (ddp_in is not None and ddp_in <= -1.5):
+            drier = ddp_in is not None and ddp_in <= -0.8
+            headline = (
+                "Open up — cooler & drier outside"
+                if drier
+                else "Open up — cooler & fresh outside"
+            )
+            dp_diff = f", DP {ddp_in:+.1f}°C" if ddp_in is not None else ""
+            return {
+                "state": "ok",
+                "badge": "Open Up",
+                "headline": headline,
+                "detail": f"Outdoor is {abs(dt_in):.1f}°C cooler than Inside{dp_diff} · {out_summary}{bar_note}",
+            }
+        return {
+            "state": "warn",
+            "badge": "Mixed",
+            "headline": "Cooler outside, but humid",
+            "detail": f"{abs(dt_in):.1f}°C cooler than Inside, but outdoor DP is {dp_str}{bar_note}",
+        }
+
+    # 6. Bar Area warm while Inside is cool/air-conditioned
+    if dt_bar is not None and dt_bar <= -1.5 and (bar_temp is not None and bar_temp >= 23.0):
+        if out_dew is None or out_dew < 18.5:
+            return {
+                "state": "ok",
+                "badge": "Air Out Bar",
+                "headline": "Open Bar Area — cooler & fresh outside",
+                "detail": f"Outdoor is {abs(dt_bar):.1f}°C cooler than Bar Area · {out_summary}",
+            }
+
+    # 7. Mild, dry outdoor air
+    if (out_dew is None or out_dew < 17.5) and 19.0 <= out_temp <= 25.5 and abs(dt_in) < 1.5:
+        return {
+            "state": "ok",
+            "badge": "Fresh Air OK",
+            "headline": "Fresh air — mild & comfortable outside",
+            "detail": f"{out_summary} · Similar to Inside ({in_temp:.1f}°C){bar_note}",
+        }
+
+    return {
+        "state": "dc",
+        "badge": "Neutral",
+        "headline": "Little benefit opening up right now",
+        "detail": f"{out_summary} vs Inside {in_temp:.1f}°C{bar_note}",
+    }
+
 def _calc_solar_wm2(radiation, luminosity) -> int | None:
     if radiation is not None:
         return int(round(float(radiation)))
@@ -2200,6 +2342,8 @@ def get_home_status_data(
                 SELECT dateTime, usUnits,
                        inTemp, inHumidity, inDewpoint,
                        extraTemp1, extraHumid1,
+                       outTemp, outHumidity, dewpoint,
+                       rainRate, rain,
                        consBatteryVoltage,
                        outTempBatteryStatus,
                        txBatteryStatus,
@@ -2243,6 +2387,47 @@ def get_home_status_data(
     bar_temp = to_metric(latest["extraTemp1"], "temp", units) if latest["extraTemp1"] is not None else None
     bar_hum = round(float(latest["extraHumid1"]), 0) if latest["extraHumid1"] is not None else None
     bar_dew = _calc_dewpoint_c(bar_temp, bar_hum)
+
+    out_temp = to_metric(latest["outTemp"], "temp", units) if latest["outTemp"] is not None else None
+    out_hum = round(float(latest["outHumidity"]), 0) if latest["outHumidity"] is not None else None
+    out_dew = (
+        to_metric(latest["dewpoint"], "temp", units)
+        if latest["dewpoint"] is not None
+        else _calc_dewpoint_c(out_temp, out_hum)
+    )
+    out_rain_rate = to_metric(latest.get("rainRate"), "rain", units) if latest.get("rainRate") is not None else 0.0
+    out_rain_tip = to_metric(latest.get("rain"), "rain", units) if latest.get("rain") is not None else 0.0
+
+    def _diff(a, b, digits=1):
+        if a is None or b is None:
+            return None
+        val = float(a) - float(b)
+        return round(val, digits) if digits > 0 else int(round(val))
+
+    deltas = {
+        "inside_vs_outdoor": {
+            "temp": _diff(in_temp, out_temp, 1),
+            "humidity": _diff(in_hum, out_hum, 0),
+            "dewpoint": _diff(in_dew, out_dew, 1),
+        },
+        "bar_vs_inside": {
+            "temp": _diff(bar_temp, in_temp, 1),
+            "humidity": _diff(bar_hum, in_hum, 0),
+            "dewpoint": _diff(bar_dew, in_dew, 1),
+        },
+    }
+
+    ventilation = _build_ventilation_advisor(
+        out_temp=out_temp,
+        out_hum=out_hum,
+        out_dew=out_dew,
+        in_temp=in_temp,
+        in_dew=in_dew,
+        bar_temp=bar_temp,
+        bar_dew=bar_dew,
+        rain_rate=out_rain_rate,
+        latest_rain=out_rain_tip,
+    )
 
     # 24h min/max directly from history rows
     all_in_temps = [
@@ -2323,6 +2508,13 @@ def get_home_status_data(
             "bar_hum": h_bar_hum,
             "out_hum": h_out_hum,
         },
+        "outdoor": {
+            "temp": round(out_temp, 1) if out_temp is not None else None,
+            "humidity": int(out_hum) if out_hum is not None else None,
+            "dewpoint": round(out_dew, 1) if out_dew is not None else None,
+        },
+        "deltas": deltas,
+        "ventilation": ventilation,
         "battery_summary": overall,
         "batteries": batteries,
     }

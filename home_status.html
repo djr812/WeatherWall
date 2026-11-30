@@ -263,11 +263,111 @@
     .bar-fill.warn { background: var(--warn); }
     .bar-fill.crit { background: var(--crit); }
 
+    /* Smart Ventilation Advisor Strip */
+    .vent-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.25rem;
+      padding: 0.9rem 1.15rem;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-left: 4px solid var(--muted);
+      border-radius: 16px;
+    }
+
+    .vent-banner.ok   { border-left-color: var(--ok);   background: linear-gradient(90deg, rgba(16, 185, 129, 0.12) 0%, var(--card) 65%); }
+    .vent-banner.dc   { border-left-color: var(--dc);   background: linear-gradient(90deg, rgba(59, 130, 246, 0.12) 0%, var(--card) 65%); }
+    .vent-banner.warn { border-left-color: var(--warn); background: linear-gradient(90deg, rgba(245, 158, 11, 0.14) 0%, var(--card) 65%); }
+    .vent-banner.crit { border-left-color: var(--crit); background: linear-gradient(90deg, rgba(239, 68, 68, 0.16) 0%, var(--card) 65%); }
+
+    .vent-main {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 0;
+    }
+
+    .vent-top {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+    }
+
+    .vent-headline {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .vent-detail {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .vent-outdoor {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      padding: 0.42rem 0.78rem;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--card-border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .vent-outdoor strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Live Zone Delta Badges */
+    .delta-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-top: 0.65rem;
+    }
+
+    .delta-prefix {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-right: 0.15rem;
+    }
+
+    .delta-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.16rem 0.52rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(148, 163, 184, 0.14);
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+
+    .delta-badge.warm  { color: #fdba74; background: rgba(249, 115, 22, 0.18); border-color: rgba(251, 146, 60, 0.42); }
+    .delta-badge.cool  { color: #93c5fd; background: rgba(59, 130, 246, 0.18); border-color: rgba(96, 165, 250, 0.42); }
+    .delta-badge.humid { color: #fde68a; background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.40); }
+    .delta-badge.dry   { color: #6ee7b7; background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.40); }
+
     @media (max-width: 680px) {
       body { padding: 0.85rem; }
       .climate-grid { grid-template-columns: 1fr; }
       .big-temp { font-size: 2.25rem; }
       .chart-wrap { height: 220px; }
+      .vent-outdoor { width: 100%; justify-content: space-between; white-space: normal; }
     }
   </style>
 </head>
@@ -287,6 +387,21 @@
       </div>
     </header>
 
+    <section class="vent-banner" id="vent-banner" aria-live="polite">
+      <div class="vent-main">
+        <div class="vent-top">
+          <span class="pill" id="vent-badge">--</span>
+          <span class="vent-headline" id="vent-headline">Evaluating ventilation conditions...</span>
+        </div>
+        <div class="vent-detail" id="vent-detail">--</div>
+      </div>
+      <div class="vent-outdoor">
+        <span>Outdoor: <strong id="vent-out-temp">--</strong></span>
+        <span>RH <strong id="vent-out-hum">--</strong></span>
+        <span>DP <strong id="vent-out-dew">--</strong></span>
+      </div>
+    </section>
+
     <section class="climate-grid">
       <article class="card">
         <div class="card-header">
@@ -295,6 +410,11 @@
         </div>
         <div class="temp-row">
           <span class="big-temp" id="inside-temp">--</span>
+        </div>
+        <div class="delta-strip" id="inside-delta-strip" title="Inside minus Outdoor">
+          <span class="delta-prefix">vs Outdoor</span>
+          <span class="delta-badge" id="inside-delta-temp">--</span>
+          <span class="delta-badge" id="inside-delta-hum">--</span>
         </div>
         <div class="sub-metrics">
           <div class="sub-item">
@@ -319,6 +439,11 @@
         </div>
         <div class="temp-row">
           <span class="big-temp" id="bar-temp">--</span>
+        </div>
+        <div class="delta-strip" id="bar-delta-strip" title="Bar Area minus Inside">
+          <span class="delta-prefix">vs Inside</span>
+          <span class="delta-badge" id="bar-delta-temp">--</span>
+          <span class="delta-badge" id="bar-delta-hum">--</span>
         </div>
         <div class="sub-metrics">
           <div class="sub-item">
@@ -390,6 +515,59 @@
       const pill = document.getElementById(`${prefix}-comfort`);
       pill.textContent = c.label;
       pill.className = `pill ${c.cls}`.trim();
+    }
+
+    function setDeltaBadges(prefix, delta) {
+      const tempEl = document.getElementById(`${prefix}-delta-temp`);
+      const humEl = document.getElementById(`${prefix}-delta-hum`);
+      if (!tempEl || !humEl) return;
+
+      if (!delta || delta.temp === null || delta.temp === undefined) {
+        tempEl.textContent = "--";
+        tempEl.className = "delta-badge";
+      } else {
+        const dt = Number(delta.temp);
+        const sign = dt > 0 ? "+" : "";
+        tempEl.textContent = Math.abs(dt) < 0.05 ? "0.0°C" : `${sign}${dt.toFixed(1)}°C`;
+        let cls = "";
+        if (dt >= 0.5) cls = "warm";
+        else if (dt <= -0.5) cls = "cool";
+        tempEl.className = `delta-badge ${cls}`.trim();
+      }
+
+      if (!delta || delta.humidity === null || delta.humidity === undefined) {
+        humEl.textContent = "--";
+        humEl.className = "delta-badge";
+      } else {
+        const dh = Number(delta.humidity);
+        const sign = dh > 0 ? "+" : "";
+        humEl.textContent = `${sign}${dh}% RH`;
+        let cls = "";
+        if (dh >= 3) cls = "humid";
+        else if (dh <= -3) cls = "dry";
+        humEl.className = `delta-badge ${cls}`.trim();
+      }
+    }
+
+    function renderVentilation(vent, outdoor) {
+      const banner = document.getElementById("vent-banner");
+      const badge = document.getElementById("vent-badge");
+      if (banner && vent) {
+        banner.className = `vent-banner ${vent.state || ""}`.trim();
+      }
+      if (badge && vent) {
+        badge.textContent = vent.badge || "--";
+        badge.className = `pill ${vent.state || ""}`.trim();
+      }
+      document.getElementById("vent-headline").textContent = vent?.headline || "--";
+      document.getElementById("vent-detail").textContent = vent?.detail || "--";
+
+      if (outdoor) {
+        document.getElementById("vent-out-temp").textContent = fmtTemp(outdoor.temp);
+        document.getElementById("vent-out-hum").textContent =
+          outdoor.humidity !== null && outdoor.humidity !== undefined ? `${outdoor.humidity}%` : "--";
+        document.getElementById("vent-out-dew").textContent = fmtTemp(outdoor.dewpoint);
+      }
     }
 
     function renderComparisonChart() {
@@ -543,6 +721,10 @@
 
         setZone("inside", d.inside);
         setZone("bar", d.bar_area);
+
+        setDeltaBadges("inside", d.deltas?.inside_vs_outdoor);
+        setDeltaBadges("bar", d.deltas?.bar_vs_inside);
+        renderVentilation(d.ventilation, d.outdoor);
 
         if (d.history_24h) {
           latestHistory = d.history_24h;
