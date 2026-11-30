@@ -295,6 +295,7 @@ function updateSunCountdown() {
   const formatted = hrs > 0 ? `${hrs}h ${String(mins).padStart(2, "0")}m` : `${mins}m`;
   setText("sun-countdown-label", sunCountdownLabel);
   setText("sun-countdown-value", formatted);
+  renderUvWindow();
 }
 
 function rateAirMetric(type, val) {
@@ -1557,9 +1558,73 @@ function renderForecastIcon(iconKey, isDay = true) {
   return `<svg viewBox="0 0 64 64" aria-hidden="true">${inner}</svg>`;
 }
 
+function renderUvWindow() {
+  const uv = forecastData?.uv_window;
+  const bar = document.getElementById("uv-window-bar");
+  const statusEl = document.getElementById("uv-win-status");
+  const textEl = document.getElementById("uv-win-text");
+  const peakEl = document.getElementById("uv-win-peak");
+  const miniEl = document.getElementById("uv-window-mini");
+
+  if (!uv) {
+    if (bar) bar.hidden = true;
+    if (miniEl) miniEl.hidden = true;
+    return;
+  }
+
+  let status = "none";
+  if (uv.required && uv.start_epoch && uv.end_epoch) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (nowSec < uv.start_epoch) status = "upcoming";
+    else if (nowSec <= uv.end_epoch) status = "active";
+    else status = "ended";
+  }
+
+  const badgeMap = {
+    active: "Protection Active",
+    upcoming: "Upcoming",
+    ended: "Window Ended",
+    none: "Low UV Day",
+  };
+
+  if (bar && statusEl && textEl) {
+    bar.className = `uv-window-bar status-${status}`;
+    statusEl.className = `uv-win-pill status-${status}`;
+    statusEl.textContent = badgeMap[status] || "UV";
+
+    if (uv.required) {
+      textEl.innerHTML = `Sun Protection Window (UV ≥ 3): <strong>${uv.range_label}</strong>`;
+    } else {
+      textEl.textContent = "Sun protection not required today (forecast UV stays below 3)";
+    }
+
+    if (peakEl) {
+      peakEl.textContent =
+        uv.peak_uv !== null && uv.peak_uv !== undefined
+          ? `Forecast peak: UV ${Number(uv.peak_uv).toFixed(1)} around ${uv.peak_time}`
+          : "";
+    }
+    bar.hidden = false;
+  }
+
+  if (miniEl) {
+    miniEl.className = `uv-window-mini${status === "active" ? " is-active" : status === "upcoming" ? " is-upcoming" : ""}`;
+    if (uv.required) {
+      miniEl.textContent = `UV ≥3: ${uv.compact_label}`;
+      miniEl.title = `Sun Protection Window: ${uv.range_label} (${badgeMap[status]})`;
+    } else {
+      miniEl.textContent = "UV < 3 all day";
+      miniEl.title = "Forecast UV stays below 3 today";
+    }
+    miniEl.hidden = false;
+  }
+}
+
 function renderForecast() {
   const body = document.getElementById("forecast-body");
   if (!body || !forecastData) return;
+
+  renderUvWindow();
 
   setText(
     "forecast-title",
@@ -1577,7 +1642,10 @@ function renderForecast() {
     (forecastData.hourly || []).forEach((hr, idx) => {
       const tile = document.createElement("div");
       tile.className = `forecast-hour-tile${idx === 0 ? " is-now" : ""}`;
-      tile.title = hr.condition;
+      tile.title =
+        hr.uv_index !== null && hr.uv_index !== undefined
+          ? `${hr.condition} · UV ${hr.uv_index}`
+          : hr.condition;
 
       const timeEl = document.createElement("div");
       timeEl.className = "fhour-time";

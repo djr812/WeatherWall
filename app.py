@@ -1604,6 +1604,87 @@ def get_station_records(
 
     return payload
 
+def _calc_uv_window(hourly_times: list[str], hourly_uv: list, today_date) -> dict:
+    today_iso = today_date.isoformat()
+    pts: list[tuple[int, float]] = []
+
+    for i, ts_str in enumerate(hourly_times):
+        if not ts_str.startswith(today_iso):
+            continue
+        raw_uv = _safe_idx(hourly_uv, i)
+        if raw_uv is None:
+            continue
+        try:
+            hr = int(ts_str[11:13])
+            pts.append((hr, float(raw_uv)))
+        except (ValueError, IndexError):
+            continue
+
+    if not pts:
+        return {"required": False, "threshold": 3.0}
+
+    peak_hr, peak_uv = max(pts, key=lambda x: x[1])
+    base_midnight = datetime(
+        today_date.year, today_date.month, today_date.day, tzinfo=TIMEZONE
+    )
+    peak_dt = base_midnight + timedelta(hours=peak_hr)
+    peak_time = peak_dt.strftime("%I:%M %p").lstrip("0")
+
+    threshold = 3.0
+    above_indices = [idx for idx, (_, uv) in enumerate(pts) if uv >= threshold]
+    if not above_indices:
+        return {
+            "required": False,
+            "threshold": threshold,
+            "peak_uv": round(peak_uv, 1),
+            "peak_time": peak_time,
+        }
+
+    first_i = above_indices[0]
+    last_i = above_indices[-1]
+
+    # Interpolate exact 3.0 UV crossing rounded to nearest 5 minutes
+    if first_i > 0 and pts[first_i - 1][1] < threshold:
+        h0, u0 = pts[first_i - 1]
+        h1, u1 = pts[first_i]
+        frac = (threshold - u0) / max(0.01, (u1 - u0))
+        start_mins = int(round(((h0 + frac * (h1 - h0)) * 60) / 5.0)) * 5
+    else:
+        start_mins = pts[first_i][0] * 60
+
+    if last_i + 1 < len(pts) and pts[last_i + 1][1] < threshold:
+        h0, u0 = pts[last_i]
+        h1, u1 = pts[last_i + 1]
+        frac = (u0 - threshold) / max(0.01, (u0 - u1))
+        end_mins = int(round(((h0 + frac * (h1 - h0)) * 60) / 5.0)) * 5
+    else:
+        end_mins = min(23 * 60 + 55, (pts[last_i][0] + 1) * 60)
+
+    start_mins = max(0, min(23 * 60 + 55, start_mins))
+    end_mins = max(start_mins + 5, min(23 * 60 + 55, end_mins))
+
+    start_dt = base_midnight + timedelta(minutes=start_mins)
+    end_dt = base_midnight + timedelta(minutes=end_mins)
+
+    start_label = start_dt.strftime("%I:%M %p").lstrip("0")
+    end_label = end_dt.strftime("%I:%M %p").lstrip("0")
+    compact_start = start_dt.strftime("%I:%M%p").lstrip("0").lower()
+    compact_end = end_dt.strftime("%I:%M%p").lstrip("0").lower()
+
+    return {
+        "required": True,
+        "threshold": threshold,
+        "start_epoch": int(start_dt.timestamp()),
+        "end_epoch": int(end_dt.timestamp()),
+        "start_label": start_label,
+        "end_label": end_label,
+        "range_label": f"{start_label} – {end_label}",
+        "compact_label": f"{compact_start}–{compact_end}",
+        "peak_uv": round(peak_uv, 1),
+        "peak_time": peak_time,
+    }
+
+
 def _build_forecast_response(cached: dict, now_local: datetime) -> dict:
     current_hour_epoch = int(
         now_local.replace(minute=0, second=0, microsecond=0).timestamp()
@@ -1624,12 +1705,26 @@ def _build_forecast_response(cached: dict, now_local: datetime) -> dict:
             "condition": item["condition"],
             "icon": item["icon"],
             "is_day": item["is_day"],
+            "uv_index": item.get("uv_index"),
         })
+
+    uv_win = dict(cached.get("uv_window") or {})
+    if uv_win.get("required") and uv_win.get("start_epoch") and uv_win.get("end_epoch"):
+        now_ts = int(now_local.timestamp())
+        if now_ts < uv_win["start_epoch"]:
+            uv_win["status"] = "upcoming"
+        elif now_ts <= uv_win["end_epoch"]:
+            uv_win["status"] = "active"
+        else:
+            uv_win["status"] = "ended"
+    elif uv_win:
+        uv_win["status"] = "none"
 
     return {
         "updated_display": cached.get("updated_display", "--"),
         "week_min": cached.get("week_min"),
         "week_max": cached.get("week_max"),
+        "uv_window": uv_win or None,
         "daily": cached.get("daily", []),
         "hourly": hourly_out,
     }
@@ -1648,6 +1743,7 @@ async def get_forecast():
             stale_cache = cached
             if (
                 cached.get("date_iso") == today_iso
+                and "uv_window" in cached
                 and now_epoch - cached.get("fetched_epoch", 0) < FORECAST_CACHE_TTL
             ):
                 return _build_forecast_response(cached, now_local)
@@ -1676,6 +1772,7 @@ async def get_forecast():
             "weather_code",
             "wind_gusts_10m",
             "is_day",
+            "uv_index",
         ]),
     }
 
@@ -1747,6 +1844,7 @@ async def get_forecast():
         r_mm = _safe_idx(hourly_raw.get("precipitation"), i)
         gust = _safe_idx(hourly_raw.get("wind_gusts_10m"), i)
         is_day_val = _safe_idx(hourly_raw.get("is_day"), i)
+        uv_val = _safe_idx(hourly_raw.get("uv_index"), i)
 
         hourly_pool.append({
             "epoch": int(dt.timestamp()),
@@ -1758,7 +1856,14 @@ async def get_forecast():
             "condition": cond,
             "icon": icon,
             "is_day": bool(is_day_val) if is_day_val is not None else True,
+            "uv_index": round(float(uv_val), 1) if uv_val is not None else None,
         })
+
+    uv_window = _calc_uv_window(
+        hourly_times,
+        hourly_raw.get("uv_index") or [],
+        now_local.date(),
+    )
 
     cache_payload = {
         "date_iso": today_iso,
@@ -1766,6 +1871,7 @@ async def get_forecast():
         "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
         "week_min": min(all_mins) if all_mins else None,
         "week_max": max(all_maxs) if all_maxs else None,
+        "uv_window": uv_window,
         "daily": daily_items,
         "hourly_pool": hourly_pool,
     }

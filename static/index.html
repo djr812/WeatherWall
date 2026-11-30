@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=42" />
+  <link rel="stylesheet" href="/styles.css?v=43" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=42" defer></script>
+  <script src="/app.js?v=43" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -148,6 +148,7 @@
         <div class="metric-val"><span id="uv-value">--</span><small> UV</small></div>
         <span class="uv-pill" id="uv-risk-badge" title="UV Risk Level">--</span>
         <span class="muted small"><span id="solar-value">--</span> W/m²</span>
+        <span class="uv-window-mini" id="uv-window-mini" title="Daily Sun Protection Window (UV ≥ 3)" hidden></span>
       </div>
     </section>
 
@@ -162,6 +163,14 @@
             <button class="forecast-btn" data-view="24h" type="button">Next 24h</button>
           </div>
         </div>
+      </div>
+
+      <div class="uv-window-bar" id="uv-window-bar" hidden>
+        <div class="uv-window-main">
+          <span class="uv-win-pill" id="uv-win-status">--</span>
+          <span class="uv-win-text" id="uv-win-text">Sun Protection Window (UV ≥ 3): --</span>
+        </div>
+        <span class="uv-win-peak muted small" id="uv-win-peak"></span>
       </div>
 
       <div id="forecast-body">
