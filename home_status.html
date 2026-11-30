@@ -362,12 +362,72 @@
     .delta-badge.humid { color: #fde68a; background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.40); }
     .delta-badge.dry   { color: #6ee7b7; background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.40); }
 
+    /* Solar Production vs Irradiance Card */
+    .solar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .solar-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .solar-kpi {
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 0.8rem 0.9rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .solar-kpi-val {
+      font-size: 1.4rem;
+      font-weight: 700;
+      line-height: 1.15;
+    }
+
+    .solar-kpi-val.accent { color: var(--accent); }
+    .solar-kpi-val.ok     { color: var(--ok); }
+    .solar-kpi-val.warn   { color: var(--warn); }
+    .solar-kpi-val.crit   { color: var(--crit); }
+
+    .solar-kpi-sub {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 0.1rem;
+    }
+
+    .solar-status-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.55rem;
+      margin-bottom: 0.85rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .solar-chart-wrap {
+      position: relative;
+      width: 100%;
+      height: 290px;
+    }
+
     @media (max-width: 680px) {
       body { padding: 0.85rem; }
       .climate-grid { grid-template-columns: 1fr; }
       .big-temp { font-size: 2.25rem; }
       .chart-wrap { height: 220px; }
       .vent-outdoor { width: 100%; justify-content: space-between; white-space: normal; }
+      .solar-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .solar-chart-wrap { height: 240px; }
     }
   </style>
 </head>
@@ -475,6 +535,56 @@
       </div>
     </section>
 
+    <section class="card" id="solar-card">
+      <div class="card-header">
+        <span class="card-title">Solar Output vs. Irradiance (GoodWe)</span>
+        <div class="solar-controls">
+          <div class="chart-controls">
+            <button class="tab-btn solar-range-btn active" data-range="today" type="button">Today</button>
+            <button class="tab-btn solar-range-btn" data-range="24h" type="button">24h</button>
+            <button class="tab-btn solar-range-btn" data-range="7d" type="button">7d</button>
+          </div>
+          <div class="chart-controls">
+            <button class="tab-btn solar-view-btn active" data-view="power" type="button">Power vs Sun</button>
+            <button class="tab-btn solar-view-btn" data-view="strings" type="button">Strings</button>
+            <button class="tab-btn solar-view-btn" data-view="grid" type="button">Grid &amp; Temp</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="solar-status-line">
+        <span class="pill" id="solar-status-pill">--</span>
+        <span id="solar-status-detail">Loading inverter telemetry...</span>
+      </div>
+
+      <div class="solar-kpis">
+        <div class="solar-kpi">
+          <span class="sub-label">Live Output</span>
+          <span class="solar-kpi-val ok" id="solar-ac-now">--</span>
+          <span class="solar-kpi-sub" id="solar-strings-now">S1 -- · S2 --</span>
+        </div>
+        <div class="solar-kpi">
+          <span class="sub-label">Today's Yield</span>
+          <span class="solar-kpi-val accent" id="solar-eday">--</span>
+          <span class="solar-kpi-sub" id="solar-peak">Peak: --</span>
+        </div>
+        <div class="solar-kpi">
+          <span class="sub-label">Grid Voltage</span>
+          <span class="solar-kpi-val" id="solar-vgrid">--</span>
+          <span class="solar-kpi-sub" id="solar-vgrid-sub">Max today: --</span>
+        </div>
+        <div class="solar-kpi">
+          <span class="sub-label">Inverter Temp</span>
+          <span class="solar-kpi-val" id="solar-temp">--</span>
+          <span class="solar-kpi-sub" id="solar-temp-sub">Air: --</span>
+        </div>
+      </div>
+
+      <div class="solar-chart-wrap">
+        <canvas id="solar-chart"></canvas>
+      </div>
+    </section>
+
     <section class="card">
       <div class="card-header">
         <span class="card-title">Ecowitt Sensor Battery Health</span>
@@ -488,6 +598,10 @@
     let climateChart = null;
     let latestHistory = null;
     let activeMetric = "temp";
+    let solarChart = null;
+    let latestSolarData = null;
+    let activeSolarRange = "today";
+    let activeSolarView = "power";
 
     function fmtTemp(v) {
       return v === null || v === undefined ? "--" : `${Number(v).toFixed(1)}°C`;
@@ -759,21 +873,316 @@
       }
     }
 
+    function renderSolarChart() {
+      if (!latestSolarData?.available || !latestSolarData.series || typeof Chart === "undefined") return;
+      const s = latestSolarData.series;
+      const canvas = document.getElementById("solar-chart");
+      if (!canvas) return;
+
+      if (solarChart) solarChart.destroy();
+
+      let datasets = [];
+      let yLeftTitle = "Power (kW)";
+      let yLeftUnit = " kW";
+      let yLeftMin = 0;
+      let yRightTitle = "Solar Radiation (W/m²)";
+      let yRightUnit = " W/m²";
+      let yRightMin = 0;
+
+      if (activeSolarView === "power") {
+        datasets = [
+          {
+            label: "Solar Output (kW)",
+            data: s.ac_kw,
+            yAxisID: "y",
+            borderColor: "#34d399",
+            backgroundColor: "rgba(52, 211, 153, 0.14)",
+            borderWidth: 2.2,
+            tension: 0.25,
+            fill: true,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            spanGaps: false,
+            order: 1,
+          },
+          {
+            label: "Solar Radiation (W/m²)",
+            data: s.rad_wm2,
+            yAxisID: "y1",
+            borderColor: "rgba(251, 191, 36, 0.85)",
+            backgroundColor: "rgba(251, 191, 36, 0.10)",
+            borderWidth: 1.6,
+            borderDash: [5, 4],
+            tension: 0.25,
+            fill: true,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            spanGaps: true,
+            order: 2,
+          },
+        ];
+      } else if (activeSolarView === "strings") {
+        datasets = [
+          {
+            label: "String 1 (kW)",
+            data: s.s1_kw,
+            yAxisID: "y",
+            borderColor: "#38bdf8",
+            backgroundColor: "transparent",
+            borderWidth: 2,
+            tension: 0.25,
+            fill: false,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            spanGaps: false,
+            order: 1,
+          },
+          {
+            label: "String 2 (kW)",
+            data: s.s2_kw,
+            yAxisID: "y",
+            borderColor: "#a78bfa",
+            backgroundColor: "transparent",
+            borderWidth: 2,
+            tension: 0.25,
+            fill: false,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            spanGaps: false,
+            order: 1,
+          },
+          {
+            label: "Solar Radiation (W/m²)",
+            data: s.rad_wm2,
+            yAxisID: "y1",
+            borderColor: "rgba(251, 191, 36, 0.72)",
+            backgroundColor: "rgba(251, 191, 36, 0.08)",
+            borderWidth: 1.4,
+            borderDash: [5, 4],
+            tension: 0.25,
+            fill: true,
+            pointRadius: 0,
+            pointHoverRadius: 3,
+            spanGaps: true,
+            order: 2,
+          },
+        ];
+      } else {
+        yLeftTitle = "Grid Voltage (V)";
+        yLeftUnit = " V";
+        yLeftMin = undefined;
+        yRightTitle = "Inverter Temp (°C)";
+        yRightUnit = " °C";
+        yRightMin = undefined;
+
+        datasets = [
+          {
+            label: "Grid Voltage (V)",
+            data: s.vgrid_v,
+            yAxisID: "y",
+            borderColor: "#38bdf8",
+            backgroundColor: "transparent",
+            borderWidth: 2,
+            tension: 0.2,
+            fill: false,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            spanGaps: false,
+          },
+          {
+            label: "Inverter Temp (°C)",
+            data: s.temp_c,
+            yAxisID: "y1",
+            borderColor: "#fb923c",
+            backgroundColor: "rgba(251, 146, 60, 0.1)",
+            borderWidth: 1.8,
+            tension: 0.25,
+            fill: false,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            spanGaps: false,
+          },
+        ];
+      }
+
+      solarChart = new Chart(canvas, {
+        type: "line",
+        data: { labels: s.labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: {
+              position: "top",
+              align: "end",
+              labels: {
+                color: "#cbd5e1",
+                usePointStyle: true,
+                boxWidth: 8,
+                padding: 14,
+                font: { size: 12, weight: "600" },
+              },
+            },
+            tooltip: {
+              backgroundColor: "rgba(15, 23, 42, 0.94)",
+              borderColor: "rgba(148, 163, 184, 0.25)",
+              borderWidth: 1,
+              titleColor: "#f1f5f9",
+              bodyColor: "#e2e8f0",
+              padding: 10,
+              callbacks: {
+                label: (ctx) => {
+                  const v = ctx.parsed.y;
+                  if (v === null || v === undefined) return `${ctx.dataset.label}: --`;
+                  const isRight = ctx.dataset.yAxisID === "y1";
+                  const unit = isRight ? yRightUnit : yLeftUnit;
+                  const digits = unit.includes("W/m²") ? 0 : unit.includes("kW") ? 2 : 1;
+                  return `${ctx.dataset.label}: ${Number(v).toFixed(digits)}${unit}`;
+                },
+                afterBody: (items) => {
+                  if (activeSolarView !== "power") return "";
+                  const kw = items.find((i) => i.dataset.yAxisID === "y")?.parsed.y;
+                  const rad = items.find((i) => i.dataset.yAxisID === "y1")?.parsed.y;
+                  if (kw != null && rad != null && rad >= 100) {
+                    const eff = kw / (rad / 100);
+                    return `\nYield Factor: ${eff.toFixed(2)} kW per 100 W/m²`;
+                  }
+                  return "";
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              grid: { color: "rgba(148, 163, 184, 0.08)" },
+              ticks: { color: "#94a3b8", maxTicksLimit: 9, font: { size: 11 } },
+            },
+            y: {
+              type: "linear",
+              position: "left",
+              min: yLeftMin,
+              title: { display: true, text: yLeftTitle, color: "#94a3b8", font: { size: 11 } },
+              grid: { color: "rgba(148, 163, 184, 0.1)" },
+              ticks: { color: "#94a3b8", font: { size: 11 } },
+            },
+            y1: {
+              type: "linear",
+              position: "right",
+              min: yRightMin,
+              title: { display: true, text: yRightTitle, color: "#fbbf24", font: { size: 11 } },
+              grid: { drawOnChartArea: false },
+              ticks: { color: "#fbbf24", font: { size: 11 } },
+            },
+          },
+        },
+      });
+    }
+
+    async function loadSolarData() {
+      try {
+        const res = await fetch(`/api/home/solar?range=${encodeURIComponent(activeSolarRange)}`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        latestSolarData = d;
+
+        const pill = document.getElementById("solar-status-pill");
+        const detail = document.getElementById("solar-status-detail");
+
+        if (!d.available) {
+          pill.textContent = "Waiting";
+          pill.className = "pill";
+          detail.textContent = "Waiting for first GoodWe poller sample in solar_archive...";
+          return;
+        }
+
+        pill.textContent = d.status.badge;
+        pill.className = `pill ${d.status.state || ""}`.trim();
+        const yieldNote =
+          d.current.yield_per_100wm2 !== null && d.current.yield_per_100wm2 !== undefined
+            ? ` · ${d.current.yield_per_100wm2.toFixed(2)} kW / 100 W/m²`
+            : "";
+        detail.textContent = `${d.status.detail}${yieldNote} · Polled ${d.updated_at}`;
+
+        const c = d.current;
+        document.getElementById("solar-ac-now").textContent =
+          c.ac_kw !== null ? `${c.ac_kw.toFixed(2)} kW` : "--";
+        document.getElementById("solar-strings-now").textContent =
+          `S1: ${c.ppv1_w ?? "--"} W · S2: ${c.ppv2_w ?? "--"} W`;
+
+        document.getElementById("solar-eday").textContent =
+          c.e_day_kwh !== null ? `${c.e_day_kwh.toFixed(1)} kWh` : "--";
+        document.getElementById("solar-peak").textContent =
+          c.peak_ac_kw !== null ? `Peak today: ${c.peak_ac_kw.toFixed(2)} kW` : "Peak today: --";
+
+        const vgEl = document.getElementById("solar-vgrid");
+        vgEl.textContent = c.vgrid_v !== null ? `${c.vgrid_v.toFixed(1)} V` : "--";
+        vgEl.className = `solar-kpi-val ${c.vgrid_v >= 253 ? "crit" : c.vgrid_v >= 248 ? "warn" : ""}`.trim();
+        const hzTxt = c.fgrid_hz !== null ? ` · ${c.fgrid_hz.toFixed(2)} Hz` : "";
+        document.getElementById("solar-vgrid-sub").textContent =
+          `Max: ${c.max_vgrid_today !== null ? `${c.max_vgrid_today.toFixed(1)} V` : "--"}${hzTxt}`;
+
+        const tpEl = document.getElementById("solar-temp");
+        tpEl.textContent = c.temp_c !== null ? `${c.temp_c.toFixed(1)}°C` : "--";
+        tpEl.className = `solar-kpi-val ${c.temp_c >= 65 ? "warn" : ""}`.trim();
+        document.getElementById("solar-temp-sub").textContent =
+          `Internal air: ${c.temp_air_c !== null ? `${c.temp_air_c.toFixed(1)}°C` : "--"}`;
+
+        renderSolarChart();
+      } catch (err) {
+        document.getElementById("solar-status-detail").textContent = `Solar telemetry error (${err.message})`;
+      }
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
-      document.querySelectorAll(".tab-btn").forEach((btn) => {
+      document.querySelectorAll(".tab-btn:not(.solar-range-btn):not(.solar-view-btn)").forEach((btn) => {
         btn.addEventListener("click", () => {
           const metric = btn.dataset.metric;
           if (!metric || metric === activeMetric) return;
           activeMetric = metric;
-          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+          document
+            .querySelectorAll(".tab-btn:not(.solar-range-btn):not(.solar-view-btn)")
+            .forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
           renderComparisonChart();
         });
       });
 
-      document.getElementById("btn-refresh").addEventListener("click", loadHomeStatus);
+      document.querySelectorAll(".solar-range-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.range;
+          if (!next || next === activeSolarRange) return;
+          activeSolarRange = next;
+          document.querySelectorAll(".solar-range-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          loadSolarData();
+        });
+      });
+
+      document.querySelectorAll(".solar-view-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.view;
+          if (!next || next === activeSolarView) return;
+          activeSolarView = next;
+          document.querySelectorAll(".solar-view-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderSolarChart();
+        });
+      });
+
+      document.getElementById("btn-refresh").addEventListener("click", () => {
+        loadHomeStatus();
+        loadSolarData();
+      });
+
       loadHomeStatus();
+      loadSolarData();
       setInterval(loadHomeStatus, 60000);
+      setInterval(loadSolarData, 60000);
     });
   </script>
 </body>

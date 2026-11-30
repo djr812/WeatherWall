@@ -2519,5 +2519,266 @@ def get_home_status_data(
         "batteries": batteries,
     }
 
+def _eval_solar_status(
+    latest: dict,
+    age_min: int,
+    latest_rad: int | None,
+    max_vgrid_today: float | None,
+) -> dict:
+    ac_w = latest.get("ac_w") or 0
+    ppv1_w = latest.get("ppv1_w") or 0
+    ppv2_w = latest.get("ppv2_w") or 0
+    vgrid = latest.get("vgrid_v")
+    temp_c = latest.get("temp_c")
+    temp_air = latest.get("temp_air_c")
+    err = latest.get("error_codes") or 0
+    warn = latest.get("warning_code") or 0
+
+    if age_min > 20:
+        return {
+            "state": "warn",
+            "badge": f"Stale ({age_min}m)",
+            "detail": "Inverter poller has not reported recently",
+        }
+    if err != 0:
+        return {
+            "state": "crit",
+            "badge": "Inverter Fault",
+            "detail": f"Active inverter error code: {err}",
+        }
+    if vgrid is not None and float(vgrid) >= 253.0:
+        return {
+            "state": "crit" if float(vgrid) >= 256.0 else "warn",
+            "badge": "Grid Voltage High",
+            "detail": f"Grid at {float(vgrid):.1f} V (AS/NZS 4777 limit 253 V)",
+        }
+    if latest_rad is not None and latest_rad >= 350 and ac_w < 100:
+        return {
+            "state": "warn",
+            "badge": "Output Drop",
+            "detail": f"High sun ({latest_rad} W/m²) but inverter outputting {ac_w} W — check trip/curtailment",
+        }
+    if max(ppv1_w, ppv2_w) >= 500 and min(ppv1_w, ppv2_w) <= 20:
+        low_str = "String 1" if ppv1_w < ppv2_w else "String 2"
+        return {
+            "state": "warn",
+            "badge": "String Drop",
+            "detail": f"{low_str} near 0 W while sibling string is at {max(ppv1_w, ppv2_w)} W",
+        }
+    if (temp_c is not None and float(temp_c) >= 65.0) or (temp_air is not None and float(temp_air) >= 75.0):
+        return {
+            "state": "warn",
+            "badge": "Running Hot",
+            "detail": f"Heatsink {float(temp_c or 0):.1f}°C · Internal air {float(temp_air or 0):.1f}°C",
+        }
+    if warn != 0:
+        return {
+            "state": "warn",
+            "badge": f"Warning ({warn})",
+            "detail": "Inverter reported a non-zero warning code",
+        }
+    if max_vgrid_today is not None and max_vgrid_today >= 253.0:
+        return {
+            "state": "warn",
+            "badge": "Voltage Watch",
+            "detail": f"Grid peaked at {max_vgrid_today:.1f} V earlier today (now {float(vgrid or 0):.1f} V)",
+        }
+    if ac_w > 15:
+        return {
+            "state": "ok",
+            "badge": "Generating",
+            "detail": f"String 1: {ppv1_w} W · String 2: {ppv2_w} W",
+        }
+    return {
+        "state": "dc",
+        "badge": "Standby",
+        "detail": "No active solar generation",
+    }
+
+
+@app.get("/api/home/solar", include_in_schema=False)
+def get_home_solar_data(
+    response: Response,
+    window: Literal["today", "24h", "7d"] = Query(default="today", alias="range"),
+    _user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    now_local = datetime.now(TIMEZONE)
+    midnight_epoch = int(
+        now_local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    )
+
+    if window == "7d":
+        since_epoch = int((now_local - timedelta(days=7)).timestamp())
+        max_points = 168
+        label_fmt = "%a %H:%M"
+    elif window == "24h":
+        since_epoch = int((now_local - timedelta(hours=24)).timestamp())
+        max_points = 144
+        label_fmt = "%H:%M"
+    else:
+        since_epoch = midnight_epoch
+        max_points = 288
+        label_fmt = "%H:%M"
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            latest = _safe_one(
+                cur,
+                "SELECT * FROM solar_archive ORDER BY dateTime DESC LIMIT 1",
+            )
+            if not latest:
+                conn.close()
+                return {"available": False, "range": window}
+
+            today_stats = _safe_one(
+                cur,
+                """
+                SELECT MAX(ac_w) AS peak_ac_w,
+                       MAX(vgrid_v) AS max_vgrid,
+                       MAX(temp_c) AS max_temp_c,
+                       MAX(e_day_kwh) AS max_e_day
+                FROM solar_archive
+                WHERE dateTime >= %s
+                """,
+                (midnight_epoch,),
+            ) or {}
+
+            cur.execute(
+                """
+                SELECT dateTime, ppv1_w, ppv2_w, ppv_w, ac_w,
+                       vgrid_v, temp_c, temp_air_c
+                FROM solar_archive
+                WHERE dateTime >= %s
+                ORDER BY dateTime ASC
+                """,
+                (since_epoch,),
+            )
+            solar_rows = cur.fetchall() or []
+
+            cur.execute(
+                """
+                SELECT dateTime, radiation, luminosity
+                FROM archive
+                WHERE dateTime >= %s
+                ORDER BY dateTime ASC
+                """,
+                (since_epoch,),
+            )
+            wx_rows = cur.fetchall() or []
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    # Align WeeWX and GoodWe readings onto shared 5-minute buckets
+    solar_by_bucket = {}
+    for r in solar_rows:
+        b = (int(r["dateTime"]) // 300) * 300
+        solar_by_bucket[b] = r
+
+    rad_by_bucket = {}
+    for r in wx_rows:
+        val = _calc_solar_wm2(r.get("radiation"), r.get("luminosity"))
+        if val is not None:
+            b = (int(r["dateTime"]) // 300) * 300
+            rad_by_bucket[b] = val
+
+    all_buckets = sorted(set(solar_by_bucket.keys()) | set(rad_by_bucket.keys()))
+    step = max(1, len(all_buckets) // max_points)
+
+    labels, ac_kw, s1_kw, s2_kw, rad_wm2, vgrid_v, inv_temp_c = (
+        [], [], [], [], [], [], []
+    )
+
+    for i in range(0, len(all_buckets), step):
+        grp = all_buckets[i:i + step]
+        mid_ts = grp[len(grp) // 2]
+        labels.append(datetime.fromtimestamp(mid_ts, tz=TIMEZONE).strftime(label_fmt))
+
+        ac_vals = [solar_by_bucket[t]["ac_w"] / 1000.0 for t in grp if t in solar_by_bucket and solar_by_bucket[t]["ac_w"] is not None]
+        s1_vals = [solar_by_bucket[t]["ppv1_w"] / 1000.0 for t in grp if t in solar_by_bucket and solar_by_bucket[t]["ppv1_w"] is not None]
+        s2_vals = [solar_by_bucket[t]["ppv2_w"] / 1000.0 for t in grp if t in solar_by_bucket and solar_by_bucket[t]["ppv2_w"] is not None]
+        vg_vals = [float(solar_by_bucket[t]["vgrid_v"]) for t in grp if t in solar_by_bucket and solar_by_bucket[t]["vgrid_v"] is not None]
+        tp_vals = [float(solar_by_bucket[t]["temp_c"]) for t in grp if t in solar_by_bucket and solar_by_bucket[t]["temp_c"] is not None]
+        rd_vals = [rad_by_bucket[t] for t in grp if t in rad_by_bucket]
+
+        ac_kw.append(round(sum(ac_vals) / len(ac_vals), 2) if ac_vals else None)
+        s1_kw.append(round(sum(s1_vals) / len(s1_vals), 2) if s1_vals else None)
+        s2_kw.append(round(sum(s2_vals) / len(s2_vals), 2) if s2_vals else None)
+        # Preserve peak voltage within downsampled 7d buckets so spikes stay visible
+        vgrid_v.append(round(max(vg_vals), 1) if vg_vals else None)
+        inv_temp_c.append(round(sum(tp_vals) / len(tp_vals), 1) if tp_vals else None)
+        rad_wm2.append(int(round(sum(rd_vals) / len(rd_vals))) if rd_vals else None)
+
+    latest_dt = datetime.fromtimestamp(int(latest["dateTime"]), tz=TIMEZONE)
+    age_min = max(0, int(round((now_local - latest_dt).total_seconds() / 60)))
+    latest_bucket = (int(latest["dateTime"]) // 300) * 300
+    latest_rad = rad_by_bucket.get(latest_bucket)
+    if latest_rad is None and rad_by_bucket:
+        latest_rad = rad_by_bucket[max(rad_by_bucket.keys())]
+
+    max_vgrid_today = (
+        round(float(today_stats["max_vgrid"]), 1)
+        if today_stats.get("max_vgrid") is not None
+        else None
+    )
+    peak_ac_kw = (
+        round(float(today_stats["peak_ac_w"]) / 1000.0, 2)
+        if today_stats.get("peak_ac_w") is not None
+        else None
+    )
+    e_day_kwh = (
+        round(float(today_stats["max_e_day"]), 1)
+        if today_stats.get("max_e_day") is not None
+        else (round(float(latest["e_day_kwh"]), 1) if latest.get("e_day_kwh") is not None else None)
+    )
+
+    ac_w_now = latest.get("ac_w")
+    yield_ratio = None
+    if ac_w_now is not None and latest_rad is not None and latest_rad >= 150:
+        # kW generated per 100 W/m² of measured solar radiation
+        yield_ratio = round((ac_w_now / 1000.0) / (latest_rad / 100.0), 2)
+
+    status_info = _eval_solar_status(latest, age_min, latest_rad, max_vgrid_today)
+
+    return {
+        "available": True,
+        "range": window,
+        "updated_at": latest_dt.strftime("%I:%M %p").lstrip("0"),
+        "age_minutes": age_min,
+        "status": status_info,
+        "current": {
+            "ac_kw": round(ac_w_now / 1000.0, 2) if ac_w_now is not None else None,
+            "ac_w": ac_w_now,
+            "ppv_w": latest.get("ppv_w"),
+            "ppv1_w": latest.get("ppv1_w"),
+            "vpv1_v": round(float(latest["vpv1_v"]), 1) if latest.get("vpv1_v") is not None else None,
+            "ipv1_a": round(float(latest["ipv1_a"]), 1) if latest.get("ipv1_a") is not None else None,
+            "ppv2_w": latest.get("ppv2_w"),
+            "vpv2_v": round(float(latest["vpv2_v"]), 1) if latest.get("vpv2_v") is not None else None,
+            "ipv2_a": round(float(latest["ipv2_a"]), 1) if latest.get("ipv2_a") is not None else None,
+            "e_day_kwh": e_day_kwh,
+            "e_total_kwh": round(float(latest["e_total_kwh"]), 1) if latest.get("e_total_kwh") is not None else None,
+            "peak_ac_kw": peak_ac_kw,
+            "vgrid_v": round(float(latest["vgrid_v"]), 1) if latest.get("vgrid_v") is not None else None,
+            "max_vgrid_today": max_vgrid_today,
+            "fgrid_hz": round(float(latest["fgrid_hz"]), 2) if latest.get("fgrid_hz") is not None else None,
+            "temp_c": round(float(latest["temp_c"]), 1) if latest.get("temp_c") is not None else None,
+            "temp_air_c": round(float(latest["temp_air_c"]), 1) if latest.get("temp_air_c") is not None else None,
+            "rad_wm2": latest_rad,
+            "yield_per_100wm2": yield_ratio,
+        },
+        "series": {
+            "labels": labels,
+            "ac_kw": ac_kw,
+            "s1_kw": s1_kw,
+            "s2_kw": s2_kw,
+            "rad_wm2": rad_wm2,
+            "vgrid_v": vgrid_v,
+            "temp_c": inv_temp_c,
+        },
+    }
+
 # Serve static frontend files at the root path
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
