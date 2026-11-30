@@ -241,11 +241,18 @@ function updateSunCountdown() {
 function rateAirMetric(type, val) {
   if (val === null || val === undefined) return { label: "--", cls: "" };
   const n = Number(val);
+  if (Number.isNaN(n)) return { label: "--", cls: "" };
   if (type === "co2") {
     if (n <= 800) return { label: "Good", cls: "lvl-good" };
     if (n <= 1000) return { label: "Fair", cls: "lvl-fair" };
     if (n <= 1500) return { label: "Poor", cls: "lvl-poor" };
     return { label: "High", cls: "lvl-bad" };
+  }
+  if (type === "pm25") {
+    if (n < 12.5) return { label: "Good", cls: "lvl-good" };
+    if (n < 25)   return { label: "Fair", cls: "lvl-fair" };
+    if (n < 50)   return { label: "Poor", cls: "lvl-poor" };
+    return { label: "Very Poor", cls: "lvl-bad" };
   }
   if (n <= 25) return { label: "Good", cls: "lvl-good" };
   if (n <= 50) return { label: "Fair", cls: "lvl-fair" };
@@ -517,42 +524,29 @@ async function fetchWeather() {
       uvBadge.title = uvRisk.tip;
     }
 
-    // Air Quality (CO2 & PM10)
+    // Air Quality (CO2, PM10 & PM2.5)
     setText("co2-value", fmt(d.co2));
     setText("co2-max", fmt(d.co2_max));
     setText("pm10-value", fmt(d.pm10_0));
     setText("pm10-max", fmt(d.pm10_0_max));
+    setText("pm25-value", fmt(d.pm25));
+    setText("pm25-max", fmt(d.pm25_max));
 
     const rCo2 = rateAirMetric("co2", d.co2);
     const rPm10 = rateAirMetric("pm10", d.pm10_0);
+    const rPm25 = rateAirMetric("pm25", d.pm25);
     setAqiBadge("co2-status", rCo2);
     setAqiBadge("pm10-status", rPm10);
+    setAqiBadge("pm25-status", rPm25);
 
     const severity = ["", "lvl-good", "lvl-fair", "lvl-poor", "lvl-bad"];
-    const worst = [rCo2, rPm10].reduce((a, b) =>
+    const worst = [rCo2, rPm10, rPm25].reduce((a, b) =>
       severity.indexOf(b.cls) > severity.indexOf(a.cls) ? b : a
     );
     const overall = document.getElementById("aqi-overall");
     if (overall) {
       overall.textContent = worst.label;
       overall.className = `badge aqi-badge ${worst.cls}`;
-    }
-
-    // PM2.5 Air Quality
-    setText(
-      "pm25-value",
-      d.pm25 !== null && d.pm25 !== undefined ? Number(d.pm25).toFixed(1) : "--"
-    );
-    setText(
-      "pm25-max",
-      d.pm25_max !== null && d.pm25_max !== undefined ? Number(d.pm25_max).toFixed(1) : "--"
-    );
-    const pm25Rating = ratePm25(d.pm25);
-    const pm25Status = document.getElementById("pm25-status");
-    if (pm25Status) {
-      pm25Status.textContent = pm25Rating.label;
-      pm25Status.className = `aqi-pill ${pm25Rating.cls}`.trim();
-      pm25Status.title = pm25Rating.tip;
     }
 
     // Lightning Activity
