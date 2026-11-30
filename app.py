@@ -242,6 +242,12 @@ QFD_INCIDENTS_URL = (
 QFD_MAP_URL = "https://www.fire.qld.gov.au/Current-Incidents"
 FIRE_RADIUS_KM = float(os.getenv("FIRE_RADIUS_KM", "25.0"))
 
+STORM_EVENT_CACHE_TTL = int(os.getenv("STORM_EVENT_CACHE_TTL", "60"))
+STORM_EVENT_CACHE_FILE = Path("/tmp/weatherwall_storm_event_cache.json")
+STORM_EVENT_GAP_HOURS = float(os.getenv("STORM_EVENT_GAP_HOURS", "3.0"))
+STORM_EVENT_LOOKBACK_DAYS = int(os.getenv("STORM_EVENT_LOOKBACK_DAYS", "14"))
+STORM_EVENT_MIN_MM = float(os.getenv("STORM_EVENT_MIN_MM", "0.2"))
+
 AFDRS_RATINGS = {
     "no rating": {"code": "none", "label": "No Rating", "action": "No proactive action required", "rank": 0},
     "moderate": {"code": "moderate", "label": "Moderate", "action": "Plan and prepare", "rank": 1},
@@ -3214,6 +3220,234 @@ async def get_fire_status(preview: str | None = Query(default=None)):
 
     try:
         FIRE_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
+
+def _storm_rain_mm(val, units) -> float:
+    if val is None:
+        return 0.0
+    v = float(val)
+    if units == 1:      # US Customary: inches / in per hr
+        return v * 25.4
+    if units == 16:     # METRIC: cm / cm per hr
+        return v * 10.0
+    return v            # METRICWX (17): mm / mm per hr
+
+
+def _storm_wind_kmh(val, units) -> float | None:
+    if val is None:
+        return None
+    v = float(val)
+    if units == 1:      # US Customary: mph
+        return v * 1.609344
+    if units == 17:     # METRICWX: m/s
+        return v * 3.6
+    return v            # METRIC (16): km/h
+
+
+def _fmt_storm_duration(minutes: int) -> str:
+    mins = max(5, int(minutes))
+    hrs, rem = divmod(mins, 60)
+    if hrs == 0:
+        return f"{rem}m"
+    if rem == 0:
+        return f"{hrs}h"
+    return f"{hrs}h {rem}m"
+
+
+def _fmt_storm_ts(dt: datetime, today_date) -> str:
+    t_str = dt.strftime("%I:%M %p").lstrip("0")
+    if dt.date() == today_date:
+        return t_str
+    return f"{dt.strftime('%d %b').lstrip('0')}, {t_str}"
+
+
+def _build_storm_event_preview(now_local: datetime) -> dict:
+    start_dt = now_local - timedelta(hours=1, minutes=25)
+    peak_rate_dt = now_local - timedelta(minutes=22)
+    peak_gust_dt = now_local - timedelta(minutes=28)
+    today_date = now_local.date()
+
+    return {
+        "fetched_epoch": time.time(),
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "gap_hours": STORM_EVENT_GAP_HOURS,
+        "lookback_days": STORM_EVENT_LOOKBACK_DAYS,
+        "has_event": True,
+        "is_active": True,
+        "status": "active",
+        "status_label": "Active Storm (Preview)",
+        "spans_midnight": start_dt.date() != now_local.date(),
+        "total_mm": 28.6,
+        "peak_rate_mm_hr": 64.2,
+        "peak_rate_time": _fmt_storm_ts(peak_rate_dt, today_date),
+        "max_gust_kmh": 61.4,
+        "max_gust_time": _fmt_storm_ts(peak_gust_dt, today_date),
+        "start_display": _fmt_storm_ts(start_dt, today_date),
+        "end_display": "Ongoing",
+        "duration_minutes": 85,
+        "duration_display": "1h 25m",
+        "since_last_rain_min": 2,
+    }
+
+
+@app.get("/api/rainfall/storm")
+def get_storm_event(preview: str | None = Query(default=None)):
+    now_local = datetime.now(TIMEZONE)
+    if preview in ("rain", "all"):
+        return _build_storm_event_preview(now_local)
+
+    now_epoch = time.time()
+    today_date = now_local.date()
+    gap_sec = int(STORM_EVENT_GAP_HOURS * 3600)
+    cutoff_epoch = int(now_epoch - STORM_EVENT_LOOKBACK_DAYS * 86400)
+
+    if STORM_EVENT_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(STORM_EVENT_CACHE_FILE.read_text(encoding="utf-8"))
+            if now_epoch - cached.get("fetched_epoch", 0) < STORM_EVENT_CACHE_TTL:
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT dateTime, usUnits, rain
+                FROM archive
+                WHERE dateTime >= %s AND rain IS NOT NULL AND rain > 0
+                ORDER BY dateTime DESC
+                """,
+                (cutoff_epoch,),
+            )
+            wet_rows = cur.fetchall() or []
+
+            # Group wet rows into discrete storm events separated by >= gap_sec
+            events: list[dict] = []
+            current: dict | None = None
+            for row in wet_rows:
+                ts = int(row["dateTime"])
+                mm = _storm_rain_mm(row["rain"], row["usUnits"])
+                if mm <= 0:
+                    continue
+                if current is None:
+                    current = {"start_ts": ts, "end_ts": ts, "total_mm": mm}
+                elif (current["start_ts"] - ts) <= gap_sec:
+                    current["start_ts"] = ts
+                    current["total_mm"] += mm
+                else:
+                    events.append(current)
+                    current = {"start_ts": ts, "end_ts": ts, "total_mm": mm}
+            if current is not None:
+                events.append(current)
+
+            chosen = next((e for e in events if e["total_mm"] >= STORM_EVENT_MIN_MM), None)
+            if chosen is None and events:
+                chosen = events[0]
+
+            window_rows = []
+            if chosen is not None:
+                # Include 15-min pre-storm lead-in to capture the approaching gust front
+                cur.execute(
+                    """
+                    SELECT dateTime, usUnits, rainRate, windGust
+                    FROM archive
+                    WHERE dateTime >= %s AND dateTime <= %s
+                    ORDER BY dateTime ASC
+                    """,
+                    (chosen["start_ts"] - 900, chosen["end_ts"] + 300),
+                )
+                window_rows = cur.fetchall() or []
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    if chosen is None:
+        payload = {
+            "fetched_epoch": now_epoch,
+            "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+            "gap_hours": STORM_EVENT_GAP_HOURS,
+            "lookback_days": STORM_EVENT_LOOKBACK_DAYS,
+            "has_event": False,
+            "is_active": False,
+            "status": "none",
+            "status_label": "No Recent Storm",
+            "spans_midnight": False,
+        }
+    else:
+        start_dt = datetime.fromtimestamp(chosen["start_ts"], tz=TIMEZONE)
+        end_dt = datetime.fromtimestamp(chosen["end_ts"], tz=TIMEZONE)
+        since_last_sec = max(0, int(now_epoch - chosen["end_ts"]))
+        since_last_min = since_last_sec // 60
+
+        is_active = since_last_sec <= gap_sec
+        if since_last_sec <= 900:
+            status = "active"
+            status_label = "Active Storm"
+        elif is_active:
+            status = "paused"
+            status_label = "Storm Window Open"
+        else:
+            status = "recent"
+            status_label = "Last Storm Event"
+
+        peak_rate = 0.0
+        peak_rate_ts = None
+        max_gust = None
+        max_gust_ts = None
+
+        for w in window_rows:
+            ts = int(w["dateTime"])
+            u = w["usUnits"]
+            rate_mm = _storm_rain_mm(w.get("rainRate"), u)
+            if rate_mm > peak_rate:
+                peak_rate = rate_mm
+                peak_rate_ts = ts
+            gust_kmh = _storm_wind_kmh(w.get("windGust"), u)
+            if gust_kmh is not None and (max_gust is None or gust_kmh > max_gust):
+                max_gust = gust_kmh
+                max_gust_ts = ts
+
+        # Account for the 5-minute WeeWX archive bucket on single-interval showers
+        raw_dur_min = int(round((chosen["end_ts"] - chosen["start_ts"]) / 60))
+        dur_min = max(5, raw_dur_min + 5)
+
+        payload = {
+            "fetched_epoch": now_epoch,
+            "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+            "gap_hours": STORM_EVENT_GAP_HOURS,
+            "lookback_days": STORM_EVENT_LOOKBACK_DAYS,
+            "has_event": True,
+            "is_active": is_active,
+            "status": status,
+            "status_label": status_label,
+            "spans_midnight": start_dt.date() != end_dt.date(),
+            "total_mm": round(chosen["total_mm"], 1),
+            "peak_rate_mm_hr": round(peak_rate, 1) if peak_rate > 0 else 0.0,
+            "peak_rate_time": (
+                _fmt_storm_ts(datetime.fromtimestamp(peak_rate_ts, tz=TIMEZONE), today_date)
+                if peak_rate_ts is not None
+                else None
+            ),
+            "max_gust_kmh": round(max_gust, 1) if max_gust is not None else None,
+            "max_gust_time": (
+                _fmt_storm_ts(datetime.fromtimestamp(max_gust_ts, tz=TIMEZONE), today_date)
+                if max_gust_ts is not None
+                else None
+            ),
+            "start_display": _fmt_storm_ts(start_dt, today_date),
+            "end_display": "Ongoing" if status == "active" else _fmt_storm_ts(end_dt, today_date),
+            "duration_minutes": dur_min,
+            "duration_display": _fmt_storm_duration(dur_min),
+            "since_last_rain_min": since_last_min,
+        }
+
+    try:
+        STORM_EVENT_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
     except OSError:
         pass
 

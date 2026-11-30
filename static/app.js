@@ -1218,6 +1218,115 @@ async function fetchRainfall() {
   }
 }
 
+function formatMinutesShort(totalMins) {
+  const mins = Math.max(0, Math.round(Number(totalMins) || 0));
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem === 0 ? `${hrs}h` : `${hrs}h ${rem}m`;
+}
+
+function renderStormEvent(data) {
+  const box = document.getElementById("storm-event-box");
+  if (!box) return;
+
+  if (!data || !data.has_event) {
+    box.hidden = true;
+    return;
+  }
+
+  const status = data.status || "recent";
+  const gapHrs = Number(data.gap_hours || 3);
+  const sinceMin = Number(data.since_last_rain_min || 0);
+
+  box.className = `storm-event-box status-${status}`;
+
+  setText("storm-event-pill", data.status_label || "Last Storm Event");
+
+  const midnightPill = document.getElementById("storm-midnight-pill");
+  if (midnightPill) {
+    midnightPill.hidden = !data.spans_midnight;
+  }
+
+  setText(
+    "storm-event-window",
+    data.start_display && data.end_display
+      ? `${data.start_display} – ${data.end_display}`
+      : "--"
+  );
+
+  // 1. Event Total
+  setText("storm-ev-total", `${Number(data.total_mm || 0).toFixed(1)} mm`);
+  if (status === "active") {
+    setText(
+      "storm-ev-total-sub",
+      sinceMin <= 5 ? "Rain falling now" : `Last rain ${formatMinutesShort(sinceMin)} ago`
+    );
+  } else if (status === "paused") {
+    setText(
+      "storm-ev-total-sub",
+      `Dry ${formatMinutesShort(sinceMin)} · resets at ${gapHrs}h`
+    );
+  } else {
+    setText("storm-ev-total-sub", `Single event (${gapHrs}h dry-gap split)`);
+  }
+
+  // 2. Peak Rain Rate
+  const peakRate = Number(data.peak_rate_mm_hr || 0);
+  if (peakRate > 0) {
+    setText("storm-ev-rate", `${peakRate.toFixed(1)} mm/hr`);
+    setText(
+      "storm-ev-rate-sub",
+      data.peak_rate_time ? `Peak at ${data.peak_rate_time}` : "Peak archive rate"
+    );
+  } else {
+    setText("storm-ev-rate", "--");
+    setText("storm-ev-rate-sub", "Light / steady shower");
+  }
+
+  // 3. Max Storm Gust
+  if (data.max_gust_kmh !== null && data.max_gust_kmh !== undefined) {
+    setText("storm-ev-gust", `${Number(data.max_gust_kmh).toFixed(1)} km/h`);
+    setText(
+      "storm-ev-gust-sub",
+      data.max_gust_time ? `Peak at ${data.max_gust_time}` : "During storm window"
+    );
+  } else {
+    setText("storm-ev-gust", "--");
+    setText("storm-ev-gust-sub", "No gust recorded");
+  }
+
+  // 4. Event Duration
+  setText("storm-ev-dur", data.duration_display || "--");
+  if (status === "active") {
+    setText("storm-ev-dur-sub", `Ongoing since ${data.start_display}`);
+  } else if (status === "paused") {
+    setText("storm-ev-dur-sub", `Started ${data.start_display} · window open`);
+  } else {
+    setText("storm-ev-dur-sub", `Started ${data.start_display}`);
+  }
+
+  box.hidden = false;
+}
+
+async function fetchStormEvent() {
+  try {
+    const pageParams = new URLSearchParams(window.location.search);
+    const preview = pageParams.get("preview");
+    const url =
+      preview === "rain" || preview === "all"
+        ? `/api/rainfall/storm?preview=${encodeURIComponent(preview)}`
+        : "/api/rainfall/storm";
+
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderStormEvent(data);
+  } catch (err) {
+    console.error("Storm event fetch failed:", err);
+  }
+}
+
 function setHistoryDelta(id, text, cls) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -2914,6 +3023,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchForecast();
   fetchWarnings();
   fetchRainfall();
+  fetchStormEvent();
   fetchOnThisDay();
   fetchCreek();
   fetchFire();
@@ -2933,4 +3043,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(fetchCreek, 10 * 60 * 1000);
   setInterval(fetchFire, 10 * 60 * 1000);
   setInterval(fetchSmokePm25, 2 * 60 * 1000);
+  setInterval(fetchStormEvent, 60 * 1000);
 });

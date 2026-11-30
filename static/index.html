@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=47" />
+  <link rel="stylesheet" href="/styles.css?v=48" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=47" defer></script>
+  <script src="/app.js?v=48" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -436,6 +436,39 @@
       <div class="card-header-row">
         <div class="card-label">Rainfall Summary &amp; Streaks</div>
         <span class="muted small" id="rain-summary-meta">Loading rainfall history...</span>
+      </div>
+
+      <div class="storm-event-box status-recent" id="storm-event-box" hidden>
+        <div class="storm-event-head">
+          <div class="storm-event-badges">
+            <span class="storm-event-pill" id="storm-event-pill">Last Storm Event</span>
+            <span class="storm-midnight-pill" id="storm-midnight-pill" hidden>Crossed Midnight</span>
+          </div>
+          <span class="muted small" id="storm-event-window">--</span>
+        </div>
+
+        <div class="storm-event-metrics">
+          <div class="storm-metric">
+            <div class="record-label">Event Total</div>
+            <div class="storm-metric-val" id="storm-ev-total">--</div>
+            <div class="rain-sub" id="storm-ev-total-sub">--</div>
+          </div>
+          <div class="storm-metric">
+            <div class="record-label">Peak Rain Rate</div>
+            <div class="storm-metric-val" id="storm-ev-rate">--</div>
+            <div class="rain-sub" id="storm-ev-rate-sub">--</div>
+          </div>
+          <div class="storm-metric">
+            <div class="record-label">Max Storm Gust</div>
+            <div class="storm-metric-val" id="storm-ev-gust">--</div>
+            <div class="rain-sub" id="storm-ev-gust-sub">--</div>
+          </div>
+          <div class="storm-metric">
+            <div class="record-label">Duration</div>
+            <div class="storm-metric-val" id="storm-ev-dur">--</div>
+            <div class="rain-sub" id="storm-ev-dur-sub">--</div>
+          </div>
+        </div>
       </div>
 
       <div class="rain-totals-grid" id="rain-totals-grid">
