@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=43" />
+  <link rel="stylesheet" href="/styles.css?v=44" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=43" defer></script>
+  <script src="/app.js?v=44" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -340,6 +340,21 @@
           referrerpolicy="no-referrer-when-downgrade"
           src="https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h&zoom=9&overlay=radar&product=radar&level=surface&lat=-27.4028&lon=152.9282&marker=true"
         ></iframe>
+      </div>
+    </section>
+
+    <!-- Kedron Brook Live Stream Height Card -->
+    <section class="card card-creek">
+      <div class="card-header-row">
+        <div class="card-label">Kedron Brook — Live Stream Height</div>
+        <div class="creek-header-meta">
+          <span class="badge creek-badge sev-normal" id="creek-overall-badge">--</span>
+          <span class="muted small" id="creek-updated">Loading BCC gauges...</span>
+        </div>
+      </div>
+
+      <div class="creek-grid" id="creek-grid">
+        <div class="muted small">Loading Kedron Brook stream heights...</div>
       </div>
     </section>
 

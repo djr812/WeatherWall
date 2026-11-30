@@ -2130,6 +2130,168 @@ function initMediaLightbox() {
   }
 }
 
+function buildCreekSparklineSvg(points, minorM) {
+  if (!Array.isArray(points) || points.length < 2) {
+    return `<div class="muted small" style="display:flex;align-items:center;height:100%;">No 24h series</div>`;
+  }
+
+  const w = 320;
+  const h = 48;
+  const padX = 4;
+  const padY = 5;
+
+  const vals = points.map((p) => Number(p.v));
+  const rawMin = Math.min(...vals);
+  const rawMax = Math.max(...vals);
+  const mid = (rawMin + rawMax) / 2;
+  // Enforce a 0.50m minimum Y-span so calm baseflow doesn't exaggerate 1cm sensor noise
+  const span = Math.max(0.5, (rawMax - rawMin) * 1.25);
+  let yMin = mid - span / 2;
+  let yMax = mid + span / 2;
+
+  // Include the Minor Flood line only if water is within 0.5m of it
+  const showMinor = Number.isFinite(minorM) && rawMax >= minorM - 0.5;
+  if (showMinor && minorM > yMax) {
+    yMax = minorM + 0.1;
+  }
+
+  const xFor = (i) => padX + (i / (points.length - 1)) * (w - padX * 2);
+  const yFor = (v) => padY + (1 - (v - yMin) / Math.max(0.01, yMax - yMin)) * (h - padY * 2);
+
+  const coords = points.map((p, i) => `${xFor(i).toFixed(1)},${yFor(Number(p.v)).toFixed(1)}`);
+  const linePath = `M ${coords.join(" L ")}`;
+  const areaPath = `${linePath} L ${xFor(points.length - 1).toFixed(1)},${(h - padY).toFixed(1)} L ${xFor(0).toFixed(1)},${(h - padY).toFixed(1)} Z`;
+
+  const lastX = xFor(points.length - 1).toFixed(1);
+  const lastY = yFor(vals[vals.length - 1]).toFixed(1);
+
+  let minorLine = "";
+  if (showMinor) {
+    const my = yFor(minorM).toFixed(1);
+    minorLine = `<line x1="${padX}" y1="${my}" x2="${w - padX}" y2="${my}" stroke="#fb923c" stroke-width="1" stroke-dasharray="4 3" opacity="0.8" />`;
+  }
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="24-hour stream height trend">
+      ${minorLine}
+      <path d="${areaPath}" fill="rgba(56, 189, 248, 0.14)" />
+      <path d="${linePath}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      <circle cx="${lastX}" cy="${lastY}" r="3" fill="#f8fafc" stroke="#38bdf8" stroke-width="1.5" />
+    </svg>
+  `;
+}
+
+function renderCreek(data) {
+  const grid = document.getElementById("creek-grid");
+  const badge = document.getElementById("creek-overall-badge");
+  if (!grid || !data) return;
+
+  if (badge && data.highest_status) {
+    badge.textContent = data.highest_status.label || "Normal";
+    badge.className = `badge creek-badge sev-${data.highest_status.code || "normal"}`;
+  }
+
+  setText(
+    "creek-updated",
+    data.updated_display
+      ? `Checked ${data.updated_display} · Brisbane City Council`
+      : "Brisbane City Council"
+  );
+
+  const gauges = Array.isArray(data.gauges) ? data.gauges : [];
+  if (!gauges.length) {
+    grid.innerHTML = `<div class="muted small">No Kedron Brook gauge readings available.</div>`;
+    return;
+  }
+
+  grid.innerHTML = "";
+  gauges.forEach((g) => {
+    const sev = g.status?.code || "normal";
+    const tile = document.createElement("div");
+    tile.className = `creek-tile sev-${sev}`;
+
+    if (!g.available) {
+      tile.innerHTML = `
+        <div class="creek-top">
+          <div>
+            <div class="creek-name">${g.name}</div>
+            <div class="creek-sub">${g.subtitle}</div>
+          </div>
+          <span class="creek-badge">No Data</span>
+        </div>
+        <div class="muted small">Waiting for gauge telemetry from Brisbane City Council.</div>
+      `;
+      grid.appendChild(tile);
+      return;
+    }
+
+    const th = g.thresholds || {};
+    const baseM = Number(th.base_m ?? g.min_24h ?? 0);
+    const minorM = Number(th.minor_m ?? 0);
+    const majorM = Number(th.major_m ?? minorM + 2);
+    const barSpan = Math.max(0.5, majorM - baseM);
+    const fillPct = Math.max(4, Math.min(100, ((Number(g.current_m) - baseM) / barSpan) * 100));
+
+    const headroomTxt =
+      g.headroom_minor_m > 0
+        ? `${Number(g.headroom_minor_m).toFixed(2)} m below Minor`
+        : `${Math.abs(Number(g.headroom_minor_m)).toFixed(2)} m above Minor`;
+
+    const ageTxt = g.age_minutes <= 1 ? "just now" : `${g.age_minutes}m ago`;
+
+    tile.innerHTML = `
+      <div class="creek-top">
+        <div>
+          <div class="creek-name">${g.name}</div>
+          <div class="creek-sub">${g.subtitle}</div>
+        </div>
+        <span class="creek-badge sev-${sev}">${g.status?.label || "Normal"}</span>
+      </div>
+
+      <div class="creek-reading-row">
+        <div class="creek-val">${Number(g.current_m).toFixed(2)}<small>m AHD</small></div>
+        <span class="creek-trend trend-${g.trend || "steady"}">${g.trend_label || "Steady"}</span>
+      </div>
+
+      <div class="creek-spark-wrap" title="Last 24h range: ${Number(g.min_24h).toFixed(2)} m – ${Number(g.max_24h).toFixed(2)} m">
+        ${buildCreekSparklineSvg(g.sparkline, minorM)}
+      </div>
+
+      <div class="creek-bar-wrap">
+        <div class="creek-bar-track">
+          <div class="creek-bar-fill" style="width:${fillPct.toFixed(1)}%"></div>
+        </div>
+        <div class="creek-bar-labels">
+          <span>${headroomTxt}</span>
+          <span>Minor ${Number(th.minor_m).toFixed(1)}m · Mod ${Number(th.moderate_m).toFixed(1)}m · Maj ${Number(th.major_m).toFixed(1)}m</span>
+        </div>
+      </div>
+
+      <div class="creek-footer">
+        <span>24h Range: <strong>${Number(g.min_24h).toFixed(2)} – ${Number(g.max_24h).toFixed(2)} m</strong></span>
+        <span>Gauge reading: <strong>${g.measured_display}</strong> (${ageTxt})</span>
+      </div>
+    `;
+    grid.appendChild(tile);
+  });
+}
+
+async function fetchCreek() {
+  try {
+    const res = await fetch("/api/creek", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderCreek(data);
+  } catch (err) {
+    console.error("Kedron Brook fetch failed:", err);
+    setText("creek-updated", "Unavailable");
+    const grid = document.getElementById("creek-grid");
+    if (grid) {
+      grid.innerHTML = `<div class="muted small">Unable to load Kedron Brook stream heights.</div>`;
+    }
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   // Attach all UI listeners first so controls are always interactive
   document.getElementById("btn-refresh-cam")?.addEventListener("click", refreshCam);
@@ -2209,6 +2371,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchWarnings();
   fetchRainfall();
   fetchOnThisDay();
+  fetchCreek();
   initMediaLightbox();
 
   setInterval(fetchWeather, 60 * 1000);
@@ -2221,4 +2384,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(fetchWarnings, 10 * 60 * 1000);
   setInterval(fetchRainfall, 10 * 60 * 1000);
   setInterval(fetchOnThisDay, 10 * 60 * 1000);
+  setInterval(fetchCreek, 10 * 60 * 1000);
 });

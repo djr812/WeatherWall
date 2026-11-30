@@ -149,6 +149,47 @@ RAIN_DAY_THRESHOLD_MM = float(os.getenv("RAIN_DAY_THRESHOLD_MM", "0.2"))
 ON_THIS_DAY_CACHE_TTL = int(os.getenv("ON_THIS_DAY_CACHE_TTL", "300"))
 ON_THIS_DAY_CACHE_FILE = Path("/tmp/weatherwall_on_this_day_cache.json")
 
+CREEK_CACHE_TTL = int(os.getenv("CREEK_CACHE_TTL", "600"))
+CREEK_CACHE_FILE = Path("/tmp/weatherwall_creek_cache.json")
+CREEK_META_CACHE_TTL = 86400
+CREEK_META_CACHE_FILE = Path("/tmp/weatherwall_creek_meta_cache.json")
+
+BCC_META_URL = (
+    "https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets/"
+    "telemetry-sensors-rainfall-and-stream-heights-metadata/records"
+)
+BCC_OBS_URL = (
+    "https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets/"
+    "telemetry-sensors-rainfall-and-stream-heights-observations/exports/json"
+)
+
+KEDRON_GAUGES = [
+    {
+        "key": "mitchelton",
+        "name": "Osborne Rd, Mitchelton",
+        "subtitle": "Upper Kedron Brook · Closest to Ferny Grove",
+        "location_id": "540111",
+        "fallback_sensor_id": "E1540",
+        "name_match": "osborne rd",
+        "base_m": 29.8,
+        "minor_m": 33.5,
+        "moderate_m": 35.0,
+        "major_m": 36.0,
+    },
+    {
+        "key": "gordon_park",
+        "name": "McCord St, Gordon Park",
+        "subtitle": "Mid Kedron Brook · Downstream",
+        "location_id": "540478",
+        "fallback_sensor_id": None,
+        "name_match": "mccord st",
+        "base_m": 7.3,
+        "minor_m": 10.5,
+        "moderate_m": 11.5,
+        "major_m": 12.5,
+    },
+]
+
 LUX_TO_WM2 = 126.7
 
 LIGHTNING_DIST_COL = "lightning_distance"
@@ -2405,6 +2446,282 @@ def get_on_this_day():
 
     try:
         ON_THIS_DAY_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
+
+def _parse_creek_float(raw) -> float | None:
+    if raw is None:
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val) or val < -50.0 or val > 500.0:
+        return None
+    return val
+
+
+async def _resolve_kedron_sensor_ids(client: httpx.AsyncClient) -> dict[str, str]:
+    now_epoch = time.time()
+    if CREEK_META_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(CREEK_META_CACHE_FILE.read_text(encoding="utf-8"))
+            if now_epoch - cached.get("fetched_epoch", 0) < CREEK_META_CACHE_TTL:
+                mapping = cached.get("mapping")
+                if isinstance(mapping, dict) and mapping:
+                    return mapping
+        except (OSError, ValueError):
+            pass
+
+    mapping: dict[str, str] = {}
+    for g in KEDRON_GAUGES:
+        if g.get("fallback_sensor_id"):
+            mapping[g["key"]] = g["fallback_sensor_id"]
+
+    try:
+        resp = await client.get(
+            BCC_META_URL,
+            params={
+                "where": "sensor_type='Stream Height AHD'",
+                "limit": 100,
+            },
+        )
+        resp.raise_for_status()
+        records = resp.json().get("results", [])
+
+        for g in KEDRON_GAUGES:
+            matched_id = None
+            for rec in records:
+                loc_id = str(rec.get("location_id") or "").strip()
+                loc_name = str(rec.get("location_name") or "").lower()
+                if loc_id == g["location_id"] or g["name_match"] in loc_name:
+                    sid = str(rec.get("sensor_id") or "").strip()
+                    if sid:
+                        matched_id = sid
+                        break
+            if matched_id:
+                mapping[g["key"]] = matched_id
+
+        if mapping:
+            try:
+                CREEK_META_CACHE_FILE.write_text(
+                    json.dumps({"fetched_epoch": now_epoch, "mapping": mapping}),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+    except (httpx.HTTPError, ValueError):
+        pass
+
+    return mapping
+
+
+def _classify_creek_status(
+    current_m: float | None,
+    delta_1h: float | None,
+    minor_m: float,
+    moderate_m: float,
+    major_m: float,
+) -> dict:
+    if current_m is None:
+        return {"code": "unknown", "label": "No Data"}
+    if current_m >= major_m:
+        return {"code": "major", "label": "Major Flood"}
+    if current_m >= moderate_m:
+        return {"code": "moderate", "label": "Moderate Flood"}
+    if current_m >= minor_m:
+        return {"code": "minor", "label": "Minor Flood"}
+    if current_m >= (minor_m - 1.0) or (
+        delta_1h is not None and delta_1h >= 0.30 and current_m >= (minor_m - 1.8)
+    ):
+        return {"code": "watch", "label": "Rising / Watch"}
+    return {"code": "normal", "label": "Normal"}
+
+
+@app.get("/api/creek")
+async def get_kedron_brook():
+    now_local = datetime.now(TIMEZONE)
+    now_epoch = time.time()
+    stale_cache = None
+
+    if CREEK_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(CREEK_CACHE_FILE.read_text(encoding="utf-8"))
+            stale_cache = cached
+            if now_epoch - cached.get("fetched_epoch", 0) < CREEK_CACHE_TTL:
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            sensor_map = await _resolve_kedron_sensor_ids(client)
+            sensor_ids = [sensor_map[g["key"]] for g in KEDRON_GAUGES if g["key"] in sensor_map]
+            if not sensor_ids:
+                raise ValueError("Unable to resolve Kedron Brook sensor IDs")
+
+            in_clause = ",".join(f"'{sid}'" for sid in sensor_ids)
+            resp = await client.get(
+                BCC_OBS_URL,
+                params={
+                    "select": "measured,gauge,value",
+                    "where": f"gauge IN ({in_clause})",
+                    "order_by": "measured DESC",
+                    "limit": 650,
+                },
+            )
+            resp.raise_for_status()
+            rows = resp.json()
+            if not isinstance(rows, list):
+                rows = rows.get("results", []) if isinstance(rows, dict) else []
+    except (httpx.HTTPError, ValueError) as exc:
+        if stale_cache:
+            return stale_cache
+        raise HTTPException(status_code=503, detail=f"BCC creek telemetry error: {exc}")
+
+    cutoff_24h = now_epoch - 24 * 3600
+    series_by_sensor: dict[str, list[tuple[int, float]]] = {sid: [] for sid in sensor_ids}
+
+    for row in rows:
+        sid = str(row.get("gauge") or "").strip()
+        if sid not in series_by_sensor:
+            continue
+        val = _parse_creek_float(row.get("value"))
+        ts_raw = row.get("measured")
+        if val is None or not ts_raw:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00")).astimezone(TIMEZONE)
+            ep = int(dt.timestamp())
+        except ValueError:
+            continue
+        if ep >= cutoff_24h:
+            series_by_sensor[sid].append((ep, val))
+
+    gauges_out = []
+    severity_rank = {"unknown": 0, "normal": 1, "watch": 2, "minor": 3, "moderate": 4, "major": 5}
+    highest_status = {"code": "normal", "label": "Normal"}
+
+    for g in KEDRON_GAUGES:
+        sid = sensor_map.get(g["key"])
+        pts = sorted(series_by_sensor.get(sid, []), key=lambda x: x[0]) if sid else []
+
+        # Deduplicate timestamps
+        dedup: list[tuple[int, float]] = []
+        for ep, val in pts:
+            if dedup and dedup[-1][0] == ep:
+                dedup[-1] = (ep, val)
+            else:
+                dedup.append((ep, val))
+        pts = dedup
+
+        if not pts:
+            gauges_out.append({
+                "key": g["key"],
+                "name": g["name"],
+                "subtitle": g["subtitle"],
+                "sensor_id": sid,
+                "location_id": g["location_id"],
+                "available": False,
+                "status": {"code": "unknown", "label": "No Data"},
+                "thresholds": {
+                    "base_m": g["base_m"],
+                    "minor_m": g["minor_m"],
+                    "moderate_m": g["moderate_m"],
+                    "major_m": g["major_m"],
+                },
+            })
+            continue
+
+        latest_ep, latest_val = pts[-1]
+        latest_dt = datetime.fromtimestamp(latest_ep, tz=TIMEZONE)
+        age_min = max(0, int(round((now_epoch - latest_ep) / 60)))
+
+        # Find reading closest to 60 minutes prior (within 30–120 min window)
+        target_ep = latest_ep - 3600
+        ref_candidates = [p for p in pts[:-1] if 1800 <= (latest_ep - p[0]) <= 7200]
+        delta_1h = None
+        if ref_candidates:
+            ref_ep, ref_val = min(ref_candidates, key=lambda p: abs(p[0] - target_ep))
+            delta_1h = round(latest_val - ref_val, 2)
+
+        if delta_1h is None:
+            trend = "steady"
+            trend_label = "Steady"
+        elif delta_1h >= 0.05:
+            trend = "rising"
+            trend_label = f"Rising +{delta_1h:.2f} m/h"
+        elif delta_1h <= -0.05:
+            trend = "falling"
+            trend_label = f"Falling {delta_1h:.2f} m/h"
+        else:
+            trend = "steady"
+            trend_label = "Steady"
+
+        vals_24h = [v for _, v in pts]
+        min_24h = round(min(vals_24h), 2)
+        max_24h = round(max(vals_24h), 2)
+        headroom_minor = round(g["minor_m"] - latest_val, 2)
+
+        status_info = _classify_creek_status(
+            latest_val, delta_1h, g["minor_m"], g["moderate_m"], g["major_m"]
+        )
+        if severity_rank.get(status_info["code"], 0) > severity_rank.get(highest_status["code"], 0):
+            highest_status = status_info
+
+        # Downsample sparkline cleanly to ~48 points while preserving the latest point
+        step = max(1, len(pts) // 48)
+        sampled = pts[::step]
+        if sampled[-1][0] != pts[-1][0]:
+            sampled.append(pts[-1])
+
+        spark = [
+            {
+                "t": datetime.fromtimestamp(ep, tz=TIMEZONE).strftime("%I:%M %p").lstrip("0"),
+                "v": round(val, 2),
+            }
+            for ep, val in sampled
+        ]
+
+        gauges_out.append({
+            "key": g["key"],
+            "name": g["name"],
+            "subtitle": g["subtitle"],
+            "sensor_id": sid,
+            "location_id": g["location_id"],
+            "available": True,
+            "current_m": round(latest_val, 2),
+            "measured_display": latest_dt.strftime("%I:%M %p").lstrip("0"),
+            "age_minutes": age_min,
+            "delta_1h": delta_1h,
+            "trend": trend,
+            "trend_label": trend_label,
+            "min_24h": min_24h,
+            "max_24h": max_24h,
+            "headroom_minor_m": headroom_minor,
+            "status": status_info,
+            "thresholds": {
+                "base_m": g["base_m"],
+                "minor_m": g["minor_m"],
+                "moderate_m": g["moderate_m"],
+                "major_m": g["major_m"],
+            },
+            "sparkline": spark,
+        })
+
+    payload = {
+        "fetched_epoch": now_epoch,
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "highest_status": highest_status,
+        "source_name": "Brisbane City Council",
+        "source_url": "https://data.brisbane.qld.gov.au/explore/dataset/telemetry-sensors-rainfall-and-stream-heights-observations/",
+        "gauges": gauges_out,
+    }
+
+    try:
+        CREEK_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
     except OSError:
         pass
 
