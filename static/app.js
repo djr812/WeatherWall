@@ -1230,6 +1230,9 @@ function renderStormEvent(data) {
   const box = document.getElementById("storm-event-box");
   if (!box) return;
 
+  latestStormEventData = data || null;
+  renderUnifiedWarnings();
+
   if (!data || !data.has_event) {
     box.hidden = true;
     return;
@@ -1271,13 +1274,28 @@ function renderStormEvent(data) {
     setText("storm-ev-total-sub", `Single event (${gapHrs}h dry-gap split)`);
   }
 
-  // 2. Peak Rain Rate
+  // 2. Peak Rain Rate (amber >= 30 mm/hr, red >= 50 mm/hr)
   const peakRate = Number(data.peak_rate_mm_hr || 0);
+  const rateEl = document.getElementById("storm-ev-rate");
+  const rateTile = rateEl?.closest(".storm-metric");
+  const severityCls =
+    peakRate >= 50.0 ? "rate-intense" : peakRate >= 30.0 ? "rate-heavy" : "";
+
+  [rateEl, rateTile].forEach((el) => {
+    if (!el) return;
+    el.classList.remove("rate-heavy", "rate-intense");
+    if (severityCls) el.classList.add(severityCls);
+  });
+
   if (peakRate > 0) {
+    const rateTag =
+      peakRate >= 50.0 ? " · Torrential" : peakRate >= 30.0 ? " · Heavy" : "";
     setText("storm-ev-rate", `${peakRate.toFixed(1)} mm/hr`);
     setText(
       "storm-ev-rate-sub",
-      data.peak_rate_time ? `Peak at ${data.peak_rate_time}` : "Peak archive rate"
+      data.peak_rate_time
+        ? `Peak at ${data.peak_rate_time}${rateTag}`
+        : `Peak archive rate${rateTag}`
     );
   } else {
     setText("storm-ev-rate", "--");
@@ -1897,6 +1915,7 @@ async function fetchForecast() {
 let latestBomWarnings = null;
 let latestFireData = null;
 let latestCreekData = null;
+let latestStormEventData = null;
 let latestSmokePm25 = { current: null, max: null };
 
 function scrollToCard(cardId) {
@@ -2079,6 +2098,40 @@ function renderUnifiedWarnings() {
         scrollTarget: "card-creek",
         scrollLabel: "View Gauge ↓",
       });
+    });
+  }
+
+  // 4. Intense Station Rainfall Rate (>= 50 mm/hr during an active storm)
+  const activeRainRate = Number(latestStormEventData?.peak_rate_mm_hr || 0);
+  if (
+    latestStormEventData?.has_event &&
+    latestStormEventData.status === "active" &&
+    activeRainRate >= 50.0
+  ) {
+    activeSources.add("Ferny Grove Station");
+    const totalMm = Number(latestStormEventData.total_mm || 0).toFixed(1);
+    const metaParts = [];
+    if (latestStormEventData.peak_rate_time) {
+      metaParts.push(`Peak at ${latestStormEventData.peak_rate_time}`);
+    }
+    if (
+      latestStormEventData.max_gust_kmh !== null &&
+      latestStormEventData.max_gust_kmh !== undefined
+    ) {
+      metaParts.push(`Max gust ${Number(latestStormEventData.max_gust_kmh).toFixed(1)} km/h`);
+    }
+    metaParts.push("Flash flooding possible");
+    items.push({
+      sourceKey: "rain",
+      sourceLabel: "Intense Rain",
+      severity: "severe",
+      priority: 70,
+      title: `Torrential Rain Rate — ${activeRainRate.toFixed(1)} mm/hr (${totalMm} mm storm total)`,
+      meta: metaParts.join(" · "),
+      extHref: null,
+      extLabel: null,
+      scrollTarget: "card-rainfall",
+      scrollLabel: "View Storm Rain ↓",
     });
   }
 
