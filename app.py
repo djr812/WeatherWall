@@ -570,7 +570,7 @@ def get_current_weather():
                        heatindex, windchill, UV, radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
                        {AQ_PM10_COL} AS pm10_0,
-                       {AQ_PM25_COL} AS pm2_5,
+                       {AQ_PM25_COL} AS pm2_5
                 FROM archive
                 ORDER BY dateTime DESC
                 LIMIT 1
