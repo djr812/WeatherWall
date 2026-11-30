@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=46" />
+  <link rel="stylesheet" href="/styles.css?v=47" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=46" defer></script>
+  <script src="/app.js?v=47" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -358,7 +358,7 @@
     </section>
 
     <!-- Kedron Brook Live Stream Height Card -->
-    <section class="card card-creek">
+    <section class="card card-creek" id="card-creek">
       <div class="card-header-row">
         <div class="card-label">Kedron Brook — Live Stream Height</div>
         <div class="creek-header-meta">
@@ -411,6 +411,15 @@
 
       <div class="fire-outlook-grid" id="fire-outlook-grid">
         <div class="muted small">Loading 4-day Fire Danger outlook...</div>
+      </div>
+
+      <div class="fire-smoke-strip smoke-good" id="fire-smoke-strip" hidden>
+        <div class="fire-smoke-main">
+          <span class="smoke-pill smoke-good" id="fire-smoke-pill">Smoke: Good</span>
+          <span class="fire-smoke-val" id="fire-smoke-val">Local PM2.5: -- µg/m³</span>
+          <span class="fire-smoke-peak muted small" id="fire-smoke-peak"></span>
+        </div>
+        <span class="fire-smoke-advice" id="fire-smoke-advice"></span>
       </div>
 
       <div class="fire-incidents-wrap">

@@ -2600,9 +2600,88 @@ def _classify_creek_status(
     return {"code": "normal", "label": "Normal"}
 
 
+def _build_creek_preview(now_local: datetime) -> dict:
+    now_epoch = time.time()
+    measured_str = now_local.strftime("%I:%M %p").lstrip("0")
+
+    def _mock_spark(base_v: float, cur_v: float) -> list[dict]:
+        pts = []
+        steps = 24
+        for i in range(steps + 1):
+            t = now_local - timedelta(hours=(steps - i))
+            frac = (i / steps) ** 2.4
+            v = base_v + (cur_v - base_v) * frac
+            pts.append({
+                "t": t.strftime("%I:%M %p").lstrip("0"),
+                "v": round(v, 2),
+            })
+        return pts
+
+    samples = [
+        {
+            "gauge": KEDRON_GAUGES[0],
+            "sensor_id": "E1540",
+            "current_m": 35.24,
+            "delta_1h": 0.82,
+            "status": {"code": "moderate", "label": "Moderate Flood"},
+        },
+        {
+            "gauge": KEDRON_GAUGES[1],
+            "sensor_id": "E1550",
+            "current_m": 10.85,
+            "delta_1h": 0.46,
+            "status": {"code": "minor", "label": "Minor Flood"},
+        },
+    ]
+
+    gauges_out = []
+    for s in samples:
+        g = s["gauge"]
+        cur = s["current_m"]
+        d1h = s["delta_1h"]
+        spark = _mock_spark(g["base_m"] + 0.15, cur)
+        gauges_out.append({
+            "key": g["key"],
+            "name": f"{g['name']} (Preview)",
+            "subtitle": g["subtitle"],
+            "sensor_id": s["sensor_id"],
+            "location_id": g["location_id"],
+            "available": True,
+            "current_m": cur,
+            "measured_display": measured_str,
+            "age_minutes": 2,
+            "delta_1h": d1h,
+            "trend": "rising",
+            "trend_label": f"Rising +{d1h:.2f} m/h",
+            "min_24h": round(g["base_m"] + 0.15, 2),
+            "max_24h": cur,
+            "headroom_minor_m": round(g["minor_m"] - cur, 2),
+            "status": s["status"],
+            "thresholds": {
+                "base_m": g["base_m"],
+                "minor_m": g["minor_m"],
+                "moderate_m": g["moderate_m"],
+                "major_m": g["major_m"],
+            },
+            "sparkline": spark,
+        })
+
+    return {
+        "fetched_epoch": now_epoch,
+        "updated_display": measured_str,
+        "highest_status": {"code": "moderate", "label": "Moderate Flood"},
+        "source_name": "Brisbane City Council (Preview)",
+        "source_url": "https://data.brisbane.qld.gov.au/explore/dataset/telemetry-sensors-rainfall-and-stream-heights-observations/",
+        "gauges": gauges_out,
+    }
+
+
 @app.get("/api/creek")
-async def get_kedron_brook():
+async def get_kedron_brook(preview: str | None = Query(default=None)):
     now_local = datetime.now(TIMEZONE)
+    if preview in ("flood", "all"):
+        return _build_creek_preview(now_local)
+
     now_epoch = time.time()
     stale_cache = None
 
@@ -2936,6 +3015,7 @@ def _build_fire_preview(now_local: datetime) -> dict:
         "nearby_count": 2,
         "statewide_count": 14,
         "highest_incident_level": {"code": "watch", "label": "Watch and Act", "rank": 3},
+        "smoke_preview_pm25": 68.4,
         "source_url": QFD_MAP_URL,
         "incidents": [
             {
@@ -2973,7 +3053,7 @@ def _build_fire_preview(now_local: datetime) -> dict:
 @app.get("/api/fire")
 async def get_fire_status(preview: str | None = Query(default=None)):
     now_local = datetime.now(TIMEZONE)
-    if preview == "fire":
+    if preview in ("fire", "all"):
         return _build_fire_preview(now_local)
 
     now_epoch = time.time()

@@ -1785,19 +1785,204 @@ async function fetchForecast() {
   }
 }
 
-function renderWarnings(data) {
+let latestBomWarnings = null;
+let latestFireData = null;
+let latestCreekData = null;
+let latestSmokePm25 = { current: null, max: null };
+
+function scrollToCard(cardId) {
+  const card = document.getElementById(cardId);
+  if (!card) return;
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+  card.classList.remove("is-highlighted");
+  void card.offsetWidth;
+  card.classList.add("is-highlighted");
+  setTimeout(() => card.classList.remove("is-highlighted"), 1800);
+}
+
+function classifySmokePm25(pm25) {
+  const val = Number(pm25);
+  if (!Number.isFinite(val)) return null;
+  if (val < 12.5) {
+    return {
+      code: "good",
+      label: "Good",
+      advice: "Air quality is good — normal outdoor activity.",
+    };
+  }
+  if (val < 25.0) {
+    return {
+      code: "fair",
+      label: "Fair",
+      advice: "Light haze possible — sensitive groups monitor symptoms.",
+    };
+  }
+  if (val < 50.0) {
+    return {
+      code: "poor",
+      label: "Poor",
+      advice: "Noticeable smoke — sensitive groups reduce outdoor activity and close windows.",
+    };
+  }
+  if (val < 150.0) {
+    return {
+      code: "very-poor",
+      label: "Very Poor",
+      advice: "Heavy smoke — avoid prolonged outdoor exertion and keep doors and windows closed.",
+    };
+  }
+  return {
+    code: "extremely-poor",
+    label: "Extremely Poor",
+    advice: "Hazardous smoke — stay indoors with filtered air and follow QLD Health advice.",
+  };
+}
+
+function renderFireSmoke() {
+  const strip = document.getElementById("fire-smoke-strip");
+  const pill = document.getElementById("fire-smoke-pill");
+  const valEl = document.getElementById("fire-smoke-val");
+  const peakEl = document.getElementById("fire-smoke-peak");
+  const adviceEl = document.getElementById("fire-smoke-advice");
+  if (!strip || !pill || !valEl) return;
+
+  const previewVal = latestFireData?.smoke_preview_pm25;
+  const isPreview = previewVal !== null && previewVal !== undefined;
+  const curVal = isPreview ? Number(previewVal) : latestSmokePm25.current;
+  const maxVal = isPreview ? Number(previewVal) : latestSmokePm25.max;
+
+  const info = classifySmokePm25(curVal);
+  if (!info) {
+    strip.hidden = true;
+    return;
+  }
+
+  strip.className = `fire-smoke-strip smoke-${info.code}`;
+  pill.className = `smoke-pill smoke-${info.code}`;
+  pill.textContent = `Smoke: ${info.label}`;
+  valEl.textContent = `Local PM2.5: ${Number(curVal).toFixed(1)} µg/m³${isPreview ? " (Preview)" : ""}`;
+
+  if (peakEl) {
+    peakEl.textContent =
+      Number.isFinite(maxVal) && !isPreview
+        ? `Today's peak: ${Number(maxVal).toFixed(1)} µg/m³`
+        : "";
+  }
+  if (adviceEl) {
+    adviceEl.textContent = info.advice;
+  }
+  strip.hidden = false;
+}
+
+async function fetchSmokePm25() {
+  try {
+    const res = await fetch("/api/weather", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    latestSmokePm25 = {
+      current: data.pm25 !== null && data.pm25 !== undefined ? Number(data.pm25) : null,
+      max: data.pm25_max !== null && data.pm25_max !== undefined ? Number(data.pm25_max) : null,
+    };
+    renderFireSmoke();
+  } catch (err) {
+    console.error("Smoke PM2.5 sync failed:", err);
+  }
+}
+
+function renderUnifiedWarnings() {
   const banner = document.getElementById("warnings-banner");
   if (!banner) return;
 
-  const warnings = Array.isArray(data?.warnings) ? data.warnings : [];
-  if (!data?.active || warnings.length === 0) {
+  const items = [];
+  const activeSources = new Set();
+
+  // 1. BOM Weather Warnings
+  if (latestBomWarnings?.active && Array.isArray(latestBomWarnings.warnings)) {
+    latestBomWarnings.warnings.forEach((w) => {
+      const isSev = w.severity === "severe";
+      activeSources.add("BOM");
+      items.push({
+        sourceKey: "bom",
+        sourceLabel: "BOM",
+        severity: isSev ? "severe" : "watch",
+        priority: isSev ? 60 : 20,
+        title: w.title,
+        meta: w.issued ? `Issued: ${w.issued}` : "",
+        extHref: w.link || latestBomWarnings.source_url || "https://www.bom.gov.au/qld/warnings.shtml",
+        extLabel: "View on BOM ↗",
+        scrollTarget: null,
+        scrollLabel: null,
+      });
+    });
+  }
+
+  // 2. Nearby QFD Bushfire Warnings (Advice, Watch & Act, Emergency Warning within 25 km)
+  if (Array.isArray(latestFireData?.incidents)) {
+    latestFireData.incidents.forEach((inc) => {
+      const rank = Number(inc.level?.rank || 0);
+      if (rank < 2) return; // Keep routine "Information" entries inside the Fire card only
+      activeSources.add("QFD");
+      const isSev = rank >= 3;
+      const distStr = `${Number(inc.distance_km).toFixed(1)} km ${inc.bearing || ""}`.trim();
+      const metaParts = [];
+      if (inc.status) metaParts.push(`Status: ${inc.status}`);
+      if (inc.updated) metaParts.push(`Updated: ${inc.updated}`);
+      items.push({
+        sourceKey: "qfd",
+        sourceLabel: `QFD · ${distStr}`,
+        severity: isSev ? "severe" : "watch",
+        priority: rank >= 4 ? 100 : rank === 3 ? 80 : 35,
+        title: inc.title,
+        meta: metaParts.join(" · "),
+        extHref: latestFireData.source_url || "https://www.fire.qld.gov.au/Current-Incidents",
+        extLabel: "QFD Map ↗",
+        scrollTarget: "card-fire",
+        scrollLabel: "View Fire Card ↓",
+      });
+    });
+  }
+
+  // 3. Kedron Brook Flood Levels (Minor, Moderate, or Major Flood)
+  if (Array.isArray(latestCreekData?.gauges)) {
+    const floodPrio = { major: 90, moderate: 75, minor: 40 };
+    latestCreekData.gauges.forEach((g) => {
+      const code = g.status?.code;
+      if (!g.available || !floodPrio[code]) return;
+      activeSources.add("Brisbane City Council");
+      const isSev = code === "major" || code === "moderate";
+      const curM = Number(g.current_m);
+      const minorM = Number(g.thresholds?.minor_m);
+      const aboveM = Number.isFinite(minorM) ? Math.max(0, curM - minorM) : null;
+      const metaParts = [];
+      if (g.measured_display) metaParts.push(`Measured: ${g.measured_display}`);
+      if (aboveM !== null) {
+        metaParts.push(`${aboveM.toFixed(2)} m above Minor (${minorM.toFixed(1)} m)`);
+      }
+      items.push({
+        sourceKey: "creek",
+        sourceLabel: "Kedron Brook",
+        severity: isSev ? "severe" : "watch",
+        priority: floodPrio[code],
+        title: `${g.status.label} — ${g.name} (${curM.toFixed(2)} m AHD · ${g.trend_label || "Steady"})`,
+        meta: metaParts.join(" · "),
+        extHref: null,
+        extLabel: null,
+        scrollTarget: "card-creek",
+        scrollLabel: "View Gauge ↓",
+      });
+    });
+  }
+
+  if (items.length === 0) {
     banner.hidden = true;
     banner.innerHTML = "";
     return;
   }
 
-  const isSevere = data.highest_severity === "severe";
-  banner.className = `warnings-banner ${isSevere ? "sev-severe" : "sev-watch"}`;
+  items.sort((a, b) => b.priority - a.priority);
+
+  const hasSevere = items.some((it) => it.severity === "severe");
+  banner.className = `warnings-banner ${hasSevere ? "sev-severe" : "sev-watch"}`;
   banner.innerHTML = "";
 
   const head = document.createElement("div");
@@ -1809,61 +1994,96 @@ function renderWarnings(data) {
   pulse.className = "warn-pulse";
   pulse.setAttribute("aria-hidden", "true");
   const titleText = document.createElement("span");
-  titleText.textContent = isSevere
-    ? `Active BOM Weather Warning (${warnings.length})`
-    : `BOM Weather Watch / Advisory (${warnings.length})`;
+  const bomOnly = activeSources.size === 1 && activeSources.has("BOM");
+  if (bomOnly) {
+    titleText.textContent = hasSevere
+      ? `Active BOM Weather Warning (${items.length})`
+      : `BOM Weather Watch / Advisory (${items.length})`;
+  } else {
+    titleText.textContent = hasSevere
+      ? `Active Local Hazard Alert (${items.length})`
+      : `Local Hazard Watch / Advisory (${items.length})`;
+  }
   titleWrap.append(pulse, titleText);
 
   const source = document.createElement("div");
   source.className = "warnings-source";
-  const sourceLabel = document.createTextNode(
-    `Source: `
-  );
-  const sourceLink = document.createElement("a");
-  sourceLink.href = data.source_url || "https://www.bom.gov.au/qld/warnings.shtml";
-  sourceLink.target = "_blank";
-  sourceLink.rel = "noopener noreferrer";
-  sourceLink.textContent = "Bureau of Meteorology";
-  const updatedSuffix = document.createTextNode(
-    data.updated_display ? ` · Checked ${data.updated_display}` : ""
-  );
-  source.append(sourceLabel, sourceLink, updatedSuffix);
+  const checkedStr =
+    latestBomWarnings?.updated_display ||
+    latestFireData?.updated_display ||
+    latestCreekData?.updated_display ||
+    "";
+  source.textContent = `Sources: ${Array.from(activeSources).join(" · ")}${
+    checkedStr ? ` · Checked ${checkedStr}` : ""
+  }`;
 
   head.append(titleWrap, source);
 
   const list = document.createElement("div");
   list.className = "warnings-list";
 
-  warnings.forEach((w) => {
+  items.forEach((it) => {
     const row = document.createElement("div");
-    row.className = `warning-item ${w.severity === "severe" ? "is-severe" : "is-watch"}`;
+    row.className = `warning-item ${it.severity === "severe" ? "is-severe" : "is-watch"}`;
 
     const textWrap = document.createElement("div");
     textWrap.className = "warning-text";
 
-    const nameLink = document.createElement("a");
-    nameLink.className = "warning-name";
-    nameLink.href = w.link;
-    nameLink.target = "_blank";
-    nameLink.rel = "noopener noreferrer";
-    nameLink.textContent = w.title;
-    textWrap.appendChild(nameLink);
+    const titleRow = document.createElement("div");
+    titleRow.className = "warning-title-row";
 
-    if (w.issued) {
-      const issuedEl = document.createElement("div");
-      issuedEl.className = "warning-issued";
-      issuedEl.textContent = `Issued: ${w.issued}`;
-      textWrap.appendChild(issuedEl);
+    const tag = document.createElement("span");
+    tag.className = `warning-source-tag src-${it.sourceKey}`;
+    tag.textContent = it.sourceLabel;
+    titleRow.appendChild(tag);
+
+    if (it.extHref && !it.scrollTarget) {
+      const nameLink = document.createElement("a");
+      nameLink.className = "warning-name";
+      nameLink.href = it.extHref;
+      nameLink.target = "_blank";
+      nameLink.rel = "noopener noreferrer";
+      nameLink.textContent = it.title;
+      titleRow.appendChild(nameLink);
+    } else {
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "warning-name";
+      nameSpan.textContent = it.title;
+      titleRow.appendChild(nameSpan);
     }
 
-    const actionBtn = document.createElement("a");
-    actionBtn.className = "warning-link-btn";
-    actionBtn.href = w.link;
-    actionBtn.target = "_blank";
-    actionBtn.rel = "noopener noreferrer";
-    actionBtn.textContent = "View on BOM ↗";
+    textWrap.appendChild(titleRow);
 
-    row.append(textWrap, actionBtn);
+    if (it.meta) {
+      const metaEl = document.createElement("div");
+      metaEl.className = "warning-issued";
+      metaEl.textContent = it.meta;
+      textWrap.appendChild(metaEl);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "warning-actions";
+
+    if (it.scrollTarget) {
+      const jumpBtn = document.createElement("button");
+      jumpBtn.type = "button";
+      jumpBtn.className = "warning-link-btn";
+      jumpBtn.textContent = it.scrollLabel || "View ↓";
+      jumpBtn.addEventListener("click", () => scrollToCard(it.scrollTarget));
+      actions.appendChild(jumpBtn);
+    }
+
+    if (it.extHref) {
+      const extBtn = document.createElement("a");
+      extBtn.className = "warning-link-btn";
+      extBtn.href = it.extHref;
+      extBtn.target = "_blank";
+      extBtn.rel = "noopener noreferrer";
+      extBtn.textContent = it.extLabel || "Details ↗";
+      actions.appendChild(extBtn);
+    }
+
+    row.append(textWrap, actions);
     list.appendChild(row);
   });
 
@@ -1871,11 +2091,19 @@ function renderWarnings(data) {
   banner.hidden = false;
 }
 
+function renderWarnings(data) {
+  latestBomWarnings = data;
+  renderUnifiedWarnings();
+}
+
 async function fetchWarnings() {
   try {
     const pageParams = new URLSearchParams(window.location.search);
     const preview = pageParams.get("preview");
-    const url = preview === "storm" ? "/api/warnings?preview=storm" : "/api/warnings";
+    const url =
+      preview === "storm" || preview === "all"
+        ? "/api/warnings?preview=storm"
+        : "/api/warnings";
 
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -2288,6 +2516,9 @@ function renderCreek(data) {
   const badge = document.getElementById("creek-overall-badge");
   if (!grid || !data) return;
 
+  latestCreekData = data;
+  renderUnifiedWarnings();
+
   if (badge && data.highest_status) {
     badge.textContent = data.highest_status.label || "Normal";
     badge.className = `badge creek-badge sev-${data.highest_status.code || "normal"}`;
@@ -2380,7 +2611,14 @@ function renderCreek(data) {
 
 async function fetchCreek() {
   try {
-    const res = await fetch("/api/creek", { cache: "no-store" });
+    const pageParams = new URLSearchParams(window.location.search);
+    const preview = pageParams.get("preview");
+    const url =
+      preview === "flood" || preview === "all"
+        ? `/api/creek?preview=${encodeURIComponent(preview)}`
+        : "/api/creek";
+
+    const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     renderCreek(data);
@@ -2395,17 +2633,15 @@ async function fetchCreek() {
 }
 
 function scrollToFireCard() {
-  const card = document.getElementById("card-fire");
-  if (!card) return;
-  card.scrollIntoView({ behavior: "smooth", block: "start" });
-  card.classList.remove("is-highlighted");
-  void card.offsetWidth;
-  card.classList.add("is-highlighted");
-  setTimeout(() => card.classList.remove("is-highlighted"), 1800);
+  scrollToCard("card-fire");
 }
 
 function renderFire(data) {
   if (!data) return;
+
+  latestFireData = data;
+  renderFireSmoke();
+  renderUnifiedWarnings();
 
   const today = data.today || {
     code: "none",
@@ -2582,7 +2818,10 @@ async function fetchFire() {
   try {
     const pageParams = new URLSearchParams(window.location.search);
     const preview = pageParams.get("preview");
-    const url = preview === "fire" ? "/api/fire?preview=fire" : "/api/fire";
+    const url =
+      preview === "fire" || preview === "all"
+        ? `/api/fire?preview=${encodeURIComponent(preview)}`
+        : "/api/fire";
 
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -2678,6 +2917,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchOnThisDay();
   fetchCreek();
   fetchFire();
+  fetchSmokePm25();
   initMediaLightbox();
 
   setInterval(fetchWeather, 60 * 1000);
@@ -2692,4 +2932,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(fetchOnThisDay, 10 * 60 * 1000);
   setInterval(fetchCreek, 10 * 60 * 1000);
   setInterval(fetchFire, 10 * 60 * 1000);
+  setInterval(fetchSmokePm25, 2 * 60 * 1000);
 });
