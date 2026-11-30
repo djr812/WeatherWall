@@ -253,6 +253,91 @@ def _fetch_current_condition() -> dict | None:
                 pass
         return None
 
+def _resolve_current_condition(
+    rain_rate_mmh: float | None,
+    latest_rain_mm: float | None,
+    lgt_age_min: int | None,
+    lgt_dist_km: float | None,
+    obs_age_min: int = 0,
+) -> dict | None:
+    base = _fetch_current_condition()
+    is_day = base["is_day"] if base else (6 <= datetime.now(TIMEZONE).hour < 18)
+    api_text = base["text"] if base else None
+
+    rate = float(rain_rate_mmh) if rain_rate_mmh is not None else 0.0
+    tip = float(latest_rain_mm) if latest_rain_mm is not None else 0.0
+    is_fresh = obs_age_min <= 15
+    is_raining = is_fresh and (rate > 0 or tip > 0)
+
+    has_storm = (
+        lgt_age_min is not None
+        and lgt_age_min <= 15
+        and (lgt_dist_km is None or float(lgt_dist_km) <= 20.0)
+    )
+
+    override = None
+    if has_storm and is_raining:
+        label = "Heavy Thunderstorm" if rate > 10.0 else "Thunderstorm"
+        dist_note = f", lightning {round(float(lgt_dist_km))} km" if lgt_dist_km is not None else ""
+        override = {
+            "text": label,
+            "emoji": "⛈️",
+            "reason": f"Live station ({rate:.1f} mm/h{dist_note})",
+        }
+    elif has_storm:
+        dist_note = (
+            f"{round(float(lgt_dist_km))} km away, {lgt_age_min}m ago"
+            if lgt_dist_km is not None
+            else f"{lgt_age_min}m ago"
+        )
+        override = {
+            "text": "Storm Nearby",
+            "emoji": "⛈️",
+            "reason": f"Live lightning sensor ({dist_note})",
+        }
+    elif is_raining:
+        if rate > 10.0:
+            override = {
+                "text": "Heavy Rain",
+                "emoji": "🌧️",
+                "reason": f"Live rain gauge ({rate:.1f} mm/h)",
+            }
+        elif rate >= 2.5:
+            override = {
+                "text": "Raining",
+                "emoji": "🌧️",
+                "reason": f"Live rain gauge ({rate:.1f} mm/h)",
+            }
+        else:
+            rate_note = f"{rate:.1f} mm/h" if rate > 0 else f"{tip:.1f} mm in last 5m"
+            override = {
+                "text": "Light Rain",
+                "emoji": "🌦️" if is_day else "🌧️",
+                "reason": f"Live rain gauge ({rate_note})",
+            }
+
+    if override:
+        detail = override["reason"]
+        if api_text:
+            detail += f" — WeatherAPI: {api_text}"
+        return {
+            "text": override["text"],
+            "code": base["code"] if base else None,
+            "is_day": is_day,
+            "emoji": override["emoji"],
+            "icon": base["icon"] if base else "",
+            "source": "station",
+            "detail": detail,
+        }
+
+    if base:
+        return {
+            **base,
+            "source": "weatherapi",
+            "detail": f"WeatherAPI: {base['text']}",
+        }
+    return None
+
 def require_home_auth(credentials: HTTPBasicCredentials = Depends(home_security)) -> str:
     expected_user = os.getenv("HOME_STATUS_USER", "dave")
     expected_pass = os.getenv("HOME_STATUS_PASS", "")
@@ -566,7 +651,7 @@ def get_current_weather():
             # 1. Most recent archive record
             cur.execute(f"""
                 SELECT dateTime, usUnits, outTemp, outHumidity, dewpoint,
-                       barometer, windSpeed, windDir, windGust, rainRate,
+                       barometer, windSpeed, windDir, windGust, rainRate, rain,
                        heatindex, windchill, UV, radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
                        {AQ_PM10_COL} AS pm10_0,
@@ -776,7 +861,16 @@ def get_current_weather():
         "cam_resume": cam_resume_text,
         "timelapse_mtime": timelapse_mtime,
         "timelapse_updated": timelapse_updated,
-        "condition": _fetch_current_condition(),
+        "condition": _resolve_current_condition(
+            rain_rate_mmh=to_metric(latest.get("rainRate") or 0.0, "rain", units),
+            latest_rain_mm=to_metric(latest.get("rain") or 0.0, "rain", units),
+            lgt_age_min=lightning_last_age_min,
+            lgt_dist_km=lightning_last_dist,
+            obs_age_min=max(
+                0,
+                int((now_local - datetime.fromtimestamp(latest["dateTime"], tz=TIMEZONE)).total_seconds() // 60),
+            ),
+        ),
     }
 
 def _build_wind_rose(rows: list[dict]) -> dict:

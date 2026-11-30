@@ -107,7 +107,11 @@ const METRIC_CONFIG = {
     color: "#2dd4bf",
     bg: "rgba(45, 212, 191, 0.16)",
     beginAtZero: true,
-    suggestedMax: 25,
+    suggestedMax: 30,
+    thresholds: [
+      { value: 25, label: "QLD 1h Guideline (25)", color: "#fb923c" },
+      { value: 50, label: "Very Poor (50)", color: "#f87171" },
+    ],
   },
   pm10: {
     label: "PM10 (µg/m³)",
@@ -183,6 +187,61 @@ const thresholdLinesPlugin = {
       ctx.textBaseline = "middle";
       ctx.fillText(line.label, boxX + padX, boxY + boxH / 2 + 0.5);
     });
+    ctx.restore();
+  },
+};
+
+const thresholdLinePlugin = {
+  id: "thresholdLine",
+  afterDatasetsDraw(chart, _args, opts) {
+    if (!opts || opts.value === null || opts.value === undefined) return;
+    const yScale = chart.scales && chart.scales.y;
+    if (!yScale || !chart.chartArea) return;
+
+    const { left, right, top, bottom } = chart.chartArea;
+    const y = yScale.getPixelForValue(opts.value);
+    if (!Number.isFinite(y) || y < top || y > bottom) return;
+
+    const ctx = chart.ctx;
+    const color = opts.color || "rgba(251, 146, 60, 0.85)";
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
+    ctx.stroke();
+
+    if (opts.label) {
+      ctx.setLineDash([]);
+      ctx.font = '600 11px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      const padX = 6;
+      const boxH = 18;
+      const textW = ctx.measureText(opts.label).width;
+      const boxW = textW + padX * 2;
+      const boxX = right - boxW - 6;
+      // Flip below the line if it sits too close to the top border
+      const boxY = (y - boxH - 4 >= top) ? (y - boxH - 4) : (y + 4);
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+      } else {
+        ctx.rect(boxX, boxY, boxW, boxH);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(opts.label, boxX + padX, boxY + boxH / 2 + 0.5);
+    }
     ctx.restore();
   },
 };
@@ -614,12 +673,14 @@ async function fetchWeather() {
       sunPill.title = `Ferny Grove daylight: ${d.daylight}`;
     }
 
-    // Current sky condition (WeatherAPI)
+    // Current sky condition (live WeeWX override or WeatherAPI)
     const condRow = document.getElementById("current-condition");
     if (condRow) {
       if (d.condition && d.condition.text) {
         setText("condition-emoji", d.condition.emoji || "");
         setText("condition-text", d.condition.text);
+        condRow.classList.toggle("is-local", d.condition.source === "station");
+        condRow.title = d.condition.detail || d.condition.text;
         condRow.hidden = false;
       } else {
         condRow.hidden = true;

@@ -1799,6 +1799,11 @@ body.lightbox-open {
   max-width: 100%;
 }
 
+.condition-row.is-local {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
 .condition-emoji {
   font-size: 1.45rem;
   line-height: 1;
