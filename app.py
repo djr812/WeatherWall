@@ -3985,6 +3985,10 @@ async def get_hazards_summary(preview: str | None = Query(default=None)):
     fc_high = None
     fc_low = None
     fc_rain_chance = None
+    fc_rain_mm = None
+    fc_uv_max = None
+    fc_condition = None
+    fc_icon = None
     if isinstance(forecast_res, dict):
         fc_days = (
             forecast_res.get("daily")
@@ -4014,12 +4018,21 @@ async def get_hazards_summary(preview: str | None = Query(default=None)):
                     "pop",
                 ),
             )
+            fc_rain_mm = _pick_num(today_fc, ("rain_mm", "precip_mm", "precipitation_sum"))
+            fc_uv_max = _pick_num(today_fc, ("uv_max", "max_uv", "uv_index_max"))
+            fc_condition = today_fc.get("condition")
+            fc_icon = today_fc.get("icon")
+
             if fc_high is not None:
                 fc_high = round(fc_high, 1)
             if fc_low is not None:
                 fc_low = round(fc_low, 1)
             if fc_rain_chance is not None:
                 fc_rain_chance = int(round(fc_rain_chance))
+            if fc_rain_mm is not None:
+                fc_rain_mm = round(fc_rain_mm, 1)
+            if fc_uv_max is not None:
+                fc_uv_max = round(fc_uv_max, 1)
     
     bom_count = len((bom_res or {}).get("warnings") or []) if isinstance(bom_res, dict) and bom_res.get("active") else 0
 
@@ -4045,6 +4058,10 @@ async def get_hazards_summary(preview: str | None = Query(default=None)):
             "forecast_high_c": fc_high,
             "forecast_low_c": fc_low,
             "forecast_rain_chance": fc_rain_chance,
+            "forecast_rain_mm": fc_rain_mm,
+            "forecast_uv_max": fc_uv_max,
+            "forecast_condition": fc_condition,
+            "forecast_icon": fc_icon,
         },
     }
 

@@ -6,8 +6,8 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=52" />
-  <script src="/app.js?v=52" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=53" />
+  <script src="/app.js?v=53" defer></script>
 </head>
 <body data-page="live">
   <header class="topbar">
@@ -107,30 +107,62 @@
       </div>
     </section>
 
-    <section class="card card-wind">
-      <div class="card-label">Wind &amp; Gusts</div>
-      <div class="wind-layout">
-        <div class="compass-wrap">
-          <svg viewBox="0 0 120 120" class="compass-svg" aria-label="Wind direction compass">
-            <circle cx="60" cy="60" r="52" class="compass-ring" />
-            <text x="60" y="18" class="compass-dir">N</text>
-            <text x="104" y="64" class="compass-dir">E</text>
-            <text x="60" y="110" class="compass-dir">S</text>
-            <text x="16" y="64" class="compass-dir">W</text>
-            <g id="wind-arrow" transform="rotate(0 60 60)">
-              <polygon points="60,24 67,56 60,48 53,56" class="compass-needle" />
-            </g>
-            <circle cx="60" cy="60" r="6" class="compass-hub" />
-          </svg>
+    <div class="top-mid-stack">
+      <section class="card card-today-forecast" id="card-today-forecast">
+        <div class="card-header-row">
+          <div class="card-label">Today's Forecast</div>
+          <a class="today-fc-link" href="/forecast" data-preserve-preview="1">7-Day &rarr;</a>
         </div>
-        <div class="wind-stats">
-          <div class="big-stat"><span id="wind-speed">--</span> <small>km/h</small></div>
-          <div class="wind-detail">Direction: <strong id="wind-dir-text">--</strong></div>
-          <div class="wind-detail">Gust: <strong id="wind-gust">--</strong> km/h</div>
-          <div class="wind-detail">Today Max: <strong id="wind-max-gust">--</strong> km/h</div>
+        <div class="today-fc-body">
+          <div class="today-fc-primary">
+            <span class="today-fc-icon" id="today-fc-icon" aria-hidden="true"></span>
+            <div class="today-fc-temps">
+              <div class="today-fc-hi-lo">
+                <strong id="today-fc-high">--&deg;</strong>
+                <span class="today-fc-sep">/</span>
+                <span id="today-fc-low">--&deg;</span>
+              </div>
+              <div class="today-fc-cond" id="today-fc-cond">Loading forecast...</div>
+            </div>
+          </div>
+          <div class="today-fc-stats">
+            <div class="today-fc-stat">
+              <span class="today-fc-stat-label">Rain</span>
+              <strong id="today-fc-rain">--%</strong>
+            </div>
+            <div class="today-fc-stat">
+              <span class="today-fc-stat-label">UV Peak</span>
+              <strong id="today-fc-uv">--</strong>
+            </div>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+
+      <section class="card card-wind">
+        <div class="card-label">Wind &amp; Gusts</div>
+        <div class="wind-layout">
+          <div class="compass-wrap">
+            <svg viewBox="0 0 120 120" class="compass-svg" aria-label="Wind direction compass">
+              <circle cx="60" cy="60" r="52" class="compass-ring" />
+              <text x="60" y="18" class="compass-dir">N</text>
+              <text x="104" y="64" class="compass-dir">E</text>
+              <text x="60" y="110" class="compass-dir">S</text>
+              <text x="16" y="64" class="compass-dir">W</text>
+              <g id="wind-arrow" transform="rotate(0 60 60)">
+                <polygon points="60,24 67,56 60,48 53,56" class="compass-needle" />
+              </g>
+              <circle cx="60" cy="60" r="6" class="compass-hub" />
+            </svg>
+          </div>
+          <div class="wind-stats">
+            <div class="big-stat"><span id="wind-speed">--</span> <small>km/h</small></div>
+            <div class="wind-detail">Direction: <strong id="wind-dir-text">--</strong></div>
+            <div class="wind-detail">Gust: <strong id="wind-gust">--</strong> km/h</div>
+            <div class="wind-detail">Today Max: <strong id="wind-max-gust">--</strong> km/h</div>
+          </div>
+        </div>
+      </section>
+    </div>
 
     <section class="card card-metrics">
       <div class="metric-box">

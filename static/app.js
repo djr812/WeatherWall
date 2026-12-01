@@ -2010,6 +2010,50 @@ function updateNavAlertDot(hasSevere, hasAny) {
   dot.hidden = false;
 }
 
+function renderTodayForecastCard(summary) {
+  if (!document.getElementById("card-today-forecast")) return;
+  const s = summary || {};
+
+  const iconEl = document.getElementById("today-fc-icon");
+  if (iconEl && s.forecast_icon && typeof renderForecastIcon === "function") {
+    iconEl.innerHTML = renderForecastIcon(s.forecast_icon, true);
+  }
+
+  const hi = s.forecast_high_c;
+  const lo = s.forecast_low_c;
+  setText("today-fc-high", hi !== null && hi !== undefined ? `${Math.round(Number(hi))}°` : "--°");
+  setText("today-fc-low", lo !== null && lo !== undefined ? `${Math.round(Number(lo))}°` : "--°");
+  setText("today-fc-cond", s.forecast_condition || "Ferny Grove outlook");
+
+  const rainEl = document.getElementById("today-fc-rain");
+  if (rainEl) {
+    const pct = s.forecast_rain_chance;
+    const mm = Number(s.forecast_rain_mm || 0);
+    if (pct !== null && pct !== undefined) {
+      const pctInt = Math.round(Number(pct));
+      rainEl.textContent = mm >= 0.5 ? `${pctInt}% · ${mm.toFixed(1)}mm` : `${pctInt}%`;
+      rainEl.classList.toggle("rain-likely", pctInt >= 50);
+    } else {
+      rainEl.textContent = "--";
+      rainEl.classList.remove("rain-likely");
+    }
+  }
+
+  const uvEl = document.getElementById("today-fc-uv");
+  if (uvEl) {
+    uvEl.classList.remove("uv-high", "uv-very-high", "uv-extreme");
+    if (s.forecast_uv_max !== null && s.forecast_uv_max !== undefined) {
+      const uv = Number(s.forecast_uv_max);
+      uvEl.textContent = uv.toFixed(1);
+      if (uv >= 11) uvEl.classList.add("uv-extreme");
+      else if (uv >= 8) uvEl.classList.add("uv-very-high");
+      else if (uv >= 6) uvEl.classList.add("uv-high");
+    } else {
+      uvEl.textContent = "--";
+    }
+  }
+}
+
 function updateExploreBadges(data) {
   if (!data || !document.getElementById("card-explore")) return;
   const s = data.summary || {};
@@ -2143,6 +2187,7 @@ async function fetchHazardsSummary() {
 
     renderUnifiedWarnings();
     updateExploreBadges(data);
+    renderTodayForecastCard(data.summary);
   } catch (err) {
     console.error("Hazards summary fetch failed:", err);
   }

@@ -3773,3 +3773,202 @@ button.warning-link-btn {
     font-size: 0.98rem;
   }
 }
+
+/* ==========================================================================
+   Top-Row Middle Stack (Today's Forecast + Compact Wind & Gusts)
+   ========================================================================== */
+.top-mid-stack {
+  grid-column: span 4;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr 1fr;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.top-mid-stack > .card {
+  grid-column: 1 / -1;
+  min-height: 0;
+  padding: 0.9rem 1.05rem;
+}
+
+.card-today-forecast {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.today-fc-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #bae6fd;
+  text-decoration: none;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  white-space: nowrap;
+}
+
+.today-fc-link:hover {
+  color: #f0f9ff;
+  background: rgba(14, 165, 233, 0.25);
+  border-color: rgba(56, 189, 248, 0.62);
+}
+
+.today-fc-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex: 1;
+}
+
+.today-fc-primary {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.today-fc-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.today-fc-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.today-fc-temps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.today-fc-hi-lo {
+  display: flex;
+  align-items: baseline;
+  gap: 0.26rem;
+  line-height: 1.1;
+}
+
+.today-fc-hi-lo strong {
+  font-size: 1.65rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.today-fc-sep,
+#today-fc-low {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.today-fc-cond {
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.today-fc-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.today-fc-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.26rem 0.58rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.48);
+  border: 1px solid var(--surface-border);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.today-fc-stat-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.today-fc-stat strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.today-fc-stat strong.uv-high { color: #fdba74; }
+.today-fc-stat strong.uv-very-high { color: #fca5a5; }
+.today-fc-stat strong.uv-extreme { color: #e879f9; }
+.today-fc-stat strong.rain-likely { color: #7dd3fc; }
+
+/* Compact Wind & Gusts inside the half-height bottom slot */
+.top-mid-stack .card-wind {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.top-mid-stack .card-wind .wind-layout {
+  gap: 0.9rem;
+}
+
+.top-mid-stack .card-wind .compass-wrap {
+  width: 86px;
+  height: 86px;
+}
+
+.top-mid-stack .card-wind .big-stat {
+  font-size: 1.7rem;
+  line-height: 1.05;
+}
+
+.top-mid-stack .card-wind .wind-stats {
+  gap: 0.16rem;
+}
+
+.top-mid-stack .card-wind .wind-detail {
+  font-size: 0.81rem;
+  line-height: 1.25;
+}
+
+@media (max-width: 1024px) {
+  .top-mid-stack {
+    grid-column: span 12;
+    grid-template-rows: auto auto;
+    gap: 0.75rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .today-fc-body {
+    flex-wrap: wrap;
+  }
+
+  .today-fc-stats {
+    flex-direction: row;
+    width: 100%;
+  }
+
+  .today-fc-stat {
+    flex: 1;
+  }
+}
