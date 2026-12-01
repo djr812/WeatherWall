@@ -5283,6 +5283,20 @@ def _analyze_solar_diagnostics(
     }
     return marker_by_bucket, panel_est_by_bucket, diagnostics
 
+from energy_metrics import get_home_energy_payload
+
+
+@app.get("/api/home/energy", include_in_schema=False)
+def get_home_energy_data(
+    response: Response,
+    window: Literal["today", "24h", "7d"] = Query(default="today", alias="range"),
+    _user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    try:
+        return get_home_energy_payload(window)
+    except Exception as exc:
+        return {"available": False, "range": window, "error": str(exc)}
 
 @app.get("/api/home/solar", include_in_schema=False)
 def get_home_solar_data(

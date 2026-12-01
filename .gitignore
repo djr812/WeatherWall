@@ -3,3 +3,5 @@ __pycache__/
 *.pyc
 .env
 .DS_Store
+.hk1000_watchdog_state.json
+*.bak.*

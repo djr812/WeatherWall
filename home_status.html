@@ -886,6 +886,123 @@
       </div>
     </section>
 
+    <section class="card" id="energy-card">
+   <style>
+     #energy-card .en-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.65rem; margin-bottom:.85rem; }
+     #energy-card .en-title-wrap { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; }
+     #energy-card .en-title { margin:0; font-size:1.05rem; font-weight:700; }
+     #energy-card .en-updated { font-size:.78rem; opacity:.72; }
+     #energy-card .en-controls { display:flex; align-items:center; gap:.45rem; flex-wrap:wrap; }
+     #energy-card .en-badge { padding:.22rem .62rem; border-radius:999px; font-size:.78rem; font-weight:700; letter-spacing:.01em; border:1px solid transparent; }
+     #energy-card .en-badge.ok { background:rgba(34,197,94,.16); color:#4ade80; border-color:rgba(34,197,94,.38); }
+     #energy-card .en-badge.warn { background:rgba(245,158,11,.16); color:#fbbf24; border-color:rgba(245,158,11,.38); }
+     #energy-card .en-badge.crit { background:rgba(239,68,68,.20); color:#f87171; border-color:rgba(239,68,68,.55); }
+     #energy-card .en-tabs { display:inline-flex; gap:.25rem; background:rgba(255,255,255,.05); padding:.2rem; border-radius:.55rem; }
+     #energy-card .en-tab { border:0; background:transparent; color:inherit; opacity:.72; padding:.25rem .6rem; border-radius:.4rem; font-size:.78rem; font-weight:600; cursor:pointer; }
+     #energy-card .en-tab.active { background:rgba(56,189,248,.22); color:#7dd3fc; opacity:1; }
+     #energy-card .en-alert { margin-bottom:.85rem; padding:.65rem .85rem; border-radius:.65rem; background:rgba(239,68,68,.16); border:1px solid rgba(239,68,68,.48); color:#fecaca; font-size:.86rem; font-weight:600; }
+        #energy-card .en-stale-alert { margin-bottom:.85rem; padding:.7rem .9rem; border-radius:.65rem; background:rgba(245,158,11,.16); border:1px solid rgba(245,158,11,.55); border-left:4px solid #f59e0b; color:#fde68a; font-size:.86rem; font-weight:600; line-height:1.4; }
+        #energy-card.is-stale { border-color:rgba(245,158,11,.6); }
+        #energy-card.is-stale #en-grid-now { opacity:.55; }
+     #energy-card .en-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:.65rem; margin-bottom:.95rem; }
+     #energy-card .en-kpi { background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:.65rem; padding:.7rem .8rem; }
+     #energy-card .en-kpi-label { font-size:.73rem; text-transform:uppercase; letter-spacing:.04em; opacity:.7; margin-bottom:.25rem; }
+     #energy-card .en-kpi-val { font-size:1.3rem; font-weight:700; line-height:1.2; }
+     #energy-card .en-kpi-sub { font-size:.77rem; opacity:.78; margin-top:.25rem; }
+     #energy-card .en-pos { color:#4ade80; }
+     #energy-card .en-neg { color:#f87171; }
+     #energy-card .en-bar { height:6px; background:rgba(255,255,255,.1); border-radius:999px; overflow:hidden; margin-top:.4rem; }
+     #energy-card .en-bar-fill { height:100%; background:linear-gradient(90deg, #22c55e, #38bdf8); width:0%; transition:width .35s ease; }
+     #energy-card .en-chart-box { position:relative; height:255px; margin-bottom:1rem; }
+     #energy-card .en-split { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:.85rem; }
+     #energy-card .en-panel { background:rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.08); border-radius:.65rem; padding:.75rem .85rem; }
+     #energy-card .en-panel h4 { margin:0 0 .55rem 0; font-size:.85rem; text-transform:uppercase; letter-spacing:.04em; opacity:.82; }
+     #energy-card .en-def-item { display:flex; justify-content:space-between; align-items:center; gap:.5rem; padding:.4rem 0; border-bottom:1px solid rgba(255,255,255,.06); font-size:.82rem; }
+     #energy-card .en-def-item:last-child { border-bottom:0; }
+     #energy-card .en-table-wrap { overflow-x:auto; }
+     #energy-card table.en-table { width:100%; border-collapse:collapse; font-size:.8rem; }
+     #energy-card table.en-table th, #energy-card table.en-table td { padding:.38rem .45rem; text-align:right; border-bottom:1px solid rgba(255,255,255,.06); white-space:nowrap; }
+     #energy-card table.en-table th:first-child, #energy-card table.en-table td:first-child { text-align:left; }
+     #energy-card table.en-table th { opacity:.72; font-weight:600; font-size:.73rem; text-transform:uppercase; }
+     #energy-card .en-note { margin-top:.75rem; font-size:.75rem; opacity:.66; line-height:1.4; }
+   </style>
+
+   <div class="en-head">
+     <div class="en-title-wrap">
+       <h3 class="en-title">⚡ Live Grid &amp; AGL Solar Savers</h3>
+       <span class="en-badge ok" id="en-status-badge">Loading…</span>
+       <span class="en-updated" id="en-updated"></span>
+     </div>
+     <div class="en-controls">
+       <div class="en-tabs" id="en-range-tabs">
+         <button type="button" class="en-tab active" data-range="today">Today</button>
+         <button type="button" class="en-tab" data-range="24h">24h</button>
+         <button type="button" class="en-tab" data-range="7d">7d</button>
+       </div>
+     </div>
+   </div>
+
+   <div class="en-stale-alert" id="en-stale-banner" hidden></div>
+   <div class="en-alert" id="en-deficit-banner" hidden></div>
+
+   <div class="en-kpis">
+     <div class="en-kpi">
+       <div class="en-kpi-label">Net Grid Now (Whole House)</div>
+       <div class="en-kpi-val" id="en-grid-now">--</div>
+       <div class="en-kpi-sub" id="en-grid-sub">Waiting for HK1000 telemetry</div>
+     </div>
+     <div class="en-kpi">
+       <div class="en-kpi-label">Today Net AGL Bill</div>
+       <div class="en-kpi-val" id="en-today-net">--</div>
+       <div class="en-kpi-sub" id="en-today-breakdown">--</div>
+     </div>
+     <div class="en-kpi">
+       <div class="en-kpi-label">8c FiT Tier-1 Quota</div>
+       <div class="en-kpi-val" id="en-tier1-val">--</div>
+       <div class="en-kpi-sub" id="en-tier1-sub">--</div>
+       <div class="en-bar"><div class="en-bar-fill" id="en-tier1-bar"></div></div>
+     </div>
+     <div class="en-kpi">
+       <div class="en-kpi-label">Month-to-Date (<span id="en-mtd-label">--</span>)</div>
+       <div class="en-kpi-val" id="en-mtd-net">--</div>
+       <div class="en-kpi-sub" id="en-mtd-sub">--</div>
+     </div>
+   </div>
+
+   <div class="en-chart-box">
+     <canvas id="energy-grid-chart"></canvas>
+   </div>
+
+   <div class="en-split">
+     <div class="en-panel">
+       <h4>Daytime Solar Deficits (A/C &amp; Heavy Loads)</h4>
+       <div id="en-deficit-list">Loading…</div>
+     </div>
+     <div class="en-panel">
+       <h4>Daily AGL $A Ledger (Last 14 Days)</h4>
+       <div class="en-table-wrap">
+         <table class="en-table">
+           <thead>
+             <tr>
+               <th>Date</th>
+               <th>Export</th>
+               <th>Import</th>
+               <th>Credit</th>
+               <th>Usage</th>
+               <th>Net Bill</th>
+             </tr>
+           </thead>
+           <tbody id="en-ledger-body">
+             <tr><td colspan="6">Loading…</td></tr>
+           </tbody>
+         </table>
+       </div>
+     </div>
+   </div>
+
+   <div class="en-note" id="en-note"></div>
+ </section>    
+
     <section class="card" id="solar-forecast-card">
       <div class="card-header">
         <span class="card-title">Solar Yield Forecast &amp; Appliance Advisor</span>
@@ -2264,6 +2381,266 @@
       setInterval(loadSolarForecast, 900000);
       setInterval(loadSolarLedger, 300000);
     });
+
+    (function () {
+   let energyChart = null;
+   let energyRange = "today";
+
+   function fmtAud(val) {
+     const num = Number(val || 0);
+     const sign = num < 0 ? "-" : "";
+     return sign + "$" + Math.abs(num).toFixed(2);
+   }
+
+   function setText(id, text) {
+     const el = document.getElementById(id);
+     if (el) el.textContent = text;
+   }
+
+   function renderChart(series) {
+     const canvas = document.getElementById("energy-grid-chart");
+     if (!canvas || typeof Chart === "undefined") return;
+     const ctx = canvas.getContext("2d");
+     if (energyChart) energyChart.destroy();
+
+     energyChart = new Chart(ctx, {
+       type: "line",
+       data: {
+         labels: series.labels || [],
+         datasets: [
+           {
+             label: "Net Grid (+Export / -Import kW)",
+             data: series.grid_kw || [],
+             borderColor: "#38bdf8",
+             borderWidth: 2,
+             pointRadius: 0,
+             tension: 0.25,
+             fill: {
+               target: "origin",
+               above: "rgba(34, 197, 94, 0.24)",
+               below: "rgba(239, 68, 68, 0.30)",
+             },
+           },
+           {
+             label: "GoodWe PV Output (kW)",
+             data: series.goodwe_kw || [],
+             borderColor: "#f59e0b",
+             borderWidth: 1.8,
+             borderDash: [5, 4],
+             pointRadius: 0,
+             tension: 0.25,
+             fill: false,
+           },
+         ],
+       },
+       options: {
+         responsive: true,
+         maintainAspectRatio: false,
+         interaction: { mode: "index", intersect: false },
+         plugins: {
+           legend: {
+             labels: { color: "#cbd5e1", boxWidth: 14, font: { size: 11 } },
+           },
+           tooltip: {
+             callbacks: {
+               label: function (ctx) {
+                 const v = Number(ctx.parsed.y || 0);
+                 if (ctx.datasetIndex === 0) {
+                   const dir = v >= 0 ? "Export" : "Import";
+                   return `Net Grid: ${v >= 0 ? "+" : ""}${v.toFixed(2)} kW (${dir})`;
+                 }
+                 return `GoodWe PV: ${v.toFixed(2)} kW`;
+               },
+             },
+           },
+         },
+         scales: {
+           x: {
+             ticks: { color: "#94a3b8", maxTicksLimit: 10, font: { size: 10 } },
+             grid: { color: "rgba(255,255,255,0.05)" },
+           },
+           y: {
+             title: { display: true, text: "kW", color: "#94a3b8", font: { size: 11 } },
+             ticks: {
+               color: "#94a3b8",
+               font: { size: 10 },
+               callback: (v) => (v > 0 ? `+${v}` : `${v}`),
+             },
+             grid: {
+               color: (c) =>
+                 c.tick && c.tick.value === 0
+                   ? "rgba(255,255,255,0.45)"
+                   : "rgba(255,255,255,0.06)",
+             },
+           },
+         },
+       },
+     });
+   }
+
+   function renderDeficits(windows) {
+     const box = document.getElementById("en-deficit-list");
+     if (!box) return;
+     box.innerHTML = "";
+     if (!windows || !windows.length) {
+       const empty = document.createElement("div");
+       empty.style.fontSize = ".83rem";
+       empty.style.color = "#4ade80";
+       empty.textContent = "✓ No daytime solar deficits recorded today.";
+       box.appendChild(empty);
+       return;
+     }
+     windows.forEach((w) => {
+       const row = document.createElement("div");
+       row.className = "en-def-item";
+       const left = document.createElement("span");
+       left.textContent = `${w.range_label} (${w.duration_min}m)`;
+       const right = document.createElement("span");
+       right.className = "en-neg";
+       right.textContent = `Peak -${Number(w.peak_import_kw).toFixed(2)} kW · ${Number(w.import_kwh).toFixed(2)} kWh (${fmtAud(w.cost_aud)})`;
+       row.appendChild(left);
+       row.appendChild(right);
+       box.appendChild(row);
+     });
+   }
+
+   function renderLedger(rows) {
+     const tbody = document.getElementById("en-ledger-body");
+     if (!tbody) return;
+     tbody.innerHTML = "";
+     if (!rows || !rows.length) {
+       tbody.innerHTML = '<tr><td colspan="6">No daily rows yet.</td></tr>';
+       return;
+     }
+     rows.forEach((r) => {
+       const tr = document.createElement("tr");
+       const cells = [
+         r.date,
+         `${Number(r.export_kwh).toFixed(2)} kWh`,
+         `${Number(r.import_kwh).toFixed(2)} kWh`,
+         `-${fmtAud(r.export_aud)}`,
+         fmtAud(r.import_aud),
+         fmtAud(r.net_bill_aud),
+       ];
+       cells.forEach((txt, i) => {
+         const td = document.createElement("td");
+         td.textContent = txt;
+         if (i === 3) td.className = "en-pos";
+         if (i === 5) td.style.fontWeight = "700";
+         tr.appendChild(td);
+       });
+       tbody.appendChild(tr);
+     });
+   }
+
+   async function loadEnergyData(rangeKey) {
+     if (rangeKey) energyRange = rangeKey;
+     try {
+       const res = await fetch(`/api/home/energy?range=${encodeURIComponent(energyRange)}`, {
+         cache: "no-store",
+       });
+       if (!res.ok) return;
+       const d = await res.json();
+       const cardEl = document.getElementById("energy-card");
+       const staleBanner = document.getElementById("en-stale-banner");
+       const health = (d && d.health) || {};
+       const isStale = Boolean(health.is_stale || (d && d.status && d.status.is_stale));
+
+       if (!d || !d.available) {
+         setText("en-status-badge", isStale ? "Meter Stale" : "Waiting for Meter");
+         const badgeEl = document.getElementById("en-status-badge");
+         if (badgeEl) badgeEl.className = `en-badge ${isStale ? "crit" : "warn"}`;
+         if (cardEl) cardEl.classList.toggle("is-stale", isStale);
+         if (staleBanner) {
+           staleBanner.hidden = !health.message;
+           staleBanner.textContent = health.message ? `🚨 HK1000 Telemetry Stale — ${health.message}` : "";
+         }
+         return;
+       }
+
+       if (cardEl) cardEl.classList.toggle("is-stale", isStale);
+       if (staleBanner) {
+         if (isStale) {
+           staleBanner.hidden = false;
+           staleBanner.textContent = `🚨 HK1000 Telemetry Stale — ${health.message || d.status.detail}`;
+         } else {
+           staleBanner.hidden = true;
+         }
+       }
+
+       const badge = document.getElementById("en-status-badge");
+       if (badge) {
+         badge.textContent = d.status.badge;
+         badge.className = `en-badge ${d.status.state || "ok"}`;
+       }
+       const pktTag = health.packets_total != null ? ` · pkt #${health.packets_total}` : "";
+       setText("en-updated", isStale ? `Last packet ${d.updated_at} (stale)` : `Updated ${d.updated_at}${pktTag}`);
+
+       const banner = document.getElementById("en-deficit-banner");
+       if (banner) {
+         if (!isStale && d.status && d.status.is_deficit) {
+           banner.hidden = false;
+           banner.textContent = `⚠️ A/C / Load Deficit Active — ${d.status.detail} (T11 @ ${d.tariff.usage_rate_c} c/kWh)`;
+         } else {
+           banner.hidden = true;
+         }
+       }
+
+       const cur = d.current || {};
+       const gridEl = document.getElementById("en-grid-now");
+       if (gridEl) {
+         const kw = Number(cur.grid_export_kw || 0);
+         gridEl.textContent = `${kw >= 0 ? "+" : ""}${kw.toFixed(2)} kW ${kw >= 0 ? "Export" : "Import"}`;
+         gridEl.className = `en-kpi-val ${kw >= 0 ? "en-pos" : "en-neg"}`;
+       }
+       setText("en-grid-sub", `${d.status.detail} · GoodWe ${Number(cur.goodwe_gen_kw || 0).toFixed(2)} kW`);
+
+       const t = d.today || {};
+       setText("en-today-net", fmtAud(t.net_bill_aud));
+       setText(
+         "en-today-breakdown",
+         `Supply ${fmtAud(t.supply_aud)} + Import ${fmtAud(t.import_aud)} − Export ${fmtAud(t.export_aud)}`
+       );
+
+       const cap = Number((d.tariff && d.tariff.fit_tier1_kwh_day) || 8);
+       setText("en-tier1-val", `${Number(t.tier1_export_kwh || 0).toFixed(2)} / ${cap.toFixed(0)} kWh`);
+       setText(
+         "en-tier1-sub",
+         t.tier1_remaining_kwh > 0
+           ? `${Number(t.tier1_remaining_kwh).toFixed(2)} kWh left @ ${d.tariff.fit_tier1_rate_c}c (then ${d.tariff.fit_tier2_rate_c}c)`
+           : `Tier-1 full · +${Number(t.tier2_export_kwh || 0).toFixed(2)} kWh @ ${d.tariff.fit_tier2_rate_c}c`
+       );
+       const bar = document.getElementById("en-tier1-bar");
+       if (bar) bar.style.width = `${Math.min(100, Number(t.tier1_pct || 0))}%`;
+
+       const m = d.month || {};
+       setText("en-mtd-label", `${m.month || ""} · ${m.days_logged || 0}d`);
+       setText("en-mtd-net", fmtAud(m.net_bill_aud));
+       setText(
+         "en-mtd-sub",
+         `Exp ${Number(m.export_kwh || 0).toFixed(1)} kWh (${fmtAud(m.export_aud)}) · Imp ${Number(m.import_kwh || 0).toFixed(1)} kWh (${fmtAud(m.import_aud)})`
+       );
+
+       renderChart(d.series || {});
+       renderDeficits(d.deficit_windows || []);
+       renderLedger(d.daily_ledger || []);
+       setText("en-note", d.note || "");
+     } catch (err) {
+       console.error("Energy card load error:", err);
+     }
+   }
+
+   document.querySelectorAll("#en-range-tabs .en-tab").forEach((btn) => {
+     btn.addEventListener("click", () => {
+       document.querySelectorAll("#en-range-tabs .en-tab").forEach((b) => b.classList.remove("active"));
+       btn.classList.add("active");
+       loadEnergyData(btn.dataset.range);
+     });
+   });
+
+   loadEnergyData("today");
+   setInterval(() => loadEnergyData(energyRange), 60000);
+ })();
   </script>
 </body>
 </html>
