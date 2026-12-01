@@ -159,6 +159,10 @@ PRESSURE_TRACKER_CACHE_FILE = Path("/tmp/weatherwall_pressure_tracker_cache.json
 SOLAR_LEDGER_CACHE_TTL = int(os.getenv("SOLAR_LEDGER_CACHE_TTL", "300"))
 SOLAR_LEDGER_CACHE_FILE = Path("/tmp/weatherwall_solar_ledger_cache.json")
 
+SOLAR_FORECAST_CACHE_TTL = int(os.getenv("SOLAR_FORECAST_CACHE_TTL", "1800"))
+SOLAR_FORECAST_CACHE_FILE = Path("/tmp/weatherwall_solar_forecast_cache.json")
+SOLAR_INVERTER_MAX_KW = float(os.getenv("SOLAR_INVERTER_MAX_KW", "0"))
+
 CREEK_CACHE_TTL = int(os.getenv("CREEK_CACHE_TTL", "600"))
 CREEK_CACHE_FILE = Path("/tmp/weatherwall_creek_cache.json")
 CREEK_META_CACHE_TTL = 86400
@@ -5587,6 +5591,452 @@ def get_home_solar_ledger(
         pass
 
     return payload
+
+async def _fetch_openmeteo_solar_48h(today_iso: str) -> dict:
+    now_epoch = time.time()
+    stale = None
+
+    if SOLAR_FORECAST_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(SOLAR_FORECAST_CACHE_FILE.read_text(encoding="utf-8"))
+            stale = cached
+            if (
+                cached.get("date_iso") == today_iso
+                and now_epoch - cached.get("fetched_epoch", 0) < SOLAR_FORECAST_CACHE_TTL
+            ):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    params = {
+        "latitude": STATION_LAT,
+        "longitude": STATION_LON,
+        "timezone": "Australia/Brisbane",
+        "forecast_days": 3,
+        "hourly": ",".join([
+            "shortwave_radiation",
+            "cloud_cover",
+            "temperature_2m",
+            "precipitation_probability",
+            "weather_code",
+            "is_day",
+        ]),
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get("https://api.open-meteo.com/v1/forecast", params=params)
+            resp.raise_for_status()
+            raw = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        if stale:
+            return stale
+        raise HTTPException(status_code=503, detail=f"Solar forecast upstream error: {exc}")
+
+    payload = {
+        "date_iso": today_iso,
+        "fetched_epoch": now_epoch,
+        "hourly": raw.get("hourly", {}),
+    }
+    try:
+        SOLAR_FORECAST_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+    return payload
+
+
+def _calibrate_solar_model(
+    solar_rows: list[dict],
+    wx_rows: list[dict],
+) -> dict:
+    """Derive inverter AC ceiling and non-clipped kW-per-W/m² slope from local history."""
+    rad_by_bucket: dict[int, int] = {}
+    for r in wx_rows:
+        rad = _calc_solar_wm2(r.get("radiation"), r.get("luminosity"))
+        if rad is not None:
+            b = (int(r["dateTime"]) // 300) * 300
+            rad_by_bucket[b] = rad
+
+    observed_peaks = [
+        float(r["ac_w"]) / 1000.0
+        for r in solar_rows
+        if r.get("ac_w") is not None and float(r["ac_w"]) > 0
+    ]
+    observed_max_kw = max(observed_peaks) if observed_peaks else 0.0
+
+    if SOLAR_INVERTER_MAX_KW > 0:
+        cap_kw = SOLAR_INVERTER_MAX_KW
+    elif observed_max_kw >= 0.5:
+        cap_kw = round(observed_max_kw, 2)
+    else:
+        cap_kw = 5.0
+
+    # Measure slope on moderate-to-strong daylight buckets below the clipping ceiling
+    ratios: list[float] = []
+    for r in solar_rows:
+        ac_w = r.get("ac_w")
+        if ac_w is None or float(ac_w) < 300.0:
+            continue
+        b = (int(r["dateTime"]) // 300) * 300
+        rad = rad_by_bucket.get(b)
+        if rad is None or rad < 150 or rad > 1300:
+            continue
+        ac_kw = float(ac_w) / 1000.0
+        if ac_kw >= cap_kw * 0.95:
+            continue
+        ratio = ac_kw / float(rad)
+        if 0.001 <= ratio <= (cap_kw / 300.0):
+            ratios.append(ratio)
+
+    if len(ratios) >= 12:
+        slope = _simple_median(ratios)
+        mode = "calibrated"
+    elif ratios:
+        slope = _simple_median(ratios)
+        mode = "learning"
+    else:
+        slope = cap_kw / 850.0
+        mode = "estimated"
+
+    return {
+        "cap_kw": round(cap_kw, 2),
+        "slope_kw_per_wm2": round(slope, 5),
+        "yield_per_100wm2": round(slope * 100.0, 2),
+        "samples": len(ratios),
+        "mode": mode,
+    }
+
+
+def _find_best_window(
+    hours: list[dict],
+    cap_kw: float,
+    min_hour: int = 0,
+    now_hour: int | None = None,
+) -> dict | None:
+    """Identify the best contiguous high-yield window for running heavy loads."""
+    candidates = [h for h in hours if h["hour"] >= min_hour and h["pred_kw"] > 0.2]
+    if not candidates:
+        return None
+
+    threshold = max(1.5, cap_kw * 0.55)
+    runs: list[list[dict]] = []
+    cur_run: list[dict] = []
+
+    for h in candidates:
+        if h["pred_kw"] >= threshold:
+            if cur_run and h["hour"] == cur_run[-1]["hour"] + 1:
+                cur_run.append(h)
+            else:
+                if cur_run:
+                    runs.append(cur_run)
+                cur_run = [h]
+        else:
+            if cur_run:
+                runs.append(cur_run)
+                cur_run = []
+    if cur_run:
+        runs.append(cur_run)
+
+    if runs:
+        best = max(runs, key=lambda grp: sum(x["pred_kw"] for x in grp))
+        tier = "prime"
+    else:
+        # Overcast fallback: pick the strongest 3-hour sliding window
+        win_len = min(3, len(candidates))
+        best = max(
+            (candidates[i:i + win_len] for i in range(len(candidates) - win_len + 1)),
+            key=lambda grp: sum(x["pred_kw"] for x in grp),
+        )
+        tier = "moderate" if (sum(x["pred_kw"] for x in best) / len(best)) >= 1.2 else "low"
+
+    start_h = best[0]["hour"]
+    end_h = min(23, best[-1]["hour"] + 1)
+
+    def _fmt_hr(hr: int) -> str:
+        if hr == 0:
+            return "12 AM"
+        if hr < 12:
+            return f"{hr} AM"
+        if hr == 12:
+            return "12 PM"
+        return f"{hr - 12} PM"
+
+    avg_kw = sum(x["pred_kw"] for x in best) / len(best)
+    peak_kw = max(x["pred_kw"] for x in best)
+    win_kwh = sum(x["pred_kw"] for x in best)
+    active_now = now_hour is not None and (start_h <= now_hour < end_h)
+
+    return {
+        "start_hour": start_h,
+        "end_hour": end_h,
+        "range_label": f"{_fmt_hr(start_h)} – {_fmt_hr(end_h)}",
+        "hours": len(best),
+        "avg_kw": round(avg_kw, 2),
+        "peak_kw": round(peak_kw, 2),
+        "window_kwh": round(win_kwh, 1),
+        "tier": tier,
+        "active_now": active_now,
+    }
+
+
+def _rate_solar_day(expected_kwh: float, cap_kw: float) -> dict:
+    """Express daily yield as Equivalent Full-Sun Hours (kWh / inverter cap)."""
+    full_sun_hrs = expected_kwh / max(1.0, cap_kw)
+    if full_sun_hrs >= 5.2:
+        return {"code": "ok", "label": "High Yield"}
+    if full_sun_hrs >= 3.5:
+        return {"code": "dc", "label": "Good Yield"}
+    if full_sun_hrs >= 2.0:
+        return {"code": "warn", "label": "Mixed Cloud"}
+    return {"code": "crit", "label": "Low Yield"}
+
+
+@app.get("/api/home/solar/forecast", include_in_schema=False)
+async def get_home_solar_forecast(
+    response: Response,
+    _user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    now_local = datetime.now(TIMEZONE)
+    today_date = now_local.date()
+    tomorrow_date = today_date + timedelta(days=1)
+    today_iso = today_date.isoformat()
+    tomorrow_iso = tomorrow_date.isoformat()
+
+    midnight_epoch = int(
+        now_local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    )
+    calib_since_epoch = int((now_local - timedelta(days=30)).timestamp())
+    tz_offset_sec = int(now_local.utcoffset().total_seconds())
+
+    def _load_db_history():
+        conn = get_db()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT dateTime, ac_w, e_day_kwh
+                    FROM solar_archive
+                    WHERE dateTime >= %s
+                    ORDER BY dateTime ASC
+                    """,
+                    (calib_since_epoch,),
+                )
+                solar_rows = cur.fetchall() or []
+
+                cur.execute(
+                    """
+                    SELECT dateTime, radiation, luminosity
+                    FROM archive
+                    WHERE dateTime >= %s
+                    ORDER BY dateTime ASC
+                    """,
+                    (calib_since_epoch,),
+                )
+                wx_rows = cur.fetchall() or []
+
+                today_row = _safe_one(
+                    cur,
+                    """
+                    SELECT MAX(CASE WHEN MOD(dateTime + %s, 86400) >= 16200 THEN e_day_kwh END) AS e_day_kwh,
+                           SUM(CASE WHEN ac_w > 0 THEN ac_w ELSE 0 END) / 12000.0 AS est_kwh,
+                           MAX(ac_w) AS peak_ac_w
+                    FROM solar_archive
+                    WHERE dateTime >= %s
+                    """,
+                    (tz_offset_sec, midnight_epoch),
+                ) or {}
+            return solar_rows, wx_rows, today_row
+        finally:
+            conn.close()
+
+    try:
+        om_data, db_res = await asyncio.gather(
+            _fetch_openmeteo_solar_48h(today_iso),
+            asyncio.to_thread(_load_db_history),
+        )
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    solar_rows, wx_rows, today_row = db_res
+    calib = _calibrate_solar_model(solar_rows, wx_rows)
+    cap_kw = calib["cap_kw"]
+    slope = calib["slope_kw_per_wm2"]
+
+    # Group today's actual GoodWe output by local hour (0..23) for chart overlay
+    today_actual_buckets: dict[int, list[float]] = {}
+    for r in solar_rows:
+        ts = int(r["dateTime"])
+        if ts < midnight_epoch or r.get("ac_w") is None:
+            continue
+        hr = datetime.fromtimestamp(ts, tz=TIMEZONE).hour
+        today_actual_buckets.setdefault(hr, []).append(float(r["ac_w"]) / 1000.0)
+
+    actual_by_hour = {
+        hr: round(sum(vals) / len(vals), 2)
+        for hr, vals in today_actual_buckets.items()
+    }
+
+    e_day = float(today_row["e_day_kwh"]) if today_row.get("e_day_kwh") is not None else None
+    est_day = float(today_row["est_kwh"]) if today_row.get("est_kwh") is not None else 0.0
+    actual_today_kwh = round(
+        e_day if (e_day is not None and e_day > 0) else (est_day if est_day > 0 else 0.0),
+        1,
+    )
+
+    hourly = om_data.get("hourly") or {}
+    times = hourly.get("time") or []
+    sw_rad = hourly.get("shortwave_radiation") or []
+    clouds = hourly.get("cloud_cover") or []
+    temps = hourly.get("temperature_2m") or []
+    rain_probs = hourly.get("precipitation_probability") or []
+    wmo_codes = hourly.get("weather_code") or []
+
+    def _build_day_hours(target_iso: str, include_actual: bool) -> list[dict]:
+        items: list[dict] = []
+        n = len(times)
+        for i, ts_str in enumerate(times):
+            if not ts_str.startswith(target_iso):
+                continue
+            try:
+                hr = int(ts_str[11:13])
+            except (ValueError, IndexError):
+                continue
+
+            # Open-Meteo shortwave_radiation at index i+1 is the mean irradiance over [hr, hr+1]
+            rad_val = _safe_idx(sw_rad, i + 1) if (i + 1) < n else _safe_idx(sw_rad, i)
+            rad_wm2 = max(0.0, float(rad_val)) if rad_val is not None else 0.0
+
+            temp_val = _safe_idx(temps, i)
+            temp_c = float(temp_val) if temp_val is not None else 25.0
+            # Mild thermal derating above 25°C ambient (~0.35%/°C)
+            temp_factor = max(0.84, 1.0 - max(0.0, temp_c - 25.0) * 0.0035)
+
+            pred_kw = min(cap_kw, rad_wm2 * slope * temp_factor)
+            if rad_wm2 < 15.0:
+                pred_kw = 0.0
+
+            cloud_val = _safe_idx(clouds, i)
+            rain_p = _safe_idx(rain_probs, i)
+            cond, _ = _wmo_info(_safe_idx(wmo_codes, i))
+
+            lbl = "12 AM" if hr == 0 else (f"{hr} AM" if hr < 12 else ("12 PM" if hr == 12 else f"{hr - 12} PM"))
+
+            items.append({
+                "hour": hr,
+                "label": lbl,
+                "rad_wm2": int(round(rad_wm2)),
+                "pred_kw": round(pred_kw, 2),
+                "actual_kw": actual_by_hour.get(hr) if include_actual else None,
+                "cloud_pct": int(round(float(cloud_val))) if cloud_val is not None else None,
+                "temp_c": round(temp_c, 1),
+                "rain_chance": int(round(float(rain_p))) if rain_p is not None else 0,
+                "condition": cond,
+            })
+        return items
+
+    today_hours = _build_day_hours(today_iso, include_actual=True)
+    tomorrow_hours = _build_day_hours(tomorrow_iso, include_actual=False)
+
+    cur_hour = now_local.hour
+    cur_frac_remaining = max(0.0, (60 - now_local.minute) / 60.0)
+
+    remaining_today_kwh = 0.0
+    for h in today_hours:
+        if h["hour"] == cur_hour:
+            remaining_today_kwh += h["pred_kw"] * cur_frac_remaining
+        elif h["hour"] > cur_hour:
+            remaining_today_kwh += h["pred_kw"]
+    remaining_today_kwh = round(remaining_today_kwh, 1)
+
+    today_model_total_kwh = round(sum(h["pred_kw"] for h in today_hours), 1)
+    today_expected_total_kwh = round(actual_today_kwh + remaining_today_kwh, 1)
+    tomorrow_expected_kwh = round(sum(h["pred_kw"] for h in tomorrow_hours), 1)
+
+    def _day_stats(hours: list[dict], expected_kwh: float) -> dict:
+        daylight = [h for h in hours if h["rad_wm2"] >= 50]
+        avg_cloud = (
+            int(round(sum(h["cloud_pct"] for h in daylight if h["cloud_pct"] is not None) / max(1, sum(1 for h in daylight if h["cloud_pct"] is not None))))
+            if any(h["cloud_pct"] is not None for h in daylight)
+            else None
+        )
+        max_rain = max((h["rain_chance"] for h in daylight), default=0)
+        peak_h = max(hours, key=lambda h: h["pred_kw"]) if hours else None
+        return {
+            "expected_kwh": expected_kwh,
+            "avg_cloud_pct": avg_cloud,
+            "max_rain_chance": max_rain,
+            "peak_kw": peak_h["pred_kw"] if peak_h else 0.0,
+            "peak_label": peak_h["label"] if peak_h and peak_h["pred_kw"] > 0 else "--",
+            "rating": _rate_solar_day(expected_kwh, cap_kw),
+        }
+
+    today_best_full = _find_best_window(today_hours, cap_kw, min_hour=0, now_hour=cur_hour)
+    today_best_rem = _find_best_window(today_hours, cap_kw, min_hour=cur_hour, now_hour=cur_hour)
+    tomorrow_best = _find_best_window(tomorrow_hours, cap_kw, min_hour=0, now_hour=None)
+
+    # Practical appliance timing advisor headline
+    if today_best_rem and today_best_rem["active_now"] and today_best_rem["tier"] == "prime":
+        advisor = {
+            "state": "ok",
+            "badge": "Run Now",
+            "headline": f"Prime solar window active until {today_best_rem['range_label'].split('–')[-1].strip()}",
+            "detail": (
+                f"Est. {remaining_today_kwh:.1f} kWh still to generate today "
+                f"(avg ~{today_best_rem['avg_kw']:.1f} kW in window). Good time for dishwasher, laundry, or hot water."
+            ),
+        }
+    elif today_best_rem and today_best_rem["tier"] == "prime" and remaining_today_kwh >= 3.0:
+        advisor = {
+            "state": "dc",
+            "badge": "Later Today",
+            "headline": f"Best window today: {today_best_rem['range_label']} (~{today_best_rem['avg_kw']:.1f} kW avg)",
+            "detail": f"Est. {remaining_today_kwh:.1f} kWh remaining today · Total ~{today_expected_total_kwh:.1f} kWh.",
+        }
+    elif tomorrow_best and tomorrow_best["tier"] == "prime":
+        advisor = {
+            "state": "dc",
+            "badge": "Plan Tomorrow",
+            "headline": f"Today's peak has passed — best window tomorrow is {tomorrow_best['range_label']}",
+            "detail": (
+                f"Tomorrow forecast: ~{tomorrow_expected_kwh:.1f} kWh "
+                f"(peak ~{tomorrow_best['peak_kw']:.1f} kW). Est. {remaining_today_kwh:.1f} kWh left today."
+            ),
+        }
+    else:
+        tmrw_win = tomorrow_best["range_label"] if tomorrow_best else "midday"
+        advisor = {
+            "state": "warn",
+            "badge": "Stagger Loads",
+            "headline": f"Cloudy stretch ahead — target {tmrw_win} tomorrow (~{tomorrow_expected_kwh:.1f} kWh)",
+            "detail": f"Est. {remaining_today_kwh:.1f} kWh left today; stagger high-draw appliances to maximise self-consumption.",
+        }
+
+    # Trim hourly arrays to daylight hours (05:00–19:00) for a clean chart
+    today_chart_hours = [h for h in today_hours if 5 <= h["hour"] <= 19]
+    tomorrow_chart_hours = [h for h in tomorrow_hours if 5 <= h["hour"] <= 19]
+
+    return {
+        "available": True,
+        "updated_at": now_local.strftime("%I:%M %p").lstrip("0"),
+        "calibration": calib,
+        "advisor": advisor,
+        "today": {
+            "date_label": now_local.strftime("%a %d %b").lstrip("0"),
+            "actual_kwh": actual_today_kwh,
+            "remaining_kwh": remaining_today_kwh,
+            "model_full_day_kwh": today_model_total_kwh,
+            "best_window": today_best_rem or today_best_full,
+            **_day_stats(today_hours, today_expected_total_kwh),
+            "hourly": today_chart_hours,
+        },
+        "tomorrow": {
+            "date_label": tomorrow_date.strftime("%a %d %b").lstrip("0"),
+            "best_window": tomorrow_best,
+            **_day_stats(tomorrow_hours, tomorrow_expected_kwh),
+            "hourly": tomorrow_chart_hours,
+        },
+    }
 
 # Serve static frontend files at the root path
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
