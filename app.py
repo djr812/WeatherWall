@@ -156,6 +156,9 @@ CLIMATE_MATRIX_CACHE_FILE = Path("/tmp/weatherwall_climate_matrix_cache.json")
 PRESSURE_TRACKER_CACHE_TTL = int(os.getenv("PRESSURE_TRACKER_CACHE_TTL", "300"))
 PRESSURE_TRACKER_CACHE_FILE = Path("/tmp/weatherwall_pressure_tracker_cache.json")
 
+SOLAR_LEDGER_CACHE_TTL = int(os.getenv("SOLAR_LEDGER_CACHE_TTL", "300"))
+SOLAR_LEDGER_CACHE_FILE = Path("/tmp/weatherwall_solar_ledger_cache.json")
+
 CREEK_CACHE_TTL = int(os.getenv("CREEK_CACHE_TTL", "600"))
 CREEK_CACHE_FILE = Path("/tmp/weatherwall_creek_cache.json")
 CREEK_META_CACHE_TTL = 86400
@@ -5286,6 +5289,304 @@ def get_home_solar_data(
             "temp_c": inv_temp_c,
         },
     }
+
+@app.get("/api/home/solar/ledger", include_in_schema=False)
+def get_home_solar_ledger(
+    response: Response,
+    _user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    now_local = datetime.now(TIMEZONE)
+    now_epoch = time.time()
+    today_date = now_local.date()
+    today_iso = today_date.isoformat()
+
+    if SOLAR_LEDGER_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(SOLAR_LEDGER_CACHE_FILE.read_text(encoding="utf-8"))
+            if (
+                cached.get("date_iso") == today_iso
+                and now_epoch - cached.get("fetched_epoch", 0) < SOLAR_LEDGER_CACHE_TTL
+            ):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    tz_offset_sec = int(now_local.utcoffset().total_seconds())
+    epoch_base_date = datetime(1970, 1, 1).date()
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            # Group 5-minute GoodWe rows into local calendar days (ignoring pre-04:30 stale e_day rollovers)
+            cur.execute(
+                """
+                SELECT FLOOR((dateTime + %s) / 86400) AS day_idx,
+                       MAX(CASE WHEN MOD(dateTime + %s, 86400) >= 16200 THEN e_day_kwh END) AS e_day_kwh,
+                       SUM(CASE WHEN ac_w > 0 THEN ac_w ELSE 0 END) / 12000.0 AS est_kwh,
+                       MAX(ac_w) AS peak_ac_w,
+                       MAX(vgrid_v) AS max_vgrid,
+                       MAX(temp_c) AS max_temp_c,
+                       SUM(CASE WHEN ac_w > 20 THEN 1 ELSE 0 END) AS active_buckets,
+                       COUNT(*) AS samples
+                FROM solar_archive
+                GROUP BY day_idx
+                ORDER BY day_idx ASC
+                """,
+                (tz_offset_sec, tz_offset_sec),
+            )
+            solar_days = cur.fetchall() or []
+
+            if not solar_days:
+                conn.close()
+                return {"available": False}
+
+            lifetime_row = _safe_one(
+                cur, "SELECT MAX(e_total_kwh) AS lifetime_kwh FROM solar_archive"
+            ) or {}
+
+            unit_row = _safe_one(
+                cur, "SELECT usUnits FROM archive ORDER BY dateTime DESC LIMIT 1"
+            )
+            units = unit_row["usUnits"] if unit_row else 16
+
+            first_solar_date = epoch_base_date + timedelta(days=int(solar_days[0]["day_idx"]))
+            wx_since_epoch = int(
+                datetime(
+                    first_solar_date.year,
+                    first_solar_date.month,
+                    first_solar_date.day,
+                    tzinfo=TIMEZONE,
+                ).timestamp()
+            ) - 86400
+
+            cur.execute(
+                """
+                SELECT dateTime, sum
+                FROM archive_day_rain
+                WHERE dateTime >= %s AND sum IS NOT NULL
+                """,
+                (wx_since_epoch,),
+            )
+            rain_rows = cur.fetchall() or []
+
+            cur.execute(
+                """
+                SELECT dateTime, max
+                FROM archive_day_outTemp
+                WHERE dateTime >= %s AND max IS NOT NULL
+                """,
+                (wx_since_epoch,),
+            )
+            temp_rows = cur.fetchall() or []
+
+            rad_rows = []
+            try:
+                cur.execute(
+                    """
+                    SELECT dateTime, max
+                    FROM archive_day_radiation
+                    WHERE dateTime >= %s AND max IS NOT NULL
+                    """,
+                    (wx_since_epoch,),
+                )
+                rad_rows = cur.fetchall() or []
+            except pymysql.MySQLError:
+                rad_rows = []
+
+            lum_rows = []
+            if not rad_rows:
+                try:
+                    cur.execute(
+                        """
+                        SELECT dateTime, max
+                        FROM archive_day_luminosity
+                        WHERE dateTime >= %s AND max IS NOT NULL
+                        """,
+                        (wx_since_epoch,),
+                    )
+                    lum_rows = cur.fetchall() or []
+                except pymysql.MySQLError:
+                    lum_rows = []
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    # Map WeeWX daily weather metrics by local date
+    rain_by_date: dict = {}
+    for r in rain_rows:
+        d = datetime.fromtimestamp(int(r["dateTime"]), tz=TIMEZONE).date()
+        rain_by_date[d] = rain_by_date.get(d, 0.0) + _rain_to_mm_exact(r["sum"], units)
+
+    temp_max_by_date: dict = {}
+    for r in temp_rows:
+        d = datetime.fromtimestamp(int(r["dateTime"]), tz=TIMEZONE).date()
+        t_val = to_metric(r["max"], "temp", units)
+        if t_val is not None:
+            temp_max_by_date[d] = max(temp_max_by_date[d], t_val) if d in temp_max_by_date else t_val
+
+    rad_max_by_date: dict = {}
+    for r in rad_rows:
+        d = datetime.fromtimestamp(int(r["dateTime"]), tz=TIMEZONE).date()
+        val = int(round(float(r["max"])))
+        rad_max_by_date[d] = max(rad_max_by_date[d], val) if d in rad_max_by_date else val
+    for r in lum_rows:
+        d = datetime.fromtimestamp(int(r["dateTime"]), tz=TIMEZONE).date()
+        val = int(round(float(r["max"]) / LUX_TO_WM2))
+        rad_max_by_date[d] = max(rad_max_by_date[d], val) if d in rad_max_by_date else val
+
+    all_days: list[dict] = []
+    by_date: dict = {}
+
+    for row in solar_days:
+        d = epoch_base_date + timedelta(days=int(row["day_idx"]))
+        if d > today_date:
+            continue
+
+        e_day = float(row["e_day_kwh"]) if row["e_day_kwh"] is not None else None
+        est = float(row["est_kwh"]) if row["est_kwh"] is not None else 0.0
+        kwh = e_day if (e_day is not None and e_day > 0) else (est if est > 0 else (e_day or 0.0))
+
+        peak_kw = (
+            round(float(row["peak_ac_w"]) / 1000.0, 2)
+            if row["peak_ac_w"] is not None
+            else None
+        )
+        max_vgrid = (
+            round(float(row["max_vgrid"]), 1)
+            if row["max_vgrid"] is not None
+            else None
+        )
+        max_inv_temp = (
+            round(float(row["max_temp_c"]), 1)
+            if row["max_temp_c"] is not None
+            else None
+        )
+        gen_hours = round((int(row["active_buckets"] or 0) * 5) / 60.0, 1)
+
+        entry = {
+            "date": d.isoformat(),
+            "label": d.strftime("%d %b").lstrip("0"),
+            "dow": d.strftime("%a"),
+            "is_today": d == today_date,
+            "kwh": round(kwh, 1),
+            "peak_kw": peak_kw,
+            "gen_hours": gen_hours,
+            "max_vgrid": max_vgrid,
+            "max_temp_c": max_inv_temp,
+            "rain_mm": round(rain_by_date[d], 1) if d in rain_by_date else None,
+            "peak_rad_wm2": rad_max_by_date.get(d),
+            "out_max_c": temp_max_by_date.get(d),
+        }
+        all_days.append(entry)
+        by_date[d] = entry
+
+    if not all_days:
+        return {"available": False}
+
+    # Summary KPIs
+    yesterday_date = today_date - timedelta(days=1)
+    seven_day_cutoff = today_date - timedelta(days=6)
+
+    today_entry = by_date.get(today_date)
+    yesterday_entry = by_date.get(yesterday_date)
+
+    last_7d_entries = [by_date[d] for d in sorted(by_date) if seven_day_cutoff <= d <= today_date]
+    last_7d_kwh = round(sum(e["kwh"] for e in last_7d_entries), 1)
+    # Exclude partial today from 7d daily average when completed prior days exist
+    completed_7d = [e for e in last_7d_entries if not e["is_today"]]
+    avg_7d_pool = completed_7d if completed_7d else last_7d_entries
+    avg_7d_kwh = round(sum(e["kwh"] for e in avg_7d_pool) / len(avg_7d_pool), 1) if avg_7d_pool else None
+
+    mtd_entries = [
+        by_date[d] for d in sorted(by_date)
+        if d.year == today_date.year and d.month == today_date.month
+    ]
+    mtd_kwh = round(sum(e["kwh"] for e in mtd_entries), 1)
+    mtd_completed = [e for e in mtd_entries if not e["is_today"]]
+    mtd_avg_pool = mtd_completed if mtd_completed else mtd_entries
+    mtd_avg_daily = round(sum(e["kwh"] for e in mtd_avg_pool) / len(mtd_avg_pool), 1) if mtd_avg_pool else None
+
+    ytd_entries = [by_date[d] for d in sorted(by_date) if d.year == today_date.year]
+    ytd_kwh = round(sum(e["kwh"] for e in ytd_entries), 1)
+
+    best_entry = max(all_days, key=lambda e: (e["kwh"], e["date"]))
+
+    # Monthly rollup (newest first)
+    month_groups: dict[tuple[int, int], list[dict]] = {}
+    for d, entry in by_date.items():
+        month_groups.setdefault((d.year, d.month), []).append(entry)
+
+    monthly_out = []
+    for (y, m) in sorted(month_groups.keys(), reverse=True):
+        entries = month_groups[(y, m)]
+        total_kwh = round(sum(e["kwh"] for e in entries), 1)
+        avg_daily = round(total_kwh / len(entries), 1) if entries else 0.0
+        best_m = max(entries, key=lambda e: (e["kwh"], e["date"]))
+        peaks = [e["peak_kw"] for e in entries if e["peak_kw"] is not None]
+        rains = [e["rain_mm"] for e in entries if e["rain_mm"] is not None]
+        expected_days = calendar.monthrange(y, m)[1]
+        is_current = (y == today_date.year and m == today_date.month)
+
+        monthly_out.append({
+            "month_key": f"{y:04d}-{m:02d}",
+            "label": f"{calendar.month_abbr[m]} {y}",
+            "is_current": is_current,
+            "is_partial": is_current or len(entries) < (expected_days - 3),
+            "total_kwh": total_kwh,
+            "avg_daily_kwh": avg_daily,
+            "best_day_kwh": best_m["kwh"],
+            "best_day_label": best_m["label"],
+            "peak_kw": round(max(peaks), 2) if peaks else None,
+            "days_recorded": len(entries),
+            "expected_days": expected_days,
+            "rain_mm": round(sum(rains), 1) if rains else None,
+        })
+
+    lifetime_kwh = (
+        round(float(lifetime_row["lifetime_kwh"]), 1)
+        if lifetime_row.get("lifetime_kwh") is not None
+        else None
+    )
+
+    payload = {
+        "available": True,
+        "date_iso": today_iso,
+        "fetched_epoch": now_epoch,
+        "updated_at": now_local.strftime("%I:%M %p").lstrip("0"),
+        "summary": {
+            "today_kwh": today_entry["kwh"] if today_entry else 0.0,
+            "today_peak_kw": today_entry["peak_kw"] if today_entry else None,
+            "yesterday_kwh": yesterday_entry["kwh"] if yesterday_entry else None,
+            "last_7d_kwh": last_7d_kwh,
+            "last_7d_days": len(last_7d_entries),
+            "avg_7d_kwh": avg_7d_kwh,
+            "mtd_kwh": mtd_kwh,
+            "mtd_days": len(mtd_entries),
+            "mtd_label": now_local.strftime("%b %Y"),
+            "mtd_avg_daily_kwh": mtd_avg_daily,
+            "ytd_kwh": ytd_kwh,
+            "ytd_label": now_local.strftime("%Y"),
+            "lifetime_kwh": lifetime_kwh,
+            "days_recorded": len(all_days),
+            "first_date_label": all_days[0]["label"] + " " + all_days[0]["date"][:4],
+            "best_day": {
+                "date": best_entry["date"],
+                "label": best_entry["label"],
+                "kwh": best_entry["kwh"],
+                "peak_kw": best_entry["peak_kw"],
+            },
+        },
+        "daily": all_days[-30:],
+        "monthly": monthly_out,
+    }
+
+    try:
+        SOLAR_LEDGER_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
 
 # Serve static frontend files at the root path
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
