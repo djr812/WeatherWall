@@ -5109,6 +5109,180 @@ def _eval_solar_status(
         "detail": "No active solar generation",
     }
 
+def _analyze_solar_diagnostics(
+    all_buckets: list[int],
+    solar_by_bucket: dict[int, dict],
+    rad_by_bucket: dict[int, int],
+    out_temp_by_bucket: dict[int, float],
+    cap_kw: float,
+    window: str,
+) -> tuple[dict[int, str | None], dict[int, float | None], dict]:
+    """Classify 5-minute solar buckets for curtailment, clipping, and thermal derating."""
+    clip_thresh_kw = round(cap_kw * 0.97, 2) if cap_kw >= 2.0 else None
+
+    marker_by_bucket: dict[int, str | None] = {}
+    panel_est_by_bucket: dict[int, float | None] = {}
+
+    clip_mins = 0
+    curtail_mins = 0
+    thermal_mins = 0
+    peak_panel_c = None
+    max_thermal_loss_pct = 0.0
+
+    raw_windows: list[dict] = []
+    cur_win: dict | None = None
+
+    for b in all_buckets:
+        s_row = solar_by_bucket.get(b)
+        rad = rad_by_bucket.get(b)
+        out_t = out_temp_by_bucket.get(b)
+
+        panel_est = None
+        if out_t is not None:
+            if rad is not None and rad >= 50:
+                panel_est = round(out_t + 0.031 * rad, 1)
+            else:
+                panel_est = round(out_t, 1)
+        panel_est_by_bucket[b] = panel_est
+
+        ac_w = s_row.get("ac_w") if s_row else None
+        ac_kw = float(ac_w) / 1000.0 if ac_w is not None else None
+        vgrid = float(s_row["vgrid_v"]) if (s_row and s_row.get("vgrid_v") is not None) else None
+        inv_t = float(s_row["temp_c"]) if (s_row and s_row.get("temp_c") is not None) else None
+        air_t = float(s_row["temp_air_c"]) if (s_row and s_row.get("temp_air_c") is not None) else None
+
+        if panel_est is not None and rad is not None and rad >= 200:
+            if peak_panel_c is None or panel_est > peak_panel_c:
+                peak_panel_c = panel_est
+            loss_pct = max(0.0, (panel_est - 25.0) * 0.38)
+            if loss_pct > max_thermal_loss_pct:
+                max_thermal_loss_pct = loss_pct
+
+        is_curtail = (
+            vgrid is not None
+            and vgrid >= 253.0
+            and ((rad is not None and rad >= 200) or (ac_w is not None and ac_w >= 100))
+        )
+        is_clip = (
+            clip_thresh_kw is not None
+            and ac_kw is not None
+            and ac_kw >= clip_thresh_kw
+            and (rad is None or rad >= 550)
+        )
+        is_thermal = (
+            not is_curtail
+            and not is_clip
+            and ac_w is not None
+            and ac_w >= 500
+            and (
+                (inv_t is not None and inv_t >= 55.0)
+                or (air_t is not None and air_t >= 65.0)
+                or (panel_est is not None and panel_est >= 60.0 and rad is not None and rad >= 600)
+            )
+        )
+
+        marker = None
+        if is_curtail:
+            marker = "curtailment"
+            curtail_mins += 5
+        elif is_clip:
+            marker = "clipping"
+            clip_mins += 5
+        elif is_thermal:
+            marker = "thermal"
+            thermal_mins += 5
+
+        marker_by_bucket[b] = marker
+
+        if marker is not None:
+            # Allow a single 5-min passing cloud gap (<= 600s) before splitting a window
+            if cur_win and cur_win["type"] == marker and (b - cur_win["end_b"]) <= 600:
+                cur_win["end_b"] = b
+                cur_win["count"] += 1
+                if ac_kw is not None:
+                    cur_win["max_kw"] = max(cur_win["max_kw"], ac_kw)
+                if rad is not None:
+                    cur_win["max_rad"] = max(cur_win["max_rad"], rad)
+                if vgrid is not None:
+                    cur_win["max_vgrid"] = max(cur_win["max_vgrid"], vgrid)
+                if panel_est is not None:
+                    cur_win["max_panel"] = max(cur_win["max_panel"], panel_est)
+                if inv_t is not None:
+                    cur_win["max_inv_t"] = max(cur_win["max_inv_t"], inv_t)
+            else:
+                if cur_win:
+                    raw_windows.append(cur_win)
+                cur_win = {
+                    "type": marker,
+                    "start_b": b,
+                    "end_b": b,
+                    "count": 1,
+                    "max_kw": ac_kw or 0.0,
+                    "max_rad": rad or 0,
+                    "max_vgrid": vgrid or 0.0,
+                    "max_panel": panel_est or 0.0,
+                    "max_inv_t": inv_t or 0.0,
+                }
+
+    if cur_win:
+        raw_windows.append(cur_win)
+
+    fmt_str = "%a %I:%M %p" if window == "7d" else "%I:%M %p"
+    label_map = {
+        "clipping": "Inverter Clipping",
+        "curtailment": "Grid Voltage Limit",
+        "thermal": "Thermal Derating",
+    }
+
+    windows_out = []
+    for w in reversed(raw_windows):
+        dur_min = w["count"] * 5
+        if w["type"] != "curtailment" and dur_min < 10:
+            continue
+
+        s_dt = datetime.fromtimestamp(w["start_b"], tz=TIMEZONE)
+        e_dt = datetime.fromtimestamp(w["end_b"] + 300, tz=TIMEZONE)
+        s_lbl = s_dt.strftime(fmt_str).replace(" 0", " ").lstrip("0")
+        e_lbl = e_dt.strftime("%I:%M %p").lstrip("0")
+
+        if w["type"] == "clipping":
+            rad_txt = f" · Peak {w['max_rad']} W/m²" if w["max_rad"] > 0 else ""
+            detail = f"Pinned at {w['max_kw']:.2f} kW{rad_txt}"
+        elif w["type"] == "curtailment":
+            detail = f"Peak grid {w['max_vgrid']:.1f} V (≥ 253 V)"
+        else:
+            parts = []
+            if w["max_panel"] > 0:
+                loss = max(0.0, (w["max_panel"] - 25.0) * 0.38)
+                parts.append(f"Est. panel {w['max_panel']:.0f}°C (−{loss:.0f}%)")
+            if w["max_inv_t"] >= 55.0:
+                parts.append(f"Inverter {w['max_inv_t']:.1f}°C")
+            detail = " · ".join(parts) or "Elevated thermal load"
+
+        windows_out.append({
+            "type": w["type"],
+            "label": label_map[w["type"]],
+            "start_label": s_lbl,
+            "end_label": e_lbl,
+            "range_label": f"{s_lbl} – {e_lbl}",
+            "duration_min": dur_min,
+            "detail": detail,
+        })
+        if len(windows_out) >= 6:
+            break
+
+    diagnostics = {
+        "cap_kw": round(cap_kw, 2),
+        "clipping_threshold_kw": clip_thresh_kw,
+        "clipping_mins": clip_mins,
+        "curtailment_mins": curtail_mins,
+        "thermal_mins": thermal_mins,
+        "peak_panel_est_c": round(peak_panel_c, 1) if peak_panel_c is not None else None,
+        "max_thermal_loss_pct": round(max_thermal_loss_pct, 1) if peak_panel_c is not None else None,
+        "windows": windows_out,
+    }
+    return marker_by_bucket, panel_est_by_bucket, diagnostics
+
 
 @app.get("/api/home/solar", include_in_schema=False)
 def get_home_solar_data(
@@ -5121,6 +5295,7 @@ def get_home_solar_data(
     midnight_epoch = int(
         now_local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     )
+    cap_since_epoch = int((now_local - timedelta(days=30)).timestamp())
 
     if window == "7d":
         since_epoch = int((now_local - timedelta(days=7)).timestamp())
@@ -5159,6 +5334,12 @@ def get_home_solar_data(
                 (midnight_epoch,),
             ) or {}
 
+            cap_row = _safe_one(
+                cur,
+                "SELECT MAX(ac_w) AS max_ac_30d FROM solar_archive WHERE dateTime >= %s",
+                (cap_since_epoch,),
+            ) or {}
+
             cur.execute(
                 """
                 SELECT dateTime, ppv1_w, ppv2_w, ppv_w, ac_w,
@@ -5173,7 +5354,7 @@ def get_home_solar_data(
 
             cur.execute(
                 """
-                SELECT dateTime, radiation, luminosity
+                SELECT dateTime, usUnits, outTemp, radiation, luminosity
                 FROM archive
                 WHERE dateTime >= %s
                 ORDER BY dateTime ASC
@@ -5192,17 +5373,36 @@ def get_home_solar_data(
         solar_by_bucket[b] = r
 
     rad_by_bucket = {}
+    out_temp_by_bucket = {}
     for r in wx_rows:
-        val = _calc_solar_wm2(r.get("radiation"), r.get("luminosity"))
-        if val is not None:
-            b = (int(r["dateTime"]) // 300) * 300
-            rad_by_bucket[b] = val
+        b = (int(r["dateTime"]) // 300) * 300
+        rad_val = _calc_solar_wm2(r.get("radiation"), r.get("luminosity"))
+        if rad_val is not None:
+            rad_by_bucket[b] = rad_val
+        if r.get("outTemp") is not None:
+            t_c = to_metric(r["outTemp"], "temp", r["usUnits"])
+            if t_c is not None:
+                out_temp_by_bucket[b] = float(t_c)
+
+    observed_30d_kw = (
+        float(cap_row["max_ac_30d"]) / 1000.0
+        if cap_row.get("max_ac_30d") is not None
+        else 0.0
+    )
+    cap_kw = (
+        SOLAR_INVERTER_MAX_KW
+        if SOLAR_INVERTER_MAX_KW > 0
+        else (round(observed_30d_kw, 2) if observed_30d_kw >= 0.5 else 5.0)
+    )
 
     all_buckets = sorted(set(solar_by_bucket.keys()) | set(rad_by_bucket.keys()))
-    step = max(1, len(all_buckets) // max_points)
+    marker_by_bucket, panel_est_by_bucket, diagnostics = _analyze_solar_diagnostics(
+        all_buckets, solar_by_bucket, rad_by_bucket, out_temp_by_bucket, cap_kw, window
+    )
 
-    labels, ac_kw, s1_kw, s2_kw, rad_wm2, vgrid_v, inv_temp_c = (
-        [], [], [], [], [], [], []
+    step = max(1, len(all_buckets) // max_points)
+    labels, ac_kw, s1_kw, s2_kw, rad_wm2, vgrid_v, inv_temp_c, out_temp_c, panel_est_c, markers = (
+        [], [], [], [], [], [], [], [], [], []
     )
 
     for i in range(0, len(all_buckets), step):
@@ -5216,14 +5416,28 @@ def get_home_solar_data(
         vg_vals = [float(solar_by_bucket[t]["vgrid_v"]) for t in grp if t in solar_by_bucket and solar_by_bucket[t]["vgrid_v"] is not None]
         tp_vals = [float(solar_by_bucket[t]["temp_c"]) for t in grp if t in solar_by_bucket and solar_by_bucket[t]["temp_c"] is not None]
         rd_vals = [rad_by_bucket[t] for t in grp if t in rad_by_bucket]
+        ot_vals = [out_temp_by_bucket[t] for t in grp if t in out_temp_by_bucket]
+        pe_vals = [panel_est_by_bucket[t] for t in grp if panel_est_by_bucket.get(t) is not None]
+
+        grp_markers = {marker_by_bucket.get(t) for t in grp}
+        if "curtailment" in grp_markers:
+            grp_marker = "curtailment"
+        elif "clipping" in grp_markers:
+            grp_marker = "clipping"
+        elif "thermal" in grp_markers:
+            grp_marker = "thermal"
+        else:
+            grp_marker = None
 
         ac_kw.append(round(sum(ac_vals) / len(ac_vals), 2) if ac_vals else None)
         s1_kw.append(round(sum(s1_vals) / len(s1_vals), 2) if s1_vals else None)
         s2_kw.append(round(sum(s2_vals) / len(s2_vals), 2) if s2_vals else None)
-        # Preserve peak voltage within downsampled 7d buckets so spikes stay visible
         vgrid_v.append(round(max(vg_vals), 1) if vg_vals else None)
         inv_temp_c.append(round(sum(tp_vals) / len(tp_vals), 1) if tp_vals else None)
         rad_wm2.append(int(round(sum(rd_vals) / len(rd_vals))) if rd_vals else None)
+        out_temp_c.append(round(sum(ot_vals) / len(ot_vals), 1) if ot_vals else None)
+        panel_est_c.append(round(max(pe_vals), 1) if pe_vals else None)
+        markers.append(grp_marker)
 
     latest_dt = datetime.fromtimestamp(int(latest["dateTime"]), tz=TIMEZONE)
     age_min = max(0, int(round((now_local - latest_dt).total_seconds() / 60)))
@@ -5231,6 +5445,17 @@ def get_home_solar_data(
     latest_rad = rad_by_bucket.get(latest_bucket)
     if latest_rad is None and rad_by_bucket:
         latest_rad = rad_by_bucket[max(rad_by_bucket.keys())]
+
+    latest_out_temp = out_temp_by_bucket.get(latest_bucket)
+    if latest_out_temp is None and out_temp_by_bucket:
+        latest_out_temp = out_temp_by_bucket[max(out_temp_by_bucket.keys())]
+
+    latest_panel_est = panel_est_by_bucket.get(latest_bucket)
+    latest_thermal_loss = (
+        round(max(0.0, (latest_panel_est - 25.0) * 0.38), 1)
+        if (latest_panel_est is not None and latest_rad is not None and latest_rad >= 150)
+        else None
+    )
 
     max_vgrid_today = (
         round(float(today_stats["max_vgrid"]), 1)
@@ -5251,7 +5476,6 @@ def get_home_solar_data(
     ac_w_now = latest.get("ac_w")
     yield_ratio = None
     if ac_w_now is not None and latest_rad is not None and latest_rad >= 150:
-        # kW generated per 100 W/m² of measured solar radiation
         yield_ratio = round((ac_w_now / 1000.0) / (latest_rad / 100.0), 2)
 
     status_info = _eval_solar_status(latest, age_min, latest_rad, max_vgrid_today)
@@ -5262,6 +5486,7 @@ def get_home_solar_data(
         "updated_at": latest_dt.strftime("%I:%M %p").lstrip("0"),
         "age_minutes": age_min,
         "status": status_info,
+        "diagnostics": diagnostics,
         "current": {
             "ac_kw": round(ac_w_now / 1000.0, 2) if ac_w_now is not None else None,
             "ac_w": ac_w_now,
@@ -5275,11 +5500,15 @@ def get_home_solar_data(
             "e_day_kwh": e_day_kwh,
             "e_total_kwh": round(float(latest["e_total_kwh"]), 1) if latest.get("e_total_kwh") is not None else None,
             "peak_ac_kw": peak_ac_kw,
+            "cap_kw": round(cap_kw, 2),
             "vgrid_v": round(float(latest["vgrid_v"]), 1) if latest.get("vgrid_v") is not None else None,
             "max_vgrid_today": max_vgrid_today,
             "fgrid_hz": round(float(latest["fgrid_hz"]), 2) if latest.get("fgrid_hz") is not None else None,
             "temp_c": round(float(latest["temp_c"]), 1) if latest.get("temp_c") is not None else None,
             "temp_air_c": round(float(latest["temp_air_c"]), 1) if latest.get("temp_air_c") is not None else None,
+            "out_temp_c": latest_out_temp,
+            "panel_est_c": latest_panel_est,
+            "thermal_loss_pct": latest_thermal_loss,
             "rad_wm2": latest_rad,
             "yield_per_100wm2": yield_ratio,
         },
@@ -5291,6 +5520,9 @@ def get_home_solar_data(
             "rad_wm2": rad_wm2,
             "vgrid_v": vgrid_v,
             "temp_c": inv_temp_c,
+            "out_temp_c": out_temp_c,
+            "panel_est_c": panel_est_c,
+            "markers": markers,
         },
     }
 

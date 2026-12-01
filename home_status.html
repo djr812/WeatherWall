@@ -602,6 +602,116 @@
       .solar-adv-calib { width: 100%; white-space: normal; }
       .forecast-chart-wrap { height: 215px; }
     }
+
+    /* Solar Clipping, Voltage Curtailment & Thermal Derating Diagnostics */
+    .solar-diag-wrap {
+      margin-top: 0.9rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--card-border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+
+    .solar-diag-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .diag-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      padding: 0.28rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--card-border);
+      white-space: nowrap;
+    }
+
+    .diag-chip strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .diag-swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    }
+
+    .diag-chip.is-clipping {
+      color: #e9d5ff;
+      background: rgba(168, 85, 247, 0.16);
+      border-color: rgba(192, 132, 252, 0.42);
+    }
+
+    .diag-chip.is-thermal {
+      color: #fed7aa;
+      background: rgba(249, 115, 22, 0.16);
+      border-color: rgba(251, 146, 60, 0.42);
+    }
+
+    .diag-chip.is-curtailment {
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(248, 113, 113, 0.48);
+    }
+
+    .solar-diag-windows {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 0.5rem;
+    }
+
+    .solar-diag-windows[hidden] {
+      display: none;
+    }
+
+    .diag-win-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+      padding: 0.55rem 0.72rem;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.58);
+      border: 1px solid var(--card-border);
+      border-left: 3px solid var(--muted);
+      font-size: 0.76rem;
+    }
+
+    .diag-win-item.type-clipping    { border-left-color: #c084fc; }
+    .diag-win-item.type-thermal     { border-left-color: #fb923c; }
+    .diag-win-item.type-curtailment { border-left-color: #f87171; }
+
+    .diag-win-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .diag-win-head strong {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .diag-win-time {
+      color: var(--muted);
+      font-size: 0.72rem;
+      white-space: nowrap;
+    }
+
+    .diag-win-detail {
+      color: var(--muted);
+      line-height: 1.3;
+    }
   </style>
 </head>
 <body>
@@ -755,6 +865,24 @@
 
       <div class="solar-chart-wrap">
         <canvas id="solar-chart"></canvas>
+      </div>
+
+      <div class="solar-diag-wrap" id="solar-diag-wrap" hidden>
+        <div class="solar-diag-pills">
+          <span class="diag-chip" id="diag-pill-clip">
+            <span class="diag-swatch" style="background:#c084fc"></span>
+            Clipping: <strong id="diag-clip-val">--</strong>
+          </span>
+          <span class="diag-chip" id="diag-pill-thermal">
+            <span class="diag-swatch" style="background:#fb923c"></span>
+            Thermal Derating: <strong id="diag-thermal-val">--</strong>
+          </span>
+          <span class="diag-chip" id="diag-pill-curtail">
+            <span class="diag-swatch" style="background:#f87171"></span>
+            Grid Limit (&ge;253V): <strong id="diag-curtail-val">--</strong>
+          </span>
+        </div>
+        <div class="solar-diag-windows" id="solar-diag-windows" hidden></div>
       </div>
     </section>
 
@@ -1145,9 +1273,166 @@
       }
     }
 
+    function fmtDiagMins(mins) {
+      const m = Math.max(0, Math.round(Number(mins) || 0));
+      if (m === 0) return "None";
+      if (m < 60) return `${m}m`;
+      const hrs = Math.floor(m / 60);
+      const rem = m % 60;
+      return rem === 0 ? `${hrs}h` : `${hrs}h ${rem}m`;
+    }
+
+    const solarDiagnosticsPlugin = {
+      id: "solarDiagnostics",
+      beforeDatasetsDraw(chart, _args, opts) {
+        const markers = Array.isArray(opts?.markers) ? opts.markers : [];
+        const { ctx, chartArea, scales } = chart;
+        const xScale = scales?.x;
+        if (!chartArea || !xScale || !markers.length) return;
+
+        const { left, right, top, bottom } = chartArea;
+        const styles = {
+          curtailment: { fill: "rgba(239, 68, 68, 0.16)", bar: "#f87171" },
+          clipping:    { fill: "rgba(168, 85, 247, 0.16)", bar: "#c084fc" },
+          thermal:     { fill: "rgba(251, 146, 60, 0.10)", bar: "#fb923c" },
+        };
+
+        const n = markers.length;
+        const stepPx =
+          n > 1
+            ? Math.abs(xScale.getPixelForValue(1) - xScale.getPixelForValue(0))
+            : (right - left);
+        const halfStep = Math.max(2, stepPx / 2);
+
+        ctx.save();
+        let i = 0;
+        while (i < n) {
+          const type = markers[i];
+          if (!type || !styles[type]) {
+            i++;
+            continue;
+          }
+          let j = i;
+          while (j + 1 < n && markers[j + 1] === type) j++;
+
+          const x1 = Math.max(left, xScale.getPixelForValue(i) - halfStep);
+          const x2 = Math.min(right, xScale.getPixelForValue(j) + halfStep);
+          const w = Math.max(2, x2 - x1);
+
+          ctx.fillStyle = styles[type].fill;
+          ctx.fillRect(x1, top, w, bottom - top);
+
+          ctx.fillStyle = styles[type].bar;
+          ctx.fillRect(x1, top, w, 3);
+          i = j + 1;
+        }
+        ctx.restore();
+      },
+      afterDatasetsDraw(chart, _args, opts) {
+        const refLine = opts?.refLine;
+        const { ctx, chartArea, scales } = chart;
+        const yScale = scales?.y;
+        if (!refLine || !chartArea || !yScale) return;
+
+        const y = yScale.getPixelForValue(refLine.value);
+        if (!Number.isFinite(y) || y < chartArea.top + 4 || y > chartArea.bottom - 4) return;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = refLine.color;
+        ctx.moveTo(chartArea.left, y);
+        ctx.lineTo(chartArea.right, y);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.font = "600 10.5px system-ui, -apple-system, sans-serif";
+        const padX = 6;
+        const textW = ctx.measureText(refLine.label).width;
+        const boxW = textW + padX * 2;
+        const boxH = 17;
+        const boxX = chartArea.right - boxW - 6;
+        const boxY = y - boxH - 3 >= chartArea.top ? y - boxH - 3 : y + 3;
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+        } else {
+          ctx.rect(boxX, boxY, boxW, boxH);
+        }
+        ctx.fill();
+
+        ctx.fillStyle = refLine.color;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(refLine.label, boxX + padX, boxY + boxH / 2 + 0.5);
+        ctx.restore();
+      },
+    };
+
+    function renderSolarDiagnostics(d) {
+      const wrap = document.getElementById("solar-diag-wrap");
+      const winList = document.getElementById("solar-diag-windows");
+      const diag = d?.diagnostics;
+      if (!wrap || !diag) {
+        if (wrap) wrap.hidden = true;
+        return;
+      }
+
+      const clipMins = Number(diag.clipping_mins || 0);
+      const thermalMins = Number(diag.thermal_mins || 0);
+      const curtailMins = Number(diag.curtailment_mins || 0);
+
+      const clipPill = document.getElementById("diag-pill-clip");
+      const thermalPill = document.getElementById("diag-pill-thermal");
+      const curtailPill = document.getElementById("diag-pill-curtail");
+
+      clipPill.className = `diag-chip${clipMins > 0 ? " is-clipping" : ""}`;
+      document.getElementById("diag-clip-val").textContent =
+        clipMins > 0
+          ? `${fmtDiagMins(clipMins)} (≥ ${Number(diag.clipping_threshold_kw || diag.cap_kw).toFixed(2)} kW)`
+          : "None";
+
+      thermalPill.className = `diag-chip${thermalMins > 0 ? " is-thermal" : ""}`;
+      const peakPanelTxt =
+        diag.peak_panel_est_c !== null && diag.peak_panel_est_c !== undefined
+          ? ` · Peak ~${Number(diag.peak_panel_est_c).toFixed(0)}°C (−${Number(diag.max_thermal_loss_pct || 0).toFixed(0)}%)`
+          : "";
+      document.getElementById("diag-thermal-val").textContent =
+        thermalMins > 0 ? `${fmtDiagMins(thermalMins)}${peakPanelTxt}` : "None";
+
+      curtailPill.className = `diag-chip${curtailMins > 0 ? " is-curtailment" : ""}`;
+      document.getElementById("diag-curtail-val").textContent = fmtDiagMins(curtailMins);
+
+      const windows = Array.isArray(diag.windows) ? diag.windows : [];
+      winList.innerHTML = "";
+      if (windows.length) {
+        windows.forEach((w) => {
+          const item = document.createElement("div");
+          item.className = `diag-win-item type-${w.type}`;
+          item.innerHTML = `
+            <div class="diag-win-head">
+              <strong>${w.label} (${fmtDiagMins(w.duration_min)})</strong>
+              <span class="diag-win-time">${w.range_label}</span>
+            </div>
+            <div class="diag-win-detail">${w.detail}</div>
+          `;
+          winList.appendChild(item);
+        });
+        winList.hidden = false;
+      } else {
+        winList.hidden = true;
+      }
+
+      wrap.hidden = false;
+    }
+
     function renderSolarChart() {
       if (!latestSolarData?.available || !latestSolarData.series || typeof Chart === "undefined") return;
       const s = latestSolarData.series;
+      const diag = latestSolarData.diagnostics || {};
       const canvas = document.getElementById("solar-chart");
       if (!canvas) return;
 
@@ -1160,8 +1445,16 @@
       let yRightTitle = "Solar Radiation (W/m²)";
       let yRightUnit = " W/m²";
       let yRightMin = 0;
+      let refLine = null;
 
       if (activeSolarView === "power") {
+        if (diag.cap_kw) {
+          refLine = {
+            value: Number(diag.cap_kw),
+            label: `Cap ${Number(diag.cap_kw).toFixed(2)} kW`,
+            color: "rgba(192, 132, 252, 0.85)",
+          };
+        }
         datasets = [
           {
             label: "Solar Output (kW)",
@@ -1246,6 +1539,11 @@
         yRightTitle = "Inverter Temp (°C)";
         yRightUnit = " °C";
         yRightMin = undefined;
+        refLine = {
+          value: 253,
+          label: "253 V Limit",
+          color: "rgba(248, 113, 113, 0.85)",
+        };
 
         datasets = [
           {
@@ -1277,8 +1575,15 @@
         ];
       }
 
+      const markerLabels = {
+        clipping: "Inverter Clipping (flat-topped at ceiling)",
+        curtailment: "Grid Voltage Limit (≥ 253 V)",
+        thermal: "Thermal Derating (elevated panel/inverter heat)",
+      };
+
       solarChart = new Chart(canvas, {
         type: "line",
+        plugins: [solarDiagnosticsPlugin],
         data: { labels: s.labels, datasets },
         options: {
           responsive: true,
@@ -1286,6 +1591,10 @@
           animation: false,
           interaction: { mode: "index", intersect: false },
           plugins: {
+            solarDiagnostics: {
+              markers: s.markers || [],
+              refLine,
+            },
             legend: {
               position: "top",
               align: "end",
@@ -1314,14 +1623,28 @@
                   return `${ctx.dataset.label}: ${Number(v).toFixed(digits)}${unit}`;
                 },
                 afterBody: (items) => {
-                  if (activeSolarView !== "power") return "";
-                  const kw = items.find((i) => i.dataset.yAxisID === "y")?.parsed.y;
-                  const rad = items.find((i) => i.dataset.yAxisID === "y1")?.parsed.y;
-                  if (kw != null && rad != null && rad >= 100) {
-                    const eff = kw / (rad / 100);
-                    return `\nYield Factor: ${eff.toFixed(2)} kW per 100 W/m²`;
+                  const idx = items[0]?.dataIndex;
+                  const lines = [];
+                  if (activeSolarView === "power") {
+                    const kw = items.find((i) => i.dataset.yAxisID === "y")?.parsed.y;
+                    const rad = items.find((i) => i.dataset.yAxisID === "y1")?.parsed.y;
+                    if (kw != null && rad != null && rad >= 100) {
+                      lines.push(`Yield Factor: ${(kw / (rad / 100)).toFixed(2)} kW / 100 W/m²`);
+                    }
                   }
-                  return "";
+                  if (idx !== undefined) {
+                    const panelT = s.panel_est_c?.[idx];
+                    const ambT = s.out_temp_c?.[idx];
+                    if (panelT != null) {
+                      const ambStr = ambT != null ? ` (Ambient ${Number(ambT).toFixed(1)}°C)` : "";
+                      lines.push(`Est. Panel Temp: ${Number(panelT).toFixed(1)}°C${ambStr}`);
+                    }
+                    const mk = s.markers?.[idx];
+                    if (mk && markerLabels[mk]) {
+                      lines.push(`Marker: ${markerLabels[mk]}`);
+                    }
+                  }
+                  return lines.length ? `\n${lines.join("\n")}` : "";
                 },
               },
             },
@@ -1404,6 +1727,7 @@
         document.getElementById("solar-temp-sub").textContent =
           `Internal air: ${c.temp_air_c !== null ? `${c.temp_air_c.toFixed(1)}°C` : "--"}`;
 
+        renderSolarDiagnostics(d);
         renderSolarChart();
       } catch (err) {
         document.getElementById("solar-status-detail").textContent = `Solar telemetry error (${err.message})`;
