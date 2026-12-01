@@ -3092,3 +3092,359 @@ button.warning-link-btn {
 .storm-metric-val.rate-intense {
   color: #fca5a5;
 }
+
+/* ==========================================================================
+   Storm & Lightning Proximity Tracker Card
+   ========================================================================== */
+.warning-source-tag.src-lightning {
+  color: #fde047;
+  background: rgba(234, 179, 8, 0.24);
+  border-color: rgba(250, 204, 21, 0.58);
+}
+
+.ltg-trend-pill[hidden],
+.ltg-clear-pill[hidden],
+.ltg-quiet-bar[hidden],
+.ltg-chart-wrap[hidden] {
+  display: none;
+}
+
+.card-lightning {
+  grid-column: span 12;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  scroll-margin-top: 1rem;
+  border-top: 3px solid rgba(148, 163, 184, 0.35);
+  transition: box-shadow 0.4s ease, border-color 0.4s ease, background 0.3s ease;
+}
+
+.card-lightning.is-highlighted {
+  border-color: rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.card-lightning.phase-clearing {
+  border-top-color: #38bdf8;
+}
+
+.card-lightning.phase-distant {
+  border-top-color: #facc15;
+}
+
+.card-lightning.phase-approaching {
+  border-top-color: #fb923c;
+  background: linear-gradient(
+    180deg,
+    rgba(249, 115, 22, 0.11) 0%,
+    var(--surface, rgba(15, 23, 42, 0.72)) 55%
+  );
+}
+
+.card-lightning.phase-overhead {
+  border-top-color: #ef4444;
+  border-color: rgba(248, 113, 113, 0.5);
+  background: linear-gradient(
+    180deg,
+    rgba(220, 38, 38, 0.16) 0%,
+    var(--surface, rgba(15, 23, 42, 0.76)) 55%
+  );
+}
+
+.ltg-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem 0.65rem;
+}
+
+/* Phase, Movement & All-Clear Pills */
+.ltg-phase-pill,
+.ltg-trend-pill,
+.ltg-clear-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.14rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.ltg-phase-pill {
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.ltg-phase-pill.phase-clearing {
+  color: #7dd3fc;
+  background: rgba(14, 165, 233, 0.20);
+  border-color: rgba(56, 189, 248, 0.52);
+}
+
+.ltg-phase-pill.phase-distant {
+  color: #fef08a;
+  background: rgba(234, 179, 8, 0.20);
+  border-color: rgba(250, 204, 21, 0.50);
+}
+
+.ltg-phase-pill.phase-approaching {
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.24);
+  border-color: rgba(251, 146, 60, 0.58);
+}
+
+.ltg-phase-pill.phase-overhead {
+  color: #fecaca;
+  background: rgba(220, 38, 38, 0.34);
+  border-color: rgba(239, 68, 68, 0.78);
+}
+
+.ltg-phase-pill.phase-approaching::before,
+.ltg-phase-pill.phase-overhead::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: ltgPulse 1.5s infinite;
+}
+
+.ltg-trend-pill {
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  background: rgba(148, 163, 184, 0.16);
+  color: #e2e8f0;
+}
+
+.ltg-trend-pill.trend-closing {
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.20);
+  border-color: rgba(251, 146, 60, 0.52);
+}
+
+.ltg-trend-pill.trend-receding {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.44);
+}
+
+.ltg-clear-pill {
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.20);
+  border: 1px solid rgba(56, 189, 248, 0.48);
+}
+
+/* Safety Guidance Strip */
+.ltg-guidance {
+  padding: 0.55rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--surface-border);
+  border-left: 3px solid #64748b;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.card-lightning.phase-clearing .ltg-guidance {
+  border-left-color: #38bdf8;
+}
+
+.card-lightning.phase-distant .ltg-guidance {
+  border-left-color: #facc15;
+}
+
+.card-lightning.phase-approaching .ltg-guidance {
+  border-left-color: #fb923c;
+  color: #ffedd5;
+}
+
+.card-lightning.phase-overhead .ltg-guidance {
+  border-left-color: #ef4444;
+  background: rgba(127, 29, 29, 0.26);
+  color: #fee2e2;
+  font-weight: 500;
+}
+
+/* 4-Tile Metrics Row */
+.ltg-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.ltg-metric {
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.ltg-metric.is-warn {
+  border-color: rgba(250, 204, 21, 0.48);
+  background: linear-gradient(
+    180deg,
+    rgba(234, 179, 8, 0.13) 0%,
+    rgba(15, 23, 42, 0.54) 100%
+  );
+}
+
+.ltg-metric.is-alert {
+  border-color: rgba(248, 113, 113, 0.62);
+  background: linear-gradient(
+    180deg,
+    rgba(220, 38, 38, 0.20) 0%,
+    rgba(15, 23, 42, 0.58) 100%
+  );
+}
+
+.ltg-metric-val {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.ltg-metric.is-warn .ltg-metric-val {
+  color: #fde047;
+}
+
+.ltg-metric.is-alert .ltg-metric-val {
+  color: #fca5a5;
+}
+
+.ltg-metric-sub {
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+/* Calm-Day Compact Status Bar */
+.ltg-quiet-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.62rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(52, 211, 153, 0.26);
+  font-size: 0.82rem;
+  color: #a7f3d0;
+}
+
+.ltg-quiet-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+  flex-shrink: 0;
+}
+
+/* 3-Hour Strike Proximity Timeline */
+.ltg-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--surface-border);
+}
+
+.ltg-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.75rem;
+}
+
+.ltg-sub-label {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.ltg-zone-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.ltg-zone-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.ltg-zone-key::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.ltg-zone-key.zone-overhead::before {
+  background: rgba(239, 68, 68, 0.75);
+}
+
+.ltg-zone-key.zone-near::before {
+  background: rgba(251, 146, 60, 0.75);
+}
+
+.ltg-zone-key.zone-distant::before {
+  background: rgba(250, 204, 21, 0.65);
+}
+
+.ltg-chart-canvas-box {
+  position: relative;
+  width: 100%;
+  height: 220px;
+}
+
+@keyframes ltgPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.75);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(248, 113, 113, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(248, 113, 113, 0);
+  }
+}
+
+@media (max-width: 900px) {
+  .ltg-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .ltg-metrics-grid {
+    gap: 0.55rem;
+  }
+
+  .ltg-metric {
+    padding: 0.58rem 0.68rem;
+  }
+
+  .ltg-metric-val {
+    font-size: 1.06rem;
+  }
+
+  .ltg-chart-canvas-box {
+    height: 195px;
+  }
+}

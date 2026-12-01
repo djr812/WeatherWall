@@ -1916,6 +1916,8 @@ let latestBomWarnings = null;
 let latestFireData = null;
 let latestCreekData = null;
 let latestStormEventData = null;
+let latestLightningData = null;
+let lightningChart = null;
 let latestSmokePm25 = { current: null, max: null };
 
 function scrollToCard(cardId) {
@@ -2132,6 +2134,56 @@ function renderUnifiedWarnings() {
       extLabel: null,
       scrollTarget: "card-rainfall",
       scrollLabel: "View Storm Rain ↓",
+    });
+  }
+
+  // 5. Local Lightning Proximity (Overhead <= 10 km or Approaching <= 15 km)
+  if (latestLightningData?.banner_severity) {
+    activeSources.add("Ferny Grove Station");
+    const isSev = latestLightningData.banner_severity === "severe";
+    const closestKm = latestLightningData.closest_30m_km;
+    const strikes15 = Number(latestLightningData.strikes_15m || 0);
+    const distTxt =
+      closestKm !== null && closestKm !== undefined
+        ? `${Number(closestKm).toFixed(1)} km`
+        : "nearby";
+    const headingPrefix =
+      latestLightningData.phase === "overhead"
+        ? "Lightning Overhead"
+        : "Approaching Lightning";
+
+    const metaParts = [];
+    if (latestLightningData.movement_label) {
+      metaParts.push(latestLightningData.movement_label);
+    }
+    if (
+      latestLightningData.barometer_delta_15m !== null &&
+      latestLightningData.barometer_delta_15m !== undefined &&
+      Number(latestLightningData.barometer_delta_15m) <= -0.6
+    ) {
+      metaParts.push(
+        `15m pressure ${Number(latestLightningData.barometer_delta_15m).toFixed(1)} hPa`
+      );
+    }
+    if (latestLightningData.all_clear_remaining_min > 0 && latestLightningData.all_clear_at) {
+      metaParts.push(`All-Clear at ${latestLightningData.all_clear_at}`);
+    } else if (latestLightningData.guidance) {
+      metaParts.push(latestLightningData.guidance);
+    }
+
+    items.push({
+      sourceKey: "lightning",
+      sourceLabel: isSev ? "Lightning · Overhead" : "Lightning · Near",
+      severity: isSev ? "severe" : "watch",
+      priority: isSev ? 95 : 65,
+      title: `${headingPrefix} — Closest strike ${distTxt} (${strikes15} ${
+        strikes15 === 1 ? "strike" : "strikes"
+      } in 15m)`,
+      meta: metaParts.join(" · "),
+      extHref: null,
+      extLabel: null,
+      scrollTarget: "card-lightning",
+      scrollLabel: "View Lightning ↓",
     });
   }
 
@@ -2996,6 +3048,372 @@ async function fetchFire() {
   }
 }
 
+function setLtgTileLevel(tileId, level) {
+  const tile = document.getElementById(tileId);
+  if (!tile) return;
+  tile.classList.remove("is-warn", "is-alert");
+  if (level === "warn") tile.classList.add("is-warn");
+  else if (level === "alert") tile.classList.add("is-alert");
+}
+
+function renderLightningChart(points, thresholds) {
+  const canvas = document.getElementById("lightning-chart");
+  if (!canvas || typeof Chart === "undefined") return;
+
+  if (lightningChart) {
+    lightningChart.destroy();
+    lightningChart = null;
+  }
+
+  const overheadKm = Number(thresholds?.overhead_km || 10);
+  const nearLimitKm = 20;
+  const maxDist = points.reduce((acc, p) => Math.max(acc, Number(p.dist_km || 0)), 0);
+  const yMax = Math.max(40, Math.ceil((maxDist + 4) / 5) * 5);
+
+  const scatterData = points.map((p) => ({
+    x: -Number(p.age_min || 0),
+    y: Number(p.dist_km || 0),
+    count: Number(p.count || 1),
+    timeLabel: p.time_label || "",
+  }));
+
+  const zoneBandsPlugin = {
+    id: "ltgZoneBands",
+    beforeDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea || !scales?.y) return;
+      const { left, right, top, bottom } = chartArea;
+      const yScale = scales.y;
+
+      const y0 = yScale.getPixelForValue(0);
+      const yOverhead = yScale.getPixelForValue(overheadKm);
+      const yNear = yScale.getPixelForValue(nearLimitKm);
+
+      ctx.save();
+      // 0 - 10 km Overhead zone
+      ctx.fillStyle = "rgba(239, 68, 68, 0.11)";
+      ctx.fillRect(left, yOverhead, right - left, Math.max(0, y0 - yOverhead));
+
+      // 10 - 20 km Near zone
+      ctx.fillStyle = "rgba(249, 115, 22, 0.08)";
+      ctx.fillRect(left, yNear, right - left, Math.max(0, yOverhead - yNear));
+
+      // 20+ km Distant zone
+      ctx.fillStyle = "rgba(250, 204, 21, 0.035)";
+      ctx.fillRect(left, top, right - left, Math.max(0, yNear - top));
+
+      // Dashed threshold dividers at 10 km and 20 km
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1;
+
+      ctx.strokeStyle = "rgba(248, 113, 113, 0.45)";
+      ctx.beginPath();
+      ctx.moveTo(left, yOverhead);
+      ctx.lineTo(right, yOverhead);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(251, 146, 60, 0.35)";
+      ctx.beginPath();
+      ctx.moveTo(left, yNear);
+      ctx.lineTo(right, yNear);
+      ctx.stroke();
+
+      ctx.restore();
+    },
+  };
+
+  lightningChart = new Chart(canvas.getContext("2d"), {
+    type: "scatter",
+    data: {
+      datasets: [
+        {
+          label: "Lightning Strikes",
+          data: scatterData,
+          pointRadius: (ctx) => {
+            const cnt = ctx.raw?.count || 1;
+            return Math.min(13, Math.max(5, 4 + Math.sqrt(cnt) * 2.1));
+          },
+          pointHoverRadius: (ctx) => {
+            const cnt = ctx.raw?.count || 1;
+            return Math.min(15, Math.max(7, 6 + Math.sqrt(cnt) * 2.1));
+          },
+          pointBackgroundColor: (ctx) => {
+            const d = ctx.raw?.y ?? 40;
+            if (d <= overheadKm) return "rgba(248, 113, 113, 0.85)";
+            if (d <= nearLimitKm) return "rgba(251, 146, 60, 0.85)";
+            return "rgba(250, 204, 21, 0.82)";
+          },
+          pointBorderColor: (ctx) => {
+            const d = ctx.raw?.y ?? 40;
+            if (d <= overheadKm) return "#fecaca";
+            if (d <= nearLimitKm) return "#ffedd5";
+            return "#fef9c3";
+          },
+          pointBorderWidth: 1.5,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(15, 23, 42, 0.94)",
+          borderColor: "rgba(148, 163, 184, 0.35)",
+          borderWidth: 1,
+          titleColor: "#f8fafc",
+          bodyColor: "#cbd5e1",
+          callbacks: {
+            label(ctx) {
+              const raw = ctx.raw || {};
+              const cnt = raw.count || 1;
+              const noun = cnt === 1 ? "strike" : "strikes";
+              return `${raw.timeLabel} · ${Number(raw.y).toFixed(1)} km (${cnt} ${noun})`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          type: "linear",
+          min: -180,
+          max: 0,
+          ticks: {
+            stepSize: 30,
+            color: "#94a3b8",
+            font: { size: 11 },
+            callback(val) {
+              if (val === 0) return "Now";
+              if (val % 60 === 0) return `${val / 60}h`;
+              return `${val}m`;
+            },
+          },
+          grid: {
+            color: "rgba(148, 163, 184, 0.12)",
+          },
+        },
+        y: {
+          min: 0,
+          max: yMax,
+          ticks: {
+            stepSize: 10,
+            color: "#94a3b8",
+            font: { size: 11 },
+            callback: (val) => `${val} km`,
+          },
+          grid: {
+            color: "rgba(148, 163, 184, 0.12)",
+          },
+        },
+      },
+    },
+    plugins: [zoneBandsPlugin],
+  });
+}
+
+function renderLightning(data) {
+  if (!data) return;
+
+  latestLightningData = data;
+  renderUnifiedWarnings();
+
+  const phase = data.phase || "quiet";
+  const card = document.getElementById("card-lightning");
+  if (card) {
+    card.classList.remove(
+      "phase-quiet",
+      "phase-clearing",
+      "phase-distant",
+      "phase-approaching",
+      "phase-overhead"
+    );
+    card.classList.add(`phase-${phase}`);
+  }
+
+  // Header pills
+  const phasePill = document.getElementById("lightning-phase-pill");
+  if (phasePill) {
+    phasePill.className = `ltg-phase-pill phase-${phase}`;
+    phasePill.textContent = data.phase_label || "Quiet";
+  }
+
+  const trendPill = document.getElementById("lightning-trend-pill");
+  if (trendPill) {
+    if (data.movement_label) {
+      trendPill.className = `ltg-trend-pill trend-${data.movement || "none"}`;
+      trendPill.textContent = data.movement_label;
+      trendPill.hidden = false;
+    } else {
+      trendPill.hidden = true;
+    }
+  }
+
+  const clearPill = document.getElementById("lightning-clear-pill");
+  if (clearPill) {
+    const remMin = Number(data.all_clear_remaining_min || 0);
+    if (remMin > 0) {
+      clearPill.textContent = data.all_clear_at
+        ? `All-Clear in ${remMin}m (${data.all_clear_at})`
+        : `All-Clear in ${remMin}m`;
+      clearPill.hidden = false;
+    } else {
+      clearPill.hidden = true;
+    }
+  }
+
+  setText(
+    "lightning-updated",
+    data.updated_display ? `Checked ${data.updated_display} · WeeWX` : "WeeWX"
+  );
+  setText("lightning-guidance", data.guidance || "");
+
+  // 1. Closest Strike (30m)
+  const overheadKm = Number(data.thresholds?.overhead_km || 10);
+  const nearKm = Number(data.thresholds?.near_km || 25);
+
+  if (data.closest_30m_km !== null && data.closest_30m_km !== undefined) {
+    const cKm = Number(data.closest_30m_km);
+    const cAge = Number(data.closest_30m_age_min ?? 0);
+    setText("ltg-closest-val", `${cKm.toFixed(1)} km`);
+    setText(
+      "ltg-closest-sub",
+      `${cAge <= 1 ? "Just now" : `${cAge}m ago`}${
+        data.closest_30m_time ? ` · ${data.closest_30m_time}` : ""
+      }`
+    );
+    setLtgTileLevel(
+      "ltg-tile-closest",
+      cKm <= overheadKm ? "alert" : cKm <= nearKm ? "warn" : ""
+    );
+  } else {
+    setText("ltg-closest-val", "--");
+    if (data.last_strike_km !== null && data.last_strike_km !== undefined) {
+      setText(
+        "ltg-closest-sub",
+        `Last: ${Number(data.last_strike_km).toFixed(1)} km · ${data.last_strike_time || ""}`
+      );
+    } else {
+      setText("ltg-closest-sub", "No recent strikes");
+    }
+    setLtgTileLevel("ltg-tile-closest", "");
+  }
+
+  // 2. Strike Activity
+  const s15 = Number(data.strikes_15m || 0);
+  const s1h = Number(data.strikes_1h || 0);
+  const sToday = Number(data.strikes_today || 0);
+
+  if (s15 > 0) {
+    setText("ltg-activity-val", `${s15} / 15m`);
+    setText("ltg-activity-sub", `${s1h} in 1h · ${sToday} today`);
+    setLtgTileLevel("ltg-tile-activity", s15 >= 15 ? "alert" : s15 >= 3 ? "warn" : "");
+  } else if (s1h > 0) {
+    setText("ltg-activity-val", `${s1h} / 1h`);
+    setText("ltg-activity-sub", `0 in 15m · ${sToday} today`);
+    setLtgTileLevel("ltg-tile-activity", "warn");
+  } else {
+    setText("ltg-activity-val", "0");
+    setText(
+      "ltg-activity-sub",
+      `Today: ${sToday} ${sToday === 1 ? "strike" : "strikes"}`
+    );
+    setLtgTileLevel("ltg-tile-activity", "");
+  }
+
+  // 3. 15-Min Pressure Delta
+  if (data.barometer_delta_15m !== null && data.barometer_delta_15m !== undefined) {
+    const d15 = Number(data.barometer_delta_15m);
+    const sign = d15 > 0 ? "+" : "";
+    setText("ltg-barom-val", `${sign}${d15.toFixed(1)} hPa`);
+    const hpaTxt =
+      data.barometer_hpa !== null && data.barometer_hpa !== undefined
+        ? ` · ${Number(data.barometer_hpa).toFixed(1)} hPa`
+        : "";
+    setText("ltg-barom-sub", `${data.pressure_cue || "Steady"}${hpaTxt}`);
+    setLtgTileLevel(
+      "ltg-tile-barom",
+      d15 <= -1.5 || data.pressure_cue === "Rapid Drop"
+        ? "alert"
+        : d15 <= -0.6
+        ? "warn"
+        : ""
+    );
+  } else {
+    setText("ltg-barom-val", "--");
+    setText("ltg-barom-sub", "Waiting for pressure history");
+    setLtgTileLevel("ltg-tile-barom", "");
+  }
+
+  // 4. Peak Gust (15m)
+  if (data.peak_gust_15m_kmh !== null && data.peak_gust_15m_kmh !== undefined) {
+    const gust = Number(data.peak_gust_15m_kmh);
+    setText("ltg-gust-val", `${gust.toFixed(1)} km/h`);
+    const tag =
+      gust >= 60 ? "Severe outflow" : gust >= 40 ? "Storm outflow" : "Peak gust";
+    setText(
+      "ltg-gust-sub",
+      data.peak_gust_15m_time ? `${tag} · ${data.peak_gust_15m_time}` : tag
+    );
+    setLtgTileLevel(
+      "ltg-tile-gust",
+      gust >= 60 ? "alert" : gust >= 40 ? "warn" : ""
+    );
+  } else {
+    setText("ltg-gust-val", "--");
+    setText("ltg-gust-sub", "No gust reading");
+    setLtgTileLevel("ltg-tile-gust", "");
+  }
+
+  // Quiet bar vs 3-Hour Proximity Scatter Chart
+  const points = Array.isArray(data.points) ? data.points : [];
+  const quietBar = document.getElementById("lightning-quiet-bar");
+  const chartWrap = document.getElementById("lightning-chart-wrap");
+
+  if (points.length > 0) {
+    if (quietBar) quietBar.hidden = true;
+    if (chartWrap) chartWrap.hidden = false;
+    renderLightningChart(points, data.thresholds);
+  } else {
+    if (chartWrap) chartWrap.hidden = true;
+    if (lightningChart) {
+      lightningChart.destroy();
+      lightningChart = null;
+    }
+    if (quietBar) {
+      const lastNote =
+        data.last_strike_km !== null && data.last_strike_km !== undefined && data.last_strike_time
+          ? ` Last recorded strike: ${Number(data.last_strike_km).toFixed(1)} km (${data.last_strike_time}).`
+          : "";
+      setText(
+        "lightning-quiet-text",
+        `Quiet skies — no lightning strikes detected in the past 3 hours.${lastNote}`
+      );
+      quietBar.hidden = false;
+    }
+  }
+}
+
+async function fetchLightning() {
+  try {
+    const pageParams = new URLSearchParams(window.location.search);
+    const preview = pageParams.get("preview");
+    const url =
+      preview === "lightning" || preview === "all"
+        ? `/api/lightning?preview=${encodeURIComponent(preview)}`
+        : "/api/lightning";
+
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderLightning(data);
+  } catch (err) {
+    console.error("Lightning proximity fetch failed:", err);
+    setText("lightning-updated", "Unavailable");
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   // Attach all UI listeners first so controls are always interactive
   document.getElementById("btn-refresh-cam")?.addEventListener("click", refreshCam);
@@ -3077,6 +3495,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchWarnings();
   fetchRainfall();
   fetchStormEvent();
+  fetchLightning();
   fetchOnThisDay();
   fetchCreek();
   fetchFire();
@@ -3097,4 +3516,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(fetchFire, 10 * 60 * 1000);
   setInterval(fetchSmokePm25, 2 * 60 * 1000);
   setInterval(fetchStormEvent, 60 * 1000);
+  setInterval(fetchLightning, 60 * 1000);
 });

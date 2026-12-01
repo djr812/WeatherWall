@@ -6,9 +6,9 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=49" />
+  <link rel="stylesheet" href="/styles.css?v=50" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=49" defer></script>
+  <script src="/app.js?v=50" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -354,6 +354,71 @@
           referrerpolicy="no-referrer-when-downgrade"
           src="https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h&zoom=9&overlay=radar&product=radar&level=surface&lat=-27.4028&lon=152.9282&marker=true"
         ></iframe>
+      </div>
+    </section>
+
+    <!-- Storm & Lightning Proximity Tracker Card -->
+    <section class="card card-lightning phase-quiet" id="card-lightning">
+      <div class="card-header-row">
+        <div class="card-label">Storm &amp; Lightning Proximity — Ferny Grove</div>
+        <div class="ltg-header-meta">
+          <span class="ltg-phase-pill phase-quiet" id="lightning-phase-pill">Quiet</span>
+          <span class="ltg-trend-pill" id="lightning-trend-pill" hidden>--</span>
+          <span class="ltg-clear-pill" id="lightning-clear-pill" hidden>--</span>
+          <span class="muted small" id="lightning-updated">Loading WeeWX telemetry...</span>
+        </div>
+      </div>
+
+      <div class="ltg-guidance" id="lightning-guidance">
+        Checking local lightning, barometric pressure, and wind gust sensors...
+      </div>
+
+      <div class="ltg-metrics-grid">
+        <div class="ltg-metric" id="ltg-tile-closest">
+          <div class="record-label">Closest Strike (30m)</div>
+          <div class="ltg-metric-val" id="ltg-closest-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-closest-sub">--</div>
+        </div>
+
+        <div class="ltg-metric" id="ltg-tile-activity">
+          <div class="record-label">Strike Activity</div>
+          <div class="ltg-metric-val" id="ltg-activity-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-activity-sub">--</div>
+        </div>
+
+        <div class="ltg-metric" id="ltg-tile-barom">
+          <div class="record-label">15-Min Pressure</div>
+          <div class="ltg-metric-val" id="ltg-barom-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-barom-sub">--</div>
+        </div>
+
+        <div class="ltg-metric" id="ltg-tile-gust">
+          <div class="record-label">Peak Gust (15m)</div>
+          <div class="ltg-metric-val" id="ltg-gust-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-gust-sub">--</div>
+        </div>
+      </div>
+
+      <div class="ltg-quiet-bar" id="lightning-quiet-bar">
+        <span class="ltg-quiet-dot" aria-hidden="true"></span>
+        <span id="lightning-quiet-text">Quiet skies — no lightning strikes detected in the past 3 hours.</span>
+      </div>
+
+      <div class="ltg-chart-wrap" id="lightning-chart-wrap" hidden>
+        <div class="ltg-chart-head">
+          <span class="ltg-sub-label">3-Hour Strike Proximity Timeline</span>
+          <div class="ltg-zone-legend" aria-label="Proximity zones">
+            <span class="ltg-zone-key zone-overhead">0–10 km Overhead</span>
+            <span class="ltg-zone-key zone-near">10–20 km Near</span>
+            <span class="ltg-zone-key zone-distant">20–40 km Distant</span>
+          </div>
+        </div>
+        <div class="ltg-chart-canvas-box">
+          <canvas
+            id="lightning-chart"
+            aria-label="3-hour lightning strike distance scatter chart"
+          ></canvas>
+        </div>
       </div>
     </section>
 

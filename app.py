@@ -248,6 +248,14 @@ STORM_EVENT_GAP_HOURS = float(os.getenv("STORM_EVENT_GAP_HOURS", "3.0"))
 STORM_EVENT_LOOKBACK_DAYS = int(os.getenv("STORM_EVENT_LOOKBACK_DAYS", "14"))
 STORM_EVENT_MIN_MM = float(os.getenv("STORM_EVENT_MIN_MM", "0.2"))
 
+LIGHTNING_CACHE_TTL = int(os.getenv("LIGHTNING_CACHE_TTL", "60"))
+LIGHTNING_CACHE_FILE = Path("/tmp/weatherwall_lightning_cache.json")
+LIGHTNING_WINDOW_HOURS = 3
+LIGHTNING_OVERHEAD_KM = float(os.getenv("LIGHTNING_OVERHEAD_KM", "10.0"))
+LIGHTNING_NEAR_KM = float(os.getenv("LIGHTNING_NEAR_KM", "25.0"))
+LIGHTNING_BANNER_KM = float(os.getenv("LIGHTNING_BANNER_KM", "15.0"))
+LIGHTNING_ALL_CLEAR_MIN = int(os.getenv("LIGHTNING_ALL_CLEAR_MIN", "30"))
+
 AFDRS_RATINGS = {
     "no rating": {"code": "none", "label": "No Rating", "action": "No proactive action required", "rank": 0},
     "moderate": {"code": "moderate", "label": "Moderate", "action": "Plan and prepare", "rank": 1},
@@ -3448,6 +3456,409 @@ def get_storm_event(preview: str | None = Query(default=None)):
 
     try:
         STORM_EVENT_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
+
+def _lightning_dist_km(val, units) -> float | None:
+    if val is None:
+        return None
+    v = float(val)
+    if v <= 0:
+        return None
+    if units == 1:      # US Customary: miles -> km
+        return v * 1.609344
+    return v            # METRIC (16) & METRICWX (17): km
+
+
+def _lightning_barom_hpa(val, units) -> float | None:
+    if val is None:
+        return None
+    v = float(val)
+    if units == 1:      # US Customary: inHg -> hPa
+        return v * 33.8638866667
+    return v            # METRIC (16) & METRICWX (17): mbar / hPa
+
+
+def _simple_median(vals: list[float]) -> float:
+    s = sorted(vals)
+    n = len(s)
+    mid = n // 2
+    return s[mid] if n % 2 == 1 else (s[mid - 1] + s[mid]) / 2.0
+
+
+def _build_lightning_preview(now_local: datetime) -> dict:
+    now_epoch = time.time()
+    today_date = now_local.date()
+    # Simulated storm cell approaching Ferny Grove from 34 km down to 7 km
+    sample_bins = [
+        (115, 34.0, 1), (100, 31.0, 2), (85, 27.0, 2), (70, 24.0, 3),
+        (55, 20.0, 4),  (45, 17.0, 5),  (35, 14.0, 7), (25, 12.0, 9),
+        (15, 10.0, 11), (10, 8.0, 14),  (5, 7.0, 16),  (1, 7.0, 12),
+    ]
+    points = []
+    for mins_ago, dist_km, cnt in sample_bins:
+        ts = int(now_epoch - mins_ago * 60)
+        dt = datetime.fromtimestamp(ts, tz=TIMEZONE)
+        points.append({
+            "ts": ts,
+            "age_min": round(float(mins_ago), 1),
+            "time_label": dt.strftime("%I:%M %p").lstrip("0"),
+            "dist_km": dist_km,
+            "count": cnt,
+        })
+
+    clear_dt = now_local + timedelta(minutes=LIGHTNING_ALL_CLEAR_MIN - 1)
+    return {
+        "fetched_epoch": now_epoch,
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "window_hours": LIGHTNING_WINDOW_HOURS,
+        "phase": "overhead",
+        "phase_label": "Overhead (Preview)",
+        "guidance": "Lightning within 10 km — move indoors immediately and stay away from plumbing and wired electronics.",
+        "banner_severity": "severe",
+        "movement": "closing",
+        "movement_label": "Closing −6 km",
+        "strikes_15m": 53,
+        "strikes_1h": 78,
+        "strikes_3h": 86,
+        "strikes_today": 86,
+        "closest_30m_km": 7.0,
+        "closest_30m_age_min": 1,
+        "closest_30m_time": _fmt_storm_ts(now_local - timedelta(minutes=1), today_date),
+        "last_strike_km": 7.0,
+        "last_strike_time": _fmt_storm_ts(now_local - timedelta(minutes=1), today_date),
+        "last_strike_age_min": 1,
+        "all_clear_remaining_min": LIGHTNING_ALL_CLEAR_MIN - 1,
+        "all_clear_at": clear_dt.strftime("%I:%M %p").lstrip("0"),
+        "barometer_hpa": 1006.4,
+        "barometer_delta_15m": -1.6,
+        "barometer_delta_1h": -3.1,
+        "pressure_cue": "Rapid Drop",
+        "peak_gust_15m_kmh": 54.8,
+        "peak_gust_15m_time": _fmt_storm_ts(now_local - timedelta(minutes=4), today_date),
+        "rain_rate_now_mm_hr": 42.4,
+        "thresholds": {
+            "overhead_km": LIGHTNING_OVERHEAD_KM,
+            "near_km": LIGHTNING_NEAR_KM,
+            "banner_km": LIGHTNING_BANNER_KM,
+            "all_clear_min": LIGHTNING_ALL_CLEAR_MIN,
+        },
+        "points": points,
+    }
+
+
+@app.get("/api/lightning")
+def get_lightning_proximity(preview: str | None = Query(default=None)):
+    now_local = datetime.now(TIMEZONE)
+    if preview in ("lightning", "all"):
+        return _build_lightning_preview(now_local)
+
+    now_epoch = time.time()
+    today_date = now_local.date()
+
+    if LIGHTNING_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(LIGHTNING_CACHE_FILE.read_text(encoding="utf-8"))
+            if now_epoch - cached.get("fetched_epoch", 0) < LIGHTNING_CACHE_TTL:
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    window_cutoff = int(now_epoch - LIGHTNING_WINDOW_HOURS * 3600)
+    query_cutoff = window_cutoff - 900  # Extra 15-min buffer for baseline pressure delta
+    midnight_epoch = int(
+        now_local.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    )
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT dateTime, usUnits,
+                       {LIGHTNING_COUNT_COL} AS cnt,
+                       {LIGHTNING_DIST_COL} AS dist,
+                       barometer, windGust, rainRate
+                FROM archive
+                WHERE dateTime >= %s
+                ORDER BY dateTime ASC
+                """,
+                (query_cutoff,),
+            )
+            recent_rows = cur.fetchall() or []
+
+            today_row = _safe_one(
+                cur,
+                f"""
+                SELECT SUM(COALESCE({LIGHTNING_COUNT_COL}, 0)) AS strikes_today
+                FROM archive
+                WHERE dateTime >= %s
+                """,
+                (midnight_epoch,),
+            )
+
+            last_row = _safe_one(
+                cur,
+                f"""
+                SELECT dateTime, usUnits,
+                       {LIGHTNING_COUNT_COL} AS cnt,
+                       {LIGHTNING_DIST_COL} AS dist
+                FROM archive
+                WHERE {LIGHTNING_COUNT_COL} IS NOT NULL AND {LIGHTNING_COUNT_COL} > 0
+                ORDER BY dateTime DESC
+                LIMIT 1
+                """,
+            )
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    points: list[dict] = []
+    strikes_15m = 0
+    strikes_1h = 0
+    strikes_3h = 0
+
+    closest_30m_km: float | None = None
+    closest_30m_ts: int | None = None
+    closest_15m_km: float | None = None
+    last_close_ts: int | None = None
+
+    dists_0_15: list[float] = []
+    dists_15_45: list[float] = []
+
+    barom_series: list[tuple[int, float]] = []
+    peak_gust_15m: float | None = None
+    peak_gust_15m_ts: int | None = None
+    rain_rate_now = 0.0
+
+    for row in recent_rows:
+        ts = int(row["dateTime"])
+        u = row["usUnits"]
+        age_sec = max(0.0, now_epoch - ts)
+
+        b_hpa = _lightning_barom_hpa(row.get("barometer"), u)
+        if b_hpa is not None:
+            barom_series.append((ts, b_hpa))
+
+        if age_sec <= 960:  # 15-min window (+1 min archive tolerance)
+            g_kmh = _storm_wind_kmh(row.get("windGust"), u)
+            if g_kmh is not None and (peak_gust_15m is None or g_kmh > peak_gust_15m):
+                peak_gust_15m = g_kmh
+                peak_gust_15m_ts = ts
+            rain_rate_now = _storm_rain_mm(row.get("rainRate"), u)
+
+        if ts < window_cutoff:
+            continue
+
+        cnt_raw = row.get("cnt")
+        cnt = int(round(float(cnt_raw))) if cnt_raw is not None else 0
+        if cnt <= 0:
+            continue
+
+        d_km = _lightning_dist_km(row.get("dist"), u)
+        strikes_3h += cnt
+        if age_sec <= 3600:
+            strikes_1h += cnt
+        if age_sec <= 960:
+            strikes_15m += cnt
+
+        if d_km is not None:
+            dt = datetime.fromtimestamp(ts, tz=TIMEZONE)
+            points.append({
+                "ts": ts,
+                "age_min": round(age_sec / 60.0, 1),
+                "time_label": dt.strftime("%I:%M %p").lstrip("0"),
+                "dist_km": round(d_km, 1),
+                "count": cnt,
+            })
+            if age_sec <= 1860:  # 30-min window
+                if closest_30m_km is None or d_km < closest_30m_km:
+                    closest_30m_km = d_km
+                    closest_30m_ts = ts
+            if age_sec <= 960:
+                if closest_15m_km is None or d_km < closest_15m_km:
+                    closest_15m_km = d_km
+                dists_0_15.append(d_km)
+            elif age_sec <= 2760:
+                dists_15_45.append(d_km)
+
+            if d_km <= LIGHTNING_BANNER_KM and age_sec <= 3600:
+                last_close_ts = ts
+
+    # Barometer deltas (15-min and 1-hr)
+    barometer_hpa = None
+    barometer_delta_15m = None
+    barometer_delta_1h = None
+    pressure_cue = "Steady"
+
+    if barom_series:
+        latest_ts, latest_b = barom_series[-1]
+        barometer_hpa = round(latest_b, 1)
+
+        prev_15 = [b for ts, b in barom_series if (latest_ts - ts) >= 840]
+        if not prev_15:
+            prev_15 = [b for ts, b in barom_series if (latest_ts - ts) >= 540]
+        if prev_15:
+            barometer_delta_15m = round(latest_b - prev_15[-1], 2)
+
+        prev_1h = [b for ts, b in barom_series if (latest_ts - ts) >= 3300]
+        if not prev_1h:
+            prev_1h = [b for ts, b in barom_series if (latest_ts - ts) >= 2400]
+        if prev_1h:
+            barometer_delta_1h = round(latest_b - prev_1h[-1], 2)
+
+        if (
+            (barometer_delta_15m is not None and barometer_delta_15m <= -1.0)
+            or (barometer_delta_1h is not None and barometer_delta_1h <= -2.0)
+        ):
+            pressure_cue = "Rapid Drop"
+        elif barometer_delta_15m is not None and barometer_delta_15m <= -0.4:
+            pressure_cue = "Falling"
+        elif barometer_delta_15m is not None and barometer_delta_15m >= 0.4:
+            pressure_cue = "Rising"
+
+    # Cell movement trend (median strike distance change)
+    movement = "none"
+    movement_label = ""
+    if dists_0_15 and dists_15_45:
+        delta_km = _simple_median(dists_0_15) - _simple_median(dists_15_45)
+        if delta_km <= -2.0:
+            movement = "closing"
+            movement_label = f"Closing {delta_km:+.0f} km"
+        elif delta_km >= 2.0:
+            movement = "receding"
+            movement_label = f"Receding {delta_km:+.0f} km"
+        else:
+            movement = "stationary"
+            movement_label = "Stationary"
+
+    # Most recent strike on record
+    last_strike_km = None
+    last_strike_time = None
+    last_strike_age_min = None
+    if last_row:
+        last_ts = int(last_row["dateTime"])
+        last_strike_km = _lightning_dist_km(last_row.get("dist"), last_row["usUnits"])
+        if last_strike_km is not None:
+            last_strike_km = round(last_strike_km, 1)
+        last_dt = datetime.fromtimestamp(last_ts, tz=TIMEZONE)
+        last_strike_time = _fmt_storm_ts(last_dt, today_date)
+        last_strike_age_min = max(0, int((now_epoch - last_ts) // 60))
+
+    # 30-minute All-Clear safety countdown (after last strike <= 15 km)
+    all_clear_remaining_min = 0
+    all_clear_at = None
+    if last_close_ts is not None:
+        elapsed_min = int((now_epoch - last_close_ts) // 60)
+        rem = LIGHTNING_ALL_CLEAR_MIN - elapsed_min
+        if rem > 0:
+            all_clear_remaining_min = rem
+            clear_dt = datetime.fromtimestamp(
+                last_close_ts + LIGHTNING_ALL_CLEAR_MIN * 60, tz=TIMEZONE
+            )
+            all_clear_at = clear_dt.strftime("%I:%M %p").lstrip("0")
+
+    # Classify local storm phase
+    has_squall_signal = (
+        (barometer_delta_15m is not None and barometer_delta_15m <= -1.0)
+        or (peak_gust_15m is not None and peak_gust_15m >= 40.0)
+    )
+    if closest_15m_km is not None and closest_15m_km <= LIGHTNING_OVERHEAD_KM:
+        phase = "overhead"
+        phase_label = "Overhead"
+        guidance = "Lightning within 10 km — move indoors immediately and stay away from plumbing and wired electronics."
+    elif (
+        closest_30m_km is not None
+        and closest_30m_km <= LIGHTNING_NEAR_KM
+        and (
+            movement == "closing"
+            or closest_30m_km <= LIGHTNING_BANNER_KM
+            or has_squall_signal
+        )
+        and (strikes_15m > 0 or movement != "receding")
+    ):
+        phase = "approaching"
+        phase_label = "Approaching"
+        guidance = "Storm cell approaching Ferny Grove — secure outdoor items and prepare to head inside."
+    elif closest_30m_km is not None and strikes_15m > 0:
+        phase = "distant"
+        phase_label = "Distant"
+        guidance = "Distant lightning detected — monitor radar and barometric trend for approaching cells."
+    elif strikes_1h > 0:
+        phase = "clearing"
+        phase_label = "Clearing"
+        guidance = "Lightning activity easing — wait 30 minutes after the last close strike before resuming outdoor activity."
+    else:
+        phase = "quiet"
+        phase_label = "Quiet"
+        guidance = "No lightning detected near Ferny Grove in the past hour."
+
+    banner_severity = None
+    if phase == "overhead":
+        banner_severity = "severe"
+    elif (
+        phase == "approaching"
+        and closest_30m_km is not None
+        and closest_30m_km <= LIGHTNING_BANNER_KM
+    ):
+        banner_severity = "watch"
+
+    strikes_today = int(round(float((today_row or {}).get("strikes_today") or 0)))
+
+    payload = {
+        "fetched_epoch": now_epoch,
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "window_hours": LIGHTNING_WINDOW_HOURS,
+        "phase": phase,
+        "phase_label": phase_label,
+        "guidance": guidance,
+        "banner_severity": banner_severity,
+        "movement": movement,
+        "movement_label": movement_label,
+        "strikes_15m": strikes_15m,
+        "strikes_1h": strikes_1h,
+        "strikes_3h": strikes_3h,
+        "strikes_today": strikes_today,
+        "closest_30m_km": round(closest_30m_km, 1) if closest_30m_km is not None else None,
+        "closest_30m_age_min": (
+            max(0, int((now_epoch - closest_30m_ts) // 60))
+            if closest_30m_ts is not None
+            else None
+        ),
+        "closest_30m_time": (
+            _fmt_storm_ts(datetime.fromtimestamp(closest_30m_ts, tz=TIMEZONE), today_date)
+            if closest_30m_ts is not None
+            else None
+        ),
+        "last_strike_km": last_strike_km,
+        "last_strike_time": last_strike_time,
+        "last_strike_age_min": last_strike_age_min,
+        "all_clear_remaining_min": all_clear_remaining_min,
+        "all_clear_at": all_clear_at,
+        "barometer_hpa": barometer_hpa,
+        "barometer_delta_15m": barometer_delta_15m,
+        "barometer_delta_1h": barometer_delta_1h,
+        "pressure_cue": pressure_cue,
+        "peak_gust_15m_kmh": round(peak_gust_15m, 1) if peak_gust_15m is not None else None,
+        "peak_gust_15m_time": (
+            _fmt_storm_ts(datetime.fromtimestamp(peak_gust_15m_ts, tz=TIMEZONE), today_date)
+            if peak_gust_15m_ts is not None
+            else None
+        ),
+        "rain_rate_now_mm_hr": round(rain_rate_now, 1),
+        "thresholds": {
+            "overhead_km": LIGHTNING_OVERHEAD_KM,
+            "near_km": LIGHTNING_NEAR_KM,
+            "banner_km": LIGHTNING_BANNER_KM,
+            "all_clear_min": LIGHTNING_ALL_CLEAR_MIN,
+        },
+        "points": points,
+    }
+
+    try:
+        LIGHTNING_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
     except OSError:
         pass
 
