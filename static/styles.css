@@ -3972,3 +3972,283 @@ button.warning-link-btn {
     flex: 1;
   }
 }
+
+/* ==========================================================================
+   12-Month Rainfall & Temperature Matrix (/climate)
+   ========================================================================== */
+.card-climate-matrix {
+  grid-column: span 12;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  scroll-margin-top: 1rem;
+  transition: box-shadow 0.4s ease, border-color 0.4s ease;
+}
+
+.card-climate-matrix.is-highlighted {
+  border-color: rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.matrix-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.matrix-metric-btn {
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  border-radius: 7px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.matrix-metric-btn.active {
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--accent);
+}
+
+.matrix-highlights[hidden] {
+  display: none;
+}
+
+.matrix-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.matrix-hl-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  padding: 0.34rem 0.72rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--surface-border);
+  font-size: 0.78rem;
+}
+
+.matrix-hl-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+.matrix-hl-pill strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.matrix-hl-pill.tone-max {
+  border-color: rgba(56, 189, 248, 0.48);
+  background: rgba(14, 165, 233, 0.12);
+}
+
+.matrix-hl-pill.tone-min {
+  border-color: rgba(251, 191, 36, 0.42);
+  background: rgba(245, 158, 11, 0.10);
+}
+
+.climate-matrix-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--surface-border);
+  background: rgba(15, 23, 42, 0.48);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+.climate-matrix-table {
+  width: 100%;
+  min-width: 780px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.climate-matrix-table thead th {
+  padding: 0.58rem 0.4rem;
+  text-align: center;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.88);
+  border-bottom: 1px solid var(--surface-border);
+}
+
+.climate-matrix-table .matrix-col-year {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 0.55rem 0.75rem;
+  background: #0f172a;
+  border-right: 1px solid var(--surface-border);
+  white-space: nowrap;
+  font-weight: 700;
+  color: var(--text);
+  min-width: 78px;
+}
+
+.climate-matrix-table thead th.matrix-col-year {
+  z-index: 3;
+}
+
+.matrix-ytd-tag {
+  display: inline-block;
+  margin-left: 0.38rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  vertical-align: middle;
+}
+
+.climate-matrix-table .matrix-col-annual {
+  border-left: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.45);
+  font-weight: 700;
+  min-width: 66px;
+}
+
+.matrix-cell {
+  padding: 0.52rem 0.35rem;
+  text-align: center;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  border-right: 1px solid rgba(148, 163, 184, 0.06);
+  vertical-align: middle;
+  transition: filter 0.15s ease;
+}
+
+.matrix-cell:hover {
+  filter: brightness(1.15);
+}
+
+.matrix-cell.is-empty {
+  color: rgba(148, 163, 184, 0.4);
+}
+
+.matrix-cell.is-partial .matrix-cell-val {
+  font-style: italic;
+  color: #cbd5e1;
+}
+
+.matrix-cell-val {
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.matrix-cell-delta {
+  margin-top: 0.14rem;
+  font-size: 0.67rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.matrix-cell-delta.delta-pos  { color: #7dd3fc; }
+.matrix-cell-delta.delta-neg  { color: #fde68a; }
+.matrix-cell-delta.delta-warm { color: #fdba74; }
+.matrix-cell-delta.delta-cool { color: #93c5fd; }
+.matrix-cell-delta.delta-neu  { color: var(--muted); }
+
+.matrix-cell.is-max-extreme {
+  box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.85);
+}
+
+.matrix-cell.is-min-extreme {
+  box-shadow: inset 0 0 0 1.5px rgba(251, 191, 36, 0.82);
+}
+
+.matrix-row-avg th,
+.matrix-row-avg td {
+  border-top: 1px solid rgba(148, 163, 184, 0.34);
+  border-bottom: none;
+  background: rgba(15, 23, 42, 0.86);
+  color: #cbd5e1;
+  font-weight: 700;
+}
+
+.matrix-row-avg th.matrix-col-year {
+  color: var(--accent);
+}
+
+.matrix-loading-cell {
+  padding: 1rem;
+  text-align: center;
+}
+
+.matrix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 1rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.matrix-legend-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.9rem;
+}
+
+.matrix-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.matrix-key.key-max::before,
+.matrix-key.key-min::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.matrix-key.key-max::before {
+  background: rgba(56, 189, 248, 0.28);
+  border: 1.5px solid rgba(56, 189, 248, 0.85);
+}
+
+.matrix-key.key-min::before {
+  background: rgba(251, 191, 36, 0.2);
+  border: 1.5px solid rgba(251, 191, 36, 0.82);
+}
+
+@media (max-width: 600px) {
+  .matrix-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.45rem;
+  }
+
+  .matrix-metric-btn {
+    padding: 0.34rem 0.6rem;
+  }
+
+  .matrix-hl-pill {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+}

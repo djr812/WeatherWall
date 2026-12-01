@@ -1573,6 +1573,390 @@ async function fetchOnThisDay() {
   }
 }
 
+let climateMatrixData = null;
+let activeMatrixMetric = "rain";
+
+function getMatrixHeatStyle(metric, val, scale) {
+  if (val === null || val === undefined || !scale) return "";
+  const minV = Number(scale.min ?? 0);
+  const maxV = Number(scale.max ?? 1);
+  const span = Math.max(0.1, maxV - minV);
+  const norm = Math.max(0, Math.min(1, (Number(val) - minV) / span));
+
+  if (metric === "rain") {
+    if (Number(val) <= 0.1) return "rgba(148, 163, 184, 0.05)";
+    const alpha = 0.09 + norm * 0.34;
+    return `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+  }
+  if (metric === "mean_high") {
+    const alpha = 0.08 + norm * 0.30;
+    return norm >= 0.5
+      ? `rgba(251, 146, 60, ${alpha.toFixed(3)})`
+      : `rgba(56, 189, 248, ${(0.06 + (1 - norm) * 0.20).toFixed(3)})`;
+  }
+  return norm <= 0.5
+    ? `rgba(96, 165, 250, ${(0.08 + (1 - norm) * 0.28).toFixed(3)})`
+    : `rgba(251, 191, 36, ${(0.06 + (norm - 0.5) * 0.34).toFixed(3)})`;
+}
+
+function renderMatrixHighlights(data, metric) {
+  const wrap = document.getElementById("matrix-highlights");
+  if (!wrap) return;
+
+  const ex = data.extremes || {};
+  const annAvg = data.averages?.annual || {};
+  const pills = [];
+
+  if (metric === "rain") {
+    if (ex.wettest_month) {
+      pills.push({
+        cls: "tone-max",
+        label: "Wettest Month",
+        val: `${Number(ex.wettest_month.val).toFixed(1)} mm (${ex.wettest_month.label})`,
+      });
+    }
+    if (ex.driest_month) {
+      pills.push({
+        cls: "tone-min",
+        label: "Driest Complete Month",
+        val: `${Number(ex.driest_month.val).toFixed(1)} mm (${ex.driest_month.label})`,
+      });
+    }
+    if (annAvg.rain_mm !== null && annAvg.rain_mm !== undefined) {
+      const modeTxt = annAvg.rain_mode ? ` · ${annAvg.rain_mode}` : "";
+      pills.push({
+        cls: "tone-avg",
+        label: "Annual Norm",
+        val: `${Number(annAvg.rain_mm).toFixed(1)} mm${modeTxt}`,
+      });
+    }
+  } else if (metric === "mean_high") {
+    if (ex.hottest_high) {
+      pills.push({
+        cls: "tone-max",
+        label: "Warmest Mean High",
+        val: `${Number(ex.hottest_high.val).toFixed(1)}°C (${ex.hottest_high.label})`,
+      });
+    }
+    if (ex.coolest_high) {
+      pills.push({
+        cls: "tone-min",
+        label: "Coolest Mean High",
+        val: `${Number(ex.coolest_high.val).toFixed(1)}°C (${ex.coolest_high.label})`,
+      });
+    }
+    if (annAvg.mean_high_c !== null && annAvg.mean_high_c !== undefined) {
+      pills.push({
+        cls: "tone-avg",
+        label: "Station Mean High",
+        val: `${Number(annAvg.mean_high_c).toFixed(1)}°C`,
+      });
+    }
+  } else {
+    if (ex.warmest_low) {
+      pills.push({
+        cls: "tone-max",
+        label: "Mildest Nights",
+        val: `${Number(ex.warmest_low.val).toFixed(1)}°C (${ex.warmest_low.label})`,
+      });
+    }
+    if (ex.coolest_low) {
+      pills.push({
+        cls: "tone-min",
+        label: "Coldest Nights",
+        val: `${Number(ex.coolest_low.val).toFixed(1)}°C (${ex.coolest_low.label})`,
+      });
+    }
+    if (annAvg.mean_low_c !== null && annAvg.mean_low_c !== undefined) {
+      pills.push({
+        cls: "tone-avg",
+        label: "Station Mean Low",
+        val: `${Number(annAvg.mean_low_c).toFixed(1)}°C`,
+      });
+    }
+  }
+
+  wrap.innerHTML = "";
+  if (!pills.length) {
+    wrap.hidden = true;
+    return;
+  }
+
+  pills.forEach((p) => {
+    const el = document.createElement("div");
+    el.className = `matrix-hl-pill ${p.cls}`;
+    const lbl = document.createElement("span");
+    lbl.className = "matrix-hl-label";
+    lbl.textContent = p.label;
+    const val = document.createElement("strong");
+    val.textContent = p.val;
+    el.append(lbl, val);
+    wrap.appendChild(el);
+  });
+  wrap.hidden = false;
+}
+
+function renderClimateMatrix() {
+  const tbody = document.getElementById("climate-matrix-body");
+  if (!tbody || !climateMatrixData) return;
+
+  const data = climateMatrixData;
+  const metric = activeMatrixMetric;
+  const years = Array.isArray(data.years) ? data.years : [];
+  const avgMonths = data.averages?.months || [];
+  const annAvg = data.averages?.annual || {};
+  const scale = data.scales?.[metric];
+  const ex = data.extremes || {};
+
+  const metricMeta = {
+    rain: {
+      field: "rain_mm",
+      avgYearsField: "rain_years",
+      annualHead: "Total",
+      maxKey: "wettest_month",
+      minKey: "driest_month",
+      maxLegend: "Wettest month",
+      minLegend: "Driest complete month",
+      fmt: (v) => `${Number(v).toFixed(1)}`,
+      unit: "mm",
+    },
+    mean_high: {
+      field: "mean_high_c",
+      avgYearsField: "high_years",
+      annualHead: "Mean",
+      maxKey: "hottest_high",
+      minKey: "coolest_high",
+      maxLegend: "Warmest mean high",
+      minLegend: "Coolest mean high",
+      fmt: (v) => `${Number(v).toFixed(1)}°`,
+      unit: "°C",
+    },
+    mean_low: {
+      field: "mean_low_c",
+      avgYearsField: "low_years",
+      annualHead: "Mean",
+      maxKey: "warmest_low",
+      minKey: "coolest_low",
+      maxLegend: "Mildest mean low",
+      minLegend: "Coolest mean low",
+      fmt: (v) => `${Number(v).toFixed(1)}°`,
+      unit: "°C",
+    },
+  }[metric];
+
+  setText(
+    "matrix-meta",
+    data.first_record_label && data.first_record_label !== "--"
+      ? `Archive since ${data.first_record_label} · ${years.length} ${years.length === 1 ? "year" : "years"}`
+      : "WeeWX monthly archive"
+  );
+  setText("matrix-annual-head", metricMeta.annualHead);
+  setText("matrix-key-max", metricMeta.maxLegend);
+  setText("matrix-key-min", metricMeta.minLegend);
+
+  renderMatrixHighlights(data, metric);
+
+  tbody.innerHTML = "";
+  if (!years.length) {
+    tbody.innerHTML = `<tr><td colspan="14" class="muted small matrix-loading-cell">No monthly archive records available yet.</td></tr>`;
+    return;
+  }
+
+  const maxEx = ex[metricMeta.maxKey];
+  const minEx = ex[metricMeta.minKey];
+
+  years.forEach((yrRow) => {
+    const tr = document.createElement("tr");
+    if (yrRow.is_current) tr.className = "matrix-row-current";
+
+    const th = document.createElement("th");
+    th.scope = "row";
+    th.className = "matrix-col-year";
+    th.textContent = String(yrRow.year);
+    if (yrRow.is_current) {
+      const badge = document.createElement("span");
+      badge.className = "matrix-ytd-tag";
+      badge.textContent = "YTD";
+      th.appendChild(badge);
+    }
+    tr.appendChild(th);
+
+    for (let idx = 0; idx < 12; idx++) {
+      const cell = yrRow.months?.[idx];
+      const avgCell = avgMonths[idx];
+      const td = document.createElement("td");
+      td.className = "matrix-cell";
+
+      const rawVal = cell ? cell[metricMeta.field] : null;
+      if (!cell || rawVal === null || rawVal === undefined) {
+        td.classList.add("is-empty");
+        td.textContent = "—";
+        tr.appendChild(td);
+        continue;
+      }
+
+      const bg = getMatrixHeatStyle(metric, rawVal, scale);
+      if (bg) td.style.backgroundColor = bg;
+
+      const isMax = maxEx && maxEx.year === cell.year && maxEx.month === cell.month;
+      const isMin = minEx && minEx.year === cell.year && minEx.month === cell.month && !isMax;
+      if (isMax) td.classList.add("is-max-extreme");
+      if (isMin) td.classList.add("is-min-extreme");
+      if (cell.is_partial) td.classList.add("is-partial");
+
+      const valDiv = document.createElement("div");
+      valDiv.className = "matrix-cell-val";
+      valDiv.textContent = `${metricMeta.fmt(rawVal)}${cell.is_partial ? "*" : ""}`;
+      td.appendChild(valDiv);
+
+      const avgVal = avgCell ? avgCell[metricMeta.field] : null;
+      const avgYears = avgCell ? Number(avgCell[metricMeta.avgYearsField] || 0) : 0;
+      const avgComparable =
+        avgVal !== null &&
+        avgVal !== undefined &&
+        (avgYears >= 2 || (cell.is_partial && !avgCell?.rain_partial && avgYears >= 1));
+
+      if (avgComparable) {
+        const diff = Number(rawVal) - Number(avgVal);
+        const subDiv = document.createElement("div");
+        subDiv.className = "matrix-cell-delta";
+
+        if (metric === "rain") {
+          if (Number(avgVal) >= 1.0) {
+            const pct = Math.round((diff / Number(avgVal)) * 100);
+            subDiv.textContent = `${pct >= 0 ? "+" : ""}${pct}%`;
+            subDiv.classList.add(pct >= 15 ? "delta-pos" : pct <= -15 ? "delta-neg" : "delta-neu");
+          } else {
+            subDiv.textContent = `${diff >= 0 ? "+" : ""}${diff.toFixed(0)}`;
+            subDiv.classList.add("delta-neu");
+          }
+        } else {
+          subDiv.textContent = `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}°`;
+          subDiv.classList.add(diff >= 0.5 ? "delta-warm" : diff <= -0.5 ? "delta-cool" : "delta-neu");
+        }
+        td.appendChild(subDiv);
+      }
+
+      const monthName = data.months?.[idx] || "";
+      const tipParts = [`${monthName} ${cell.year}`];
+      if (cell.rain_mm !== null && cell.rain_mm !== undefined) {
+        tipParts.push(`Rain: ${Number(cell.rain_mm).toFixed(1)} mm (${cell.wet_days} wet ${cell.wet_days === 1 ? "day" : "days"})`);
+      }
+      if (cell.mean_high_c !== null && cell.mean_low_c !== null) {
+        tipParts.push(`Mean High / Low: ${Number(cell.mean_high_c).toFixed(1)}°C / ${Number(cell.mean_low_c).toFixed(1)}°C`);
+      }
+      if (avgVal !== null && avgVal !== undefined) {
+        const diff = Number(rawVal) - Number(avgVal);
+        const sign = diff > 0 ? "+" : "";
+        tipParts.push(
+          `Station Avg: ${Number(avgVal).toFixed(1)} ${metricMeta.unit} (${sign}${diff.toFixed(1)} ${metricMeta.unit})`
+        );
+      }
+      if (cell.is_partial) {
+        tipParts.push(
+          cell.is_current
+            ? `In progress (${cell.days_recorded}/${cell.expected_days} days)`
+            : `Partial month (${cell.days_recorded}/${cell.expected_days} days recorded)`
+        );
+      }
+      td.title = tipParts.join("\n");
+
+      tr.appendChild(td);
+    }
+
+    const annTd = document.createElement("td");
+    annTd.className = "matrix-cell matrix-col-annual";
+    const annVal = yrRow.annual?.[metricMeta.field];
+    if (annVal === null || annVal === undefined) {
+      annTd.classList.add("is-empty");
+      annTd.textContent = "—";
+    } else {
+      if (yrRow.annual.is_partial) annTd.classList.add("is-partial");
+      const valDiv = document.createElement("div");
+      valDiv.className = "matrix-cell-val";
+      valDiv.textContent =
+        metric === "rain"
+          ? `${Number(annVal).toFixed(0)}${yrRow.annual.is_partial ? "*" : ""}`
+          : `${Number(annVal).toFixed(1)}°${yrRow.annual.is_partial ? "*" : ""}`;
+      annTd.appendChild(valDiv);
+
+      if (metric === "rain" && yrRow.annual.wet_days > 0) {
+        const subDiv = document.createElement("div");
+        subDiv.className = "matrix-cell-delta delta-neu";
+        subDiv.textContent = `${yrRow.annual.wet_days}d wet`;
+        annTd.appendChild(subDiv);
+      }
+
+      annTd.title =
+        metric === "rain"
+          ? `${yrRow.year} Total: ${Number(annVal).toFixed(1)} mm across ${yrRow.annual.wet_days} wet days (${yrRow.annual.days_recorded} days recorded)`
+          : `${yrRow.year} Mean: ${Number(annVal).toFixed(1)}°C (${yrRow.annual.days_recorded} days recorded)`;
+    }
+    tr.appendChild(annTd);
+
+    tbody.appendChild(tr);
+  });
+
+  const avgTr = document.createElement("tr");
+  avgTr.className = "matrix-row-avg";
+
+  const avgTh = document.createElement("th");
+  avgTh.scope = "row";
+  avgTh.className = "matrix-col-year";
+  avgTh.textContent = "Avg";
+  avgTr.appendChild(avgTh);
+
+  for (let idx = 0; idx < 12; idx++) {
+    const aCell = avgMonths[idx];
+    const td = document.createElement("td");
+    td.className = "matrix-cell matrix-avg-cell";
+    const val = aCell ? aCell[metricMeta.field] : null;
+    if (val === null || val === undefined) {
+      td.classList.add("is-empty");
+      td.textContent = "—";
+    } else {
+      td.textContent = metricMeta.fmt(val);
+      const yrsCnt = Number(aCell[metricMeta.avgYearsField] || 0);
+      td.title = `${data.months?.[idx] || ""} Station Avg: ${Number(val).toFixed(1)} ${metricMeta.unit} (${yrsCnt} ${yrsCnt === 1 ? "year" : "years"})`;
+    }
+    avgTr.appendChild(td);
+  }
+
+  const avgAnnTd = document.createElement("td");
+  avgAnnTd.className = "matrix-cell matrix-col-annual matrix-avg-cell";
+  const avgAnnVal = annAvg[metricMeta.field];
+  if (avgAnnVal === null || avgAnnVal === undefined) {
+    avgAnnTd.classList.add("is-empty");
+    avgAnnTd.textContent = "—";
+  } else {
+    avgAnnTd.textContent =
+      metric === "rain" ? Number(avgAnnVal).toFixed(0) : `${Number(avgAnnVal).toFixed(1)}°`;
+    avgAnnTd.title =
+      metric === "rain"
+        ? `Annual Norm: ${Number(avgAnnVal).toFixed(1)} mm (${annAvg.rain_mode || "station average"})`
+        : `Annual Mean: ${Number(avgAnnVal).toFixed(1)}°C`;
+  }
+  avgTr.appendChild(avgAnnTd);
+
+  tbody.appendChild(avgTr);
+}
+
+async function fetchClimateMatrix() {
+  try {
+    const res = await fetch("/api/climate/matrix", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    climateMatrixData = await res.json();
+    renderClimateMatrix();
+  } catch (err) {
+    console.error("Climate matrix fetch failed:", err);
+    setText("matrix-meta", "Unavailable");
+    const tbody = document.getElementById("climate-matrix-body");
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="14" class="muted small matrix-loading-cell">Unable to load monthly climate matrix.</td></tr>`;
+    }
+  }
+}
+
 async function fetchRecords(period = activeRecordsPeriod, force = false) {
   const cached = recordsCache[period];
   const isFresh = cached && (Date.now() - cached.fetchedAt) < RECORDS_TTL_MS;
@@ -1933,6 +2317,7 @@ const CARD_PAGE_MAP = {
   "card-rainfall": "/storms#card-storm-event",
   "card-records": "/climate#card-records",
   "card-history": "/climate#card-history",
+  "card-climate-matrix": "/climate#card-climate-matrix",
 };
 
 function getCurrentPage() {
@@ -3853,10 +4238,23 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     });
 
+    document.querySelectorAll(".matrix-metric-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMetric = btn.dataset.metric;
+        if (!nextMetric || nextMetric === activeMatrixMetric) return;
+
+        activeMatrixMetric = nextMetric;
+        document.querySelectorAll(".matrix-metric-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderClimateMatrix();
+      });
+    });
+
     fetchHeaderWeather();
     fetchHazardsSummary();
     fetchRainfall();
     fetchStormEvent();
+    fetchClimateMatrix();
     fetchRecords(activeRecordsPeriod, true);
     fetchOnThisDay();
 
@@ -3864,6 +4262,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setInterval(fetchHazardsSummary, 2 * 60 * 1000);
     setInterval(fetchRainfall, 10 * 60 * 1000);
     setInterval(fetchStormEvent, 60 * 1000);
+    setInterval(fetchClimateMatrix, 15 * 60 * 1000);
     setInterval(() => fetchRecords(activeRecordsPeriod, true), 15 * 60 * 1000);
     setInterval(fetchOnThisDay, 10 * 60 * 1000);
   }

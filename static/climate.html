@@ -6,8 +6,8 @@
   <title>Weather Wall — Rainfall & Records</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=53" />
-  <script src="/app.js?v=53" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=54" />
+  <script src="/app.js?v=54" defer></script>
 </head>
 <body data-page="climate">
   <header class="topbar">
@@ -175,6 +175,59 @@
       <div class="card-crosslinks">
           <a class="crosslink-btn" href="/storms" data-preserve-preview="1">Live Rain Radar &amp; Lightning &rarr;</a>
           <a class="crosslink-btn" href="/storms#card-creek" data-preserve-preview="1">Kedron Brook Gauges &rarr;</a>
+      </div>
+    </section>
+
+    <section class="card card-climate-matrix" id="card-climate-matrix">
+      <div class="card-header-row">
+        <div class="card-label" id="matrix-title">12-Month Rainfall &amp; Temperature Matrix</div>
+        <div class="matrix-controls">
+          <span class="muted small" id="matrix-meta">Loading monthly archive...</span>
+          <div class="range-toggle" role="group" aria-label="Climate matrix metric">
+            <button class="matrix-metric-btn active" data-metric="rain" type="button">Rainfall</button>
+            <button class="matrix-metric-btn" data-metric="mean_high" type="button">Mean High</button>
+            <button class="matrix-metric-btn" data-metric="mean_low" type="button">Mean Low</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="matrix-highlights" id="matrix-highlights" hidden></div>
+
+      <div class="climate-matrix-scroll">
+        <table class="climate-matrix-table" id="climate-matrix-table">
+          <thead>
+            <tr>
+              <th scope="col" class="matrix-col-year">Year</th>
+              <th scope="col">Jan</th>
+              <th scope="col">Feb</th>
+              <th scope="col">Mar</th>
+              <th scope="col">Apr</th>
+              <th scope="col">May</th>
+              <th scope="col">Jun</th>
+              <th scope="col">Jul</th>
+              <th scope="col">Aug</th>
+              <th scope="col">Sep</th>
+              <th scope="col">Oct</th>
+              <th scope="col">Nov</th>
+              <th scope="col">Dec</th>
+              <th scope="col" class="matrix-col-annual" id="matrix-annual-head">Total</th>
+            </tr>
+          </thead>
+          <tbody id="climate-matrix-body">
+            <tr>
+              <td colspan="14" class="muted small matrix-loading-cell">Loading monthly station archive...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="matrix-legend">
+        <div class="matrix-legend-keys">
+          <span class="matrix-key key-max" id="matrix-key-max">Wettest month</span>
+          <span class="matrix-key key-min" id="matrix-key-min">Driest complete month</span>
+          <span class="matrix-key key-partial">* Partial / in-progress month</span>
+        </div>
+        <span class="muted small">Hover or tap any month for wet days &amp; anomaly vs station average</span>
       </div>
     </section>
 

@@ -1,4 +1,5 @@
 import asyncio
+import calendar
 import json
 import os
 import time
@@ -148,6 +149,9 @@ RAIN_DAY_THRESHOLD_MM = float(os.getenv("RAIN_DAY_THRESHOLD_MM", "0.2"))
 
 ON_THIS_DAY_CACHE_TTL = int(os.getenv("ON_THIS_DAY_CACHE_TTL", "300"))
 ON_THIS_DAY_CACHE_FILE = Path("/tmp/weatherwall_on_this_day_cache.json")
+
+CLIMATE_MATRIX_CACHE_TTL = int(os.getenv("CLIMATE_MATRIX_CACHE_TTL", "900"))
+CLIMATE_MATRIX_CACHE_FILE = Path("/tmp/weatherwall_climate_matrix_cache.json")
 
 CREEK_CACHE_TTL = int(os.getenv("CREEK_CACHE_TTL", "600"))
 CREEK_CACHE_FILE = Path("/tmp/weatherwall_creek_cache.json")
@@ -2520,6 +2524,308 @@ def get_on_this_day():
 
     try:
         ON_THIS_DAY_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
+
+@app.get("/api/climate/matrix")
+def get_climate_matrix():
+    now_local = datetime.now(TIMEZONE)
+    now_epoch = time.time()
+    today_date = now_local.date()
+    today_iso = today_date.isoformat()
+
+    if CLIMATE_MATRIX_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(CLIMATE_MATRIX_CACHE_FILE.read_text(encoding="utf-8"))
+            if (
+                cached.get("date_iso") == today_iso
+                and now_epoch - cached.get("fetched_epoch", 0) < CLIMATE_MATRIX_CACHE_TTL
+            ):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            unit_row = _safe_one(
+                cur, "SELECT usUnits FROM archive ORDER BY dateTime DESC LIMIT 1"
+            )
+            if not unit_row:
+                raise HTTPException(status_code=404, detail="No WeeWX records found")
+            units = unit_row["usUnits"]
+
+            cur.execute("""
+                SELECT dateTime, sum
+                FROM archive_day_rain
+                WHERE sum IS NOT NULL
+                ORDER BY dateTime ASC
+            """)
+            rain_rows = cur.fetchall() or []
+
+            cur.execute("""
+                SELECT dateTime, min, max
+                FROM archive_day_outTemp
+                WHERE min IS NOT NULL OR max IS NOT NULL
+                ORDER BY dateTime ASC
+            """)
+            temp_rows = cur.fetchall() or []
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    rain_by_date: dict = {}
+    for row in rain_rows:
+        d = datetime.fromtimestamp(int(row["dateTime"]), tz=TIMEZONE).date()
+        if d > today_date:
+            continue
+        rain_by_date[d] = rain_by_date.get(d, 0.0) + _rain_to_mm_exact(row["sum"], units)
+
+    temp_by_date: dict = {}
+    for row in temp_rows:
+        d = datetime.fromtimestamp(int(row["dateTime"]), tz=TIMEZONE).date()
+        if d > today_date:
+            continue
+        t_min = to_metric(row["min"], "temp", units) if row["min"] is not None else None
+        t_max = to_metric(row["max"], "temp", units) if row["max"] is not None else None
+        if d in temp_by_date:
+            prev = temp_by_date[d]
+            if t_min is not None:
+                prev["min"] = t_min if prev["min"] is None else min(prev["min"], t_min)
+            if t_max is not None:
+                prev["max"] = t_max if prev["max"] is None else max(prev["max"], t_max)
+        else:
+            temp_by_date[d] = {"min": t_min, "max": t_max}
+
+    all_dates = list(rain_by_date.keys()) + list(temp_by_date.keys())
+    month_labels = [calendar.month_abbr[m] for m in range(1, 13)]
+
+    if not all_dates:
+        return {
+            "date_iso": today_iso,
+            "fetched_epoch": now_epoch,
+            "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+            "first_record_label": "--",
+            "months": month_labels,
+            "years": [],
+            "averages": {"months": [None] * 12, "annual": None},
+            "extremes": {},
+            "scales": {},
+        }
+
+    first_date = min(all_dates)
+    min_year = first_date.year
+    max_year = today_date.year
+
+    rain_buckets: dict[tuple[int, int], list[float]] = {}
+    for d, mm in rain_by_date.items():
+        rain_buckets.setdefault((d.year, d.month), []).append(mm)
+
+    temp_high_buckets: dict[tuple[int, int], list[float]] = {}
+    temp_low_buckets: dict[tuple[int, int], list[float]] = {}
+    for d, vals in temp_by_date.items():
+        if vals["max"] is not None:
+            temp_high_buckets.setdefault((d.year, d.month), []).append(vals["max"])
+        if vals["min"] is not None:
+            temp_low_buckets.setdefault((d.year, d.month), []).append(vals["min"])
+
+    years_out = []
+    cells_by_month: dict[int, list[dict]] = {m: [] for m in range(1, 13)}
+    all_cells: list[dict] = []
+
+    for y in range(max_year, min_year - 1, -1):
+        month_cells = []
+        yr_rain_vals: list[float] = []
+        yr_wet_days = 0
+        yr_high_vals: list[float] = []
+        yr_low_vals: list[float] = []
+        yr_days_recorded = 0
+
+        for m in range(1, 13):
+            is_future = (y == today_date.year and m > today_date.month)
+            is_current = (y == today_date.year and m == today_date.month)
+            expected_days = calendar.monthrange(y, m)[1]
+
+            r_list = rain_buckets.get((y, m), [])
+            hi_list = temp_high_buckets.get((y, m), [])
+            lo_list = temp_low_buckets.get((y, m), [])
+
+            if is_future or (not r_list and not hi_list and not lo_list):
+                month_cells.append(None)
+                continue
+
+            days_recorded = max(len(r_list), len(hi_list), len(lo_list))
+            temp_days = max(len(hi_list), len(lo_list))
+            is_partial = is_current or (days_recorded < expected_days - 3)
+
+            rain_mm = round(sum(r_list), 1) if r_list else None
+            wet_days = sum(1 for mm in r_list if mm >= RAIN_DAY_THRESHOLD_MM) if r_list else 0
+            mean_high = round(sum(hi_list) / len(hi_list), 1) if hi_list else None
+            mean_low = round(sum(lo_list) / len(lo_list), 1) if lo_list else None
+
+            if r_list:
+                yr_rain_vals.extend(r_list)
+                yr_wet_days += wet_days
+            if hi_list:
+                yr_high_vals.extend(hi_list)
+            if lo_list:
+                yr_low_vals.extend(lo_list)
+            yr_days_recorded += days_recorded
+
+            cell = {
+                "year": y,
+                "month": m,
+                "rain_mm": rain_mm,
+                "wet_days": wet_days,
+                "mean_high_c": mean_high,
+                "mean_low_c": mean_low,
+                "days_recorded": days_recorded,
+                "expected_days": expected_days,
+                "temp_days": temp_days,
+                "is_current": is_current,
+                "is_partial": is_partial,
+            }
+            month_cells.append(cell)
+            cells_by_month[m].append(cell)
+            all_cells.append(cell)
+
+        expected_year_days = 366 if calendar.isleap(y) else 365
+        annual_partial = (y == today_date.year) or (yr_days_recorded < expected_year_days - 10)
+
+        years_out.append({
+            "year": y,
+            "is_current": y == today_date.year,
+            "months": month_cells,
+            "annual": {
+                "rain_mm": round(sum(yr_rain_vals), 1) if yr_rain_vals else None,
+                "wet_days": yr_wet_days,
+                "mean_high_c": round(sum(yr_high_vals) / len(yr_high_vals), 1) if yr_high_vals else None,
+                "mean_low_c": round(sum(yr_low_vals) / len(yr_low_vals), 1) if yr_low_vals else None,
+                "days_recorded": yr_days_recorded,
+                "is_partial": annual_partial,
+            },
+        })
+
+    avg_months = []
+    for m in range(1, 13):
+        m_cells = cells_by_month[m]
+        if not m_cells:
+            avg_months.append(None)
+            continue
+
+        rain_complete = [c["rain_mm"] for c in m_cells if c["rain_mm"] is not None and not c["is_partial"]]
+        rain_all = [c["rain_mm"] for c in m_cells if c["rain_mm"] is not None]
+        rain_pool = rain_complete if rain_complete else rain_all
+        rain_avg_partial = (not rain_complete) and bool(rain_all)
+
+        hi_complete = [c["mean_high_c"] for c in m_cells if c["mean_high_c"] is not None and c["temp_days"] >= 10]
+        hi_all = [c["mean_high_c"] for c in m_cells if c["mean_high_c"] is not None]
+        hi_pool = hi_complete if hi_complete else hi_all
+
+        lo_complete = [c["mean_low_c"] for c in m_cells if c["mean_low_c"] is not None and c["temp_days"] >= 10]
+        lo_all = [c["mean_low_c"] for c in m_cells if c["mean_low_c"] is not None]
+        lo_pool = lo_complete if lo_complete else lo_all
+
+        avg_months.append({
+            "month": m,
+            "rain_mm": _avg_or_none(rain_pool, 1),
+            "rain_years": len(rain_pool),
+            "rain_partial": rain_avg_partial,
+            "mean_high_c": _avg_or_none(hi_pool, 1),
+            "high_years": len(hi_pool),
+            "mean_low_c": _avg_or_none(lo_pool, 1),
+            "low_years": len(lo_pool),
+        })
+
+    complete_yr_rain = [yr["annual"]["rain_mm"] for yr in years_out if yr["annual"]["rain_mm"] is not None and not yr["annual"]["is_partial"]]
+    complete_yr_hi = [yr["annual"]["mean_high_c"] for yr in years_out if yr["annual"]["mean_high_c"] is not None and not yr["annual"]["is_partial"]]
+    complete_yr_lo = [yr["annual"]["mean_low_c"] for yr in years_out if yr["annual"]["mean_low_c"] is not None and not yr["annual"]["is_partial"]]
+
+    monthly_rain_avgs = [a["rain_mm"] for a in avg_months if a and a["rain_mm"] is not None]
+    monthly_hi_avgs = [a["mean_high_c"] for a in avg_months if a and a["mean_high_c"] is not None]
+    monthly_lo_avgs = [a["mean_low_c"] for a in avg_months if a and a["mean_low_c"] is not None]
+
+    if complete_yr_rain:
+        annual_avg_rain = _avg_or_none(complete_yr_rain, 1)
+        annual_rain_mode = f"{len(complete_yr_rain)}-yr avg"
+    elif len(monthly_rain_avgs) == 12:
+        annual_avg_rain = round(sum(monthly_rain_avgs), 1)
+        annual_rain_mode = "12-mo sum"
+    else:
+        annual_avg_rain = None
+        annual_rain_mode = ""
+
+    annual_avg_hi = _avg_or_none(complete_yr_hi, 1) if complete_yr_hi else _avg_or_none(monthly_hi_avgs, 1)
+    annual_avg_lo = _avg_or_none(complete_yr_lo, 1) if complete_yr_lo else _avg_or_none(monthly_lo_avgs, 1)
+
+    rain_cells = [c for c in all_cells if c["rain_mm"] is not None]
+    rain_complete_cells = [c for c in rain_cells if not c["is_partial"]]
+
+    hi_cells = [c for c in all_cells if c["mean_high_c"] is not None and c["temp_days"] >= 10]
+    if not hi_cells:
+        hi_cells = [c for c in all_cells if c["mean_high_c"] is not None]
+
+    lo_cells = [c for c in all_cells if c["mean_low_c"] is not None and c["temp_days"] >= 10]
+    if not lo_cells:
+        lo_cells = [c for c in all_cells if c["mean_low_c"] is not None]
+
+    def _pack_extreme(cell: dict | None, key: str) -> dict | None:
+        if not cell:
+            return None
+        return {
+            "year": cell["year"],
+            "month": cell["month"],
+            "label": f"{calendar.month_abbr[cell['month']]} {cell['year']}",
+            "val": cell[key],
+        }
+
+    wettest_cell = max(rain_cells, key=lambda c: (c["rain_mm"], c["year"], c["month"])) if rain_cells else None
+    driest_cell = min(rain_complete_cells, key=lambda c: (c["rain_mm"], -c["year"], -c["month"])) if rain_complete_cells else None
+    hottest_hi_cell = max(hi_cells, key=lambda c: (c["mean_high_c"], c["year"], c["month"])) if hi_cells else None
+    coolest_hi_cell = min(hi_cells, key=lambda c: (c["mean_high_c"], -c["year"], -c["month"])) if hi_cells else None
+    warmest_lo_cell = max(lo_cells, key=lambda c: (c["mean_low_c"], c["year"], c["month"])) if lo_cells else None
+    coolest_lo_cell = min(lo_cells, key=lambda c: (c["mean_low_c"], -c["year"], -c["month"])) if lo_cells else None
+
+    all_rain_nums = [c["rain_mm"] for c in rain_cells]
+    all_hi_nums = [c["mean_high_c"] for c in all_cells if c["mean_high_c"] is not None]
+    all_lo_nums = [c["mean_low_c"] for c in all_cells if c["mean_low_c"] is not None]
+
+    payload = {
+        "date_iso": today_iso,
+        "fetched_epoch": now_epoch,
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "first_record_label": first_date.strftime("%b %Y"),
+        "years_span": len(years_out),
+        "months": month_labels,
+        "years": years_out,
+        "averages": {
+            "months": avg_months,
+            "annual": {
+                "rain_mm": annual_avg_rain,
+                "rain_mode": annual_rain_mode,
+                "mean_high_c": annual_avg_hi,
+                "mean_low_c": annual_avg_lo,
+            },
+        },
+        "extremes": {
+            "wettest_month": _pack_extreme(wettest_cell, "rain_mm"),
+            "driest_month": _pack_extreme(driest_cell, "rain_mm"),
+            "hottest_high": _pack_extreme(hottest_hi_cell, "mean_high_c"),
+            "coolest_high": _pack_extreme(coolest_hi_cell, "mean_high_c"),
+            "warmest_low": _pack_extreme(warmest_lo_cell, "mean_low_c"),
+            "coolest_low": _pack_extreme(coolest_lo_cell, "mean_low_c"),
+        },
+        "scales": {
+            "rain": {"min": min(all_rain_nums) if all_rain_nums else 0.0, "max": max(all_rain_nums) if all_rain_nums else 100.0},
+            "mean_high": {"min": min(all_hi_nums) if all_hi_nums else 18.0, "max": max(all_hi_nums) if all_hi_nums else 35.0},
+            "mean_low": {"min": min(all_lo_nums) if all_lo_nums else 5.0, "max": max(all_lo_nums) if all_lo_nums else 24.0},
+        },
+    }
+
+    try:
+        CLIMATE_MATRIX_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
     except OSError:
         pass
 
