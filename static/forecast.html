@@ -6,9 +6,9 @@
   <title>Weather Wall — Forecast & Trends</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=55" />
+  <link rel="stylesheet" href="/styles.css?v=56" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
-  <script src="/app.js?v=55" defer></script>
+  <script src="/app.js?v=56" defer></script>
 </head>
 <body data-page="forecast">
   <header class="topbar">
@@ -155,6 +155,70 @@
       <div class="card-crosslinks">
           <a class="crosslink-btn" href="/climate#card-records" data-preserve-preview="1">All-Time Station Records &rarr;</a>
           <a class="crosslink-btn" href="/climate#card-history" data-preserve-preview="1">This Day in History &rarr;</a>
+      </div>
+    </section>
+
+    <section class="card card-pressure-tracker regime-neutral" id="card-pressure-tracker">
+      <div class="card-header-row">
+        <div class="card-label">7-Day Pressure History &amp; Front Tracker</div>
+        <div class="pressure-header-meta">
+          <span class="pressure-regime-pill regime-neutral" id="pressure-regime-pill">--</span>
+          <span class="muted small" id="pressure-updated">Loading 7-day barometer...</span>
+        </div>
+      </div>
+
+      <div class="pressure-guidance" id="pressure-regime-detail">
+        Analysing 7-day synoptic pressure trend and diurnal tide...
+      </div>
+
+      <div class="pressure-metrics-grid">
+        <div class="pressure-metric">
+          <div class="record-label">Current Barometer</div>
+          <div class="pressure-metric-val" id="pres-now-val">--</div>
+          <div class="pressure-metric-sub" id="pres-now-sub">3h change: --</div>
+        </div>
+
+        <div class="pressure-metric" id="pres-tile-24h">
+          <div class="record-label">24-Hour Change</div>
+          <div class="pressure-metric-val" id="pres-24h-val">--</div>
+          <div class="pressure-metric-sub" id="pres-24h-sub">Tide-free synoptic shift</div>
+        </div>
+
+        <div class="pressure-metric">
+          <div class="record-label">7-Day High</div>
+          <div class="pressure-metric-val tone-good" id="pres-max-val">--</div>
+          <div class="pressure-metric-sub" id="pres-max-sub">--</div>
+        </div>
+
+        <div class="pressure-metric">
+          <div class="record-label">7-Day Low</div>
+          <div class="pressure-metric-val tone-warn" id="pres-min-val">--</div>
+          <div class="pressure-metric-sub" id="pres-min-sub">--</div>
+        </div>
+      </div>
+
+      <div class="pressure-chart-wrap">
+        <div class="pressure-chart-head">
+          <span class="pressure-sub-label">Hourly Sea-Level Pressure &amp; 13h Tide-Filtered Trend</span>
+          <div class="pressure-legend" aria-label="Chart legend">
+            <span class="pres-leg-item leg-raw">Hourly hPa</span>
+            <span class="pres-leg-item leg-smooth">Synoptic Trend</span>
+            <span class="pres-leg-item leg-rain">Hourly Rain</span>
+            <span class="pres-leg-item leg-ridge">H Ridge</span>
+            <span class="pres-leg-item leg-trough">L Trough</span>
+          </div>
+        </div>
+        <div class="pressure-chart-canvas-box">
+          <canvas
+            id="pressure-tracker-chart"
+            aria-label="7-day barometric pressure chart with ridge and trough markers"
+          ></canvas>
+        </div>
+      </div>
+
+      <div class="pressure-events-wrap" id="pressure-events-wrap" hidden>
+        <div class="pressure-sub-label">Detected Synoptic Ridges &amp; Troughs (7d)</div>
+        <div class="pressure-events-list" id="pressure-events-list"></div>
       </div>
     </section>
 

@@ -4342,3 +4342,348 @@ button.warning-link-btn {
     padding: 0.1rem 0.46rem;
   }
 }
+
+/* ==========================================================================
+   7-Day Pressure-History & Front Tracker Card (/forecast)
+   ========================================================================== */
+.pressure-events-wrap[hidden] {
+  display: none;
+}
+
+.card-pressure-tracker {
+  grid-column: span 12;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  scroll-margin-top: 1rem;
+  border-top: 3px solid rgba(148, 163, 184, 0.35);
+  transition: box-shadow 0.4s ease, border-color 0.4s ease, background 0.3s ease;
+}
+
+.card-pressure-tracker.is-highlighted {
+  border-color: rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
+.card-pressure-tracker.regime-good  { border-top-color: #34d399; }
+.card-pressure-tracker.regime-fair  { border-top-color: #facc15; }
+.card-pressure-tracker.regime-warn  {
+  border-top-color: #fb923c;
+  background: linear-gradient(180deg, rgba(249, 115, 22, 0.09) 0%, var(--surface) 55%);
+}
+.card-pressure-tracker.regime-storm {
+  border-top-color: #ef4444;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.14) 0%, var(--surface) 55%);
+}
+
+.pressure-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem 0.65rem;
+}
+
+.pressure-regime-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.pressure-regime-pill.regime-good {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.pressure-regime-pill.regime-fair {
+  color: #fef08a;
+  background: rgba(234, 179, 8, 0.18);
+  border-color: rgba(250, 204, 21, 0.46);
+}
+
+.pressure-regime-pill.regime-warn {
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(251, 146, 60, 0.54);
+}
+
+.pressure-regime-pill.regime-storm {
+  color: #fecaca;
+  background: rgba(220, 38, 38, 0.30);
+  border-color: rgba(239, 68, 68, 0.72);
+}
+
+.pressure-guidance {
+  padding: 0.55rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--surface-border);
+  border-left: 3px solid #64748b;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.card-pressure-tracker.regime-good .pressure-guidance  { border-left-color: #34d399; }
+.card-pressure-tracker.regime-fair .pressure-guidance  { border-left-color: #facc15; }
+.card-pressure-tracker.regime-warn .pressure-guidance  { border-left-color: #fb923c; color: #ffedd5; }
+.card-pressure-tracker.regime-storm .pressure-guidance { border-left-color: #ef4444; background: rgba(127, 29, 29, 0.24); color: #fee2e2; }
+
+/* 4-Tile Metrics Row */
+.pressure-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.pressure-metric {
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.pressure-metric.is-rise {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.12) 0%, rgba(15, 23, 42, 0.54) 100%);
+}
+
+.pressure-metric.is-drop {
+  border-color: rgba(251, 146, 60, 0.48);
+  background: linear-gradient(180deg, rgba(249, 115, 22, 0.13) 0%, rgba(15, 23, 42, 0.54) 100%);
+}
+
+.pressure-metric.is-steep-drop {
+  border-color: rgba(248, 113, 113, 0.6);
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.18) 0%, rgba(15, 23, 42, 0.58) 100%);
+}
+
+.pressure-metric-val {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.pressure-metric-val.tone-good,
+.pressure-metric.is-rise .pressure-metric-val {
+  color: #6ee7b7;
+}
+
+.pressure-metric-val.tone-warn,
+.pressure-metric.is-drop .pressure-metric-val {
+  color: #fdba74;
+}
+
+.pressure-metric.is-steep-drop .pressure-metric-val {
+  color: #fca5a5;
+}
+
+.pressure-metric-sub {
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+/* 7-Day Barometric Chart Area */
+.pressure-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--surface-border);
+}
+
+.pressure-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.85rem;
+}
+
+.pressure-sub-label {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.pressure-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.pres-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pres-leg-item::before {
+  content: "";
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.pres-leg-item.leg-raw::before {
+  width: 14px;
+  height: 2px;
+  background: #38bdf8;
+  border-radius: 2px;
+}
+
+.pres-leg-item.leg-smooth::before {
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed rgba(248, 250, 252, 0.86);
+}
+
+.pres-leg-item.leg-rain::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: rgba(96, 165, 250, 0.55);
+}
+
+.pres-leg-item.leg-ridge::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+}
+
+.pres-leg-item.leg-trough::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fb923c;
+}
+
+.pressure-chart-canvas-box {
+  position: relative;
+  width: 100%;
+  height: 255px;
+}
+
+/* Detected Ridges & Troughs Chips */
+.pressure-events-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--surface-border);
+}
+
+.pressure-events-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.pressure-event-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.48rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.54);
+  border: 1px solid var(--surface-border);
+}
+
+.pressure-event-chip.is-ridge {
+  border-color: rgba(52, 211, 153, 0.38);
+}
+
+.pressure-event-chip.is-trough {
+  border-color: rgba(251, 146, 60, 0.42);
+}
+
+.pres-ev-badge {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.pres-ev-badge.is-ridge {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+}
+
+.pres-ev-badge.is-trough {
+  color: #fed7aa;
+  background: rgba(249, 115, 22, 0.24);
+  border: 1px solid rgba(251, 146, 60, 0.55);
+}
+
+.pres-ev-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: 0.78rem;
+  line-height: 1.25;
+}
+
+.pres-ev-body strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.pres-ev-body span {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .pressure-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .pressure-metrics-grid {
+    gap: 0.55rem;
+  }
+
+  .pressure-metric {
+    padding: 0.58rem 0.68rem;
+  }
+
+  .pressure-metric-val {
+    font-size: 1.06rem;
+  }
+
+  .pressure-chart-canvas-box {
+    height: 220px;
+  }
+
+  .pressure-event-chip {
+    flex: 1 1 100%;
+  }
+}

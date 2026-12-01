@@ -153,6 +153,9 @@ ON_THIS_DAY_CACHE_FILE = Path("/tmp/weatherwall_on_this_day_cache.json")
 CLIMATE_MATRIX_CACHE_TTL = int(os.getenv("CLIMATE_MATRIX_CACHE_TTL", "900"))
 CLIMATE_MATRIX_CACHE_FILE = Path("/tmp/weatherwall_climate_matrix_cache.json")
 
+PRESSURE_TRACKER_CACHE_TTL = int(os.getenv("PRESSURE_TRACKER_CACHE_TTL", "300"))
+PRESSURE_TRACKER_CACHE_FILE = Path("/tmp/weatherwall_pressure_tracker_cache.json")
+
 CREEK_CACHE_TTL = int(os.getenv("CREEK_CACHE_TTL", "600"))
 CREEK_CACHE_FILE = Path("/tmp/weatherwall_creek_cache.json")
 CREEK_META_CACHE_TTL = 86400
@@ -1435,6 +1438,303 @@ def get_history(
         "lightning": lightning_vals,
         "windrose": _build_wind_rose(rows),
     }
+
+def _classify_pressure_regime(
+    current_hpa: float | None,
+    delta_3h: float | None,
+    delta_24h: float | None,
+) -> dict:
+    """Synoptic front/ridge cue using 24h (tide-free) and 3h barometer change."""
+    if current_hpa is None:
+        return {
+            "code": "neutral",
+            "label": "No Data",
+            "detail": "Waiting for barometric pressure readings.",
+        }
+
+    p = float(current_hpa)
+    d24 = float(delta_24h) if delta_24h is not None else 0.0
+    d3 = float(delta_3h) if delta_3h is not None else 0.0
+
+    if d24 <= -5.0 or (d3 <= -2.5 and d24 <= -2.5):
+        return {
+            "code": "storm",
+            "label": "Strong Trough / Front",
+            "detail": "Sharp 24h pressure drop — unsettled weather, wind shift, or storms approaching.",
+        }
+    if d24 <= -2.5 or (d3 <= -1.5 and d24 <= -1.0):
+        return {
+            "code": "warn",
+            "label": "Approaching Trough",
+            "detail": "Pressure steadily falling over 24h — cloud building with showers or a change possible.",
+        }
+    if d24 >= 4.0:
+        return {
+            "code": "good",
+            "label": "Post-Frontal Ridge",
+            "detail": "Rapid 24h pressure recovery — clearing skies and cooler, drier air building behind a trough.",
+        }
+    if d24 >= 2.0:
+        return {
+            "code": "good",
+            "label": "Ridge Building",
+            "detail": "Pressure climbing steadily over 24h — conditions stabilising and improving.",
+        }
+    if p >= 1020.0:
+        return {
+            "code": "good",
+            "label": "High Pressure Ridge",
+            "detail": "Established high pressure — mostly settled conditions with normal daily tide.",
+        }
+    if p <= 1009.0:
+        return {
+            "code": "fair",
+            "label": "Broad Trough / Low",
+            "detail": "Low ambient pressure lingering — humid or showery pattern remains possible.",
+        }
+    return {
+        "code": "neutral",
+        "label": "Settled Pattern",
+        "detail": "Little 24h synoptic change — normal subtropical morning peak and afternoon dip.",
+    }
+
+
+def _detect_pressure_events(
+    raw_hpa: list[float | None],
+    smooth_hpa: list[float | None],
+    hour_epochs: list[int],
+    swing_hpa: float = 2.0,
+) -> list[dict]:
+    """Find alternating synoptic ridges & troughs on the tide-filtered curve, snapped to raw extrema."""
+    valid_pts = [(i, v) for i, v in enumerate(smooth_hpa) if v is not None]
+    if len(valid_pts) < 12:
+        return []
+
+    raw_events: list[tuple[str, int]] = []
+    mode = None  # "rising" (searching for ridge) or "falling" (searching for trough)
+    hi_idx, hi_val = valid_pts[0]
+    lo_idx, lo_val = valid_pts[0]
+
+    for idx, val in valid_pts[1:]:
+        if mode is None:
+            if val > hi_val:
+                hi_idx, hi_val = idx, val
+            if val < lo_val:
+                lo_idx, lo_val = idx, val
+
+            if hi_val - val >= swing_hpa:
+                raw_events.append(("ridge", hi_idx))
+                mode = "falling"
+                lo_idx, lo_val = idx, val
+            elif val - lo_val >= swing_hpa:
+                raw_events.append(("trough", lo_idx))
+                mode = "rising"
+                hi_idx, hi_val = idx, val
+        elif mode == "rising":
+            if val > hi_val:
+                hi_idx, hi_val = idx, val
+            elif hi_val - val >= swing_hpa:
+                raw_events.append(("ridge", hi_idx))
+                mode = "falling"
+                lo_idx, lo_val = idx, val
+        else:
+            if val < lo_val:
+                lo_idx, lo_val = idx, val
+            elif val - lo_val >= swing_hpa:
+                raw_events.append(("trough", lo_idx))
+                mode = "rising"
+                hi_idx, hi_val = idx, val
+
+    n = len(raw_hpa)
+    events: list[dict] = []
+    for ev_type, sm_idx in raw_events:
+        # Skip edge artifacts at the very start of the 7-day window
+        if sm_idx < 3:
+            continue
+
+        # Snap to the true raw hourly peak/valley within ±6 hours
+        lo_win = max(0, sm_idx - 6)
+        hi_win = min(n - 1, sm_idx + 6)
+        window_pts = [
+            (j, raw_hpa[j]) for j in range(lo_win, hi_win + 1) if raw_hpa[j] is not None
+        ]
+        if not window_pts:
+            continue
+
+        snap_idx, snap_val = (
+            max(window_pts, key=lambda x: x[1])
+            if ev_type == "ridge"
+            else min(window_pts, key=lambda x: x[1])
+        )
+        if snap_idx < 2 or snap_idx > n - 2:
+            continue
+        if events and abs(snap_idx - events[-1]["index"]) < 8:
+            continue
+
+        dt = datetime.fromtimestamp(hour_epochs[snap_idx], tz=TIMEZONE)
+        events.append({
+            "index": snap_idx,
+            "ts": hour_epochs[snap_idx],
+            "type": ev_type,
+            "code": "H" if ev_type == "ridge" else "L",
+            "label": "Ridge" if ev_type == "ridge" else "Trough",
+            "hpa": round(float(snap_val), 1),
+            "short_time": dt.strftime("%a %I %p").replace(" 0", " "),
+            "full_time": dt.strftime("%a %d %b, %I:%M %p").lstrip("0"),
+        })
+
+    return events
+
+
+@app.get("/api/pressure/tracker")
+def get_pressure_tracker():
+    now_local = datetime.now(TIMEZONE)
+    now_epoch = time.time()
+
+    if PRESSURE_TRACKER_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(PRESSURE_TRACKER_CACHE_FILE.read_text(encoding="utf-8"))
+            if now_epoch - cached.get("fetched_epoch", 0) < PRESSURE_TRACKER_CACHE_TTL:
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    end_hour = (int(now_epoch) // 3600) * 3600
+    start_hour = end_hour - (168 * 3600)
+    query_since = start_hour - (12 * 3600)  # Extra 12h buffer for left-edge smoothing
+
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT dateTime, usUnits, barometer, rain
+                FROM archive
+                WHERE dateTime >= %s
+                ORDER BY dateTime ASC
+            """, (query_since,))
+            rows = cur.fetchall() or []
+        conn.close()
+    except pymysql.MySQLError as exc:
+        raise HTTPException(status_code=503, detail=f"Database error: {exc}")
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="No barometric records found")
+
+    # Bucket archive rows into hourly slots
+    baro_buckets: dict[int, list[float]] = {}
+    rain_buckets: dict[int, float] = {}
+    latest_baro = None
+    latest_ts = None
+    baro_raw_series: list[tuple[int, float]] = []
+
+    for row in rows:
+        ts = int(row["dateTime"])
+        u = row["usUnits"]
+        h_key = (ts // 3600) * 3600
+
+        if row["barometer"] is not None:
+            b_val = to_metric(row["barometer"], "pressure", u)
+            if b_val is not None:
+                baro_buckets.setdefault(h_key, []).append(float(b_val))
+                baro_raw_series.append((ts, float(b_val)))
+                latest_baro = float(b_val)
+                latest_ts = ts
+
+        if row["rain"] is not None:
+            r_mm = _rain_to_mm_exact(row["rain"], u)
+            if r_mm > 0:
+                rain_buckets[h_key] = rain_buckets.get(h_key, 0.0) + r_mm
+
+    # Build contiguous hourly timeline from query_since through the latest populated hour
+    last_baro_hour = max(baro_buckets.keys()) if baro_buckets else end_hour
+    full_hours = list(range(query_since, last_baro_hour + 3600, 3600))
+    full_raw = [
+        round(sum(baro_buckets[h]) / len(baro_buckets[h]), 1) if h in baro_buckets else None
+        for h in full_hours
+    ]
+
+    # 13-hour centered moving average cancels Brisbane's 12h semi-diurnal pressure tide
+    full_smooth: list[float | None] = []
+    total_h = len(full_raw)
+    for i in range(total_h):
+        if full_raw[i] is None:
+            full_smooth.append(None)
+            continue
+        lo = max(0, i - 6)
+        hi = min(total_h, i + 7)
+        win_vals = [v for v in full_raw[lo:hi] if v is not None]
+        full_smooth.append(round(sum(win_vals) / len(win_vals), 2) if len(win_vals) >= 4 else full_raw[i])
+
+    # Slice down to the visible 7-day window
+    vis_start_idx = next((idx for idx, h in enumerate(full_hours) if h >= start_hour), 0)
+    vis_hours = full_hours[vis_start_idx:]
+    vis_raw = full_raw[vis_start_idx:]
+    vis_smooth = full_smooth[vis_start_idx:]
+    vis_rain = [round(rain_buckets.get(h, 0.0), 1) for h in vis_hours]
+    vis_labels = [
+        datetime.fromtimestamp(h, tz=TIMEZONE).strftime("%a %H:%M") for h in vis_hours
+    ]
+
+    # Exact 3-hour and 24-hour pressure deltas from 5-min archive points
+    delta_3h = None
+    delta_24h = None
+    if latest_baro is not None and latest_ts is not None:
+        target_3h = latest_ts - 3 * 3600
+        cand_3h = [p for p in baro_raw_series if abs(p[0] - target_3h) <= 1800]
+        if cand_3h:
+            ref_3h = min(cand_3h, key=lambda p: abs(p[0] - target_3h))[1]
+            delta_3h = round(latest_baro - ref_3h, 1)
+
+        target_24h = latest_ts - 24 * 3600
+        cand_24h = [p for p in baro_raw_series if abs(p[0] - target_24h) <= 2700]
+        if cand_24h:
+            ref_24h = min(cand_24h, key=lambda p: abs(p[0] - target_24h))[1]
+            delta_24h = round(latest_baro - ref_24h, 1)
+
+    # 7-day pressure min/max
+    vis_valid = [(vis_hours[i], vis_raw[i]) for i in range(len(vis_raw)) if vis_raw[i] is not None]
+    min_7d = None
+    max_7d = None
+    if vis_valid:
+        lo_h, lo_v = min(vis_valid, key=lambda x: x[1])
+        hi_h, hi_v = max(vis_valid, key=lambda x: x[1])
+        min_7d = {
+            "hpa": round(lo_v, 1),
+            "time": datetime.fromtimestamp(lo_h, tz=TIMEZONE).strftime("%a %d %b, %I:%M %p").lstrip("0"),
+        }
+        max_7d = {
+            "hpa": round(hi_v, 1),
+            "time": datetime.fromtimestamp(hi_h, tz=TIMEZONE).strftime("%a %d %b, %I:%M %p").lstrip("0"),
+        }
+
+    events = _detect_pressure_events(vis_raw, vis_smooth, vis_hours, swing_hpa=2.0)
+    regime = _classify_pressure_regime(latest_baro, delta_3h, delta_24h)
+
+    payload = {
+        "fetched_epoch": now_epoch,
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "current_hpa": round(latest_baro, 1) if latest_baro is not None else None,
+        "delta_3h": delta_3h,
+        "delta_24h": delta_24h,
+        "range_hpa": round(max_7d["hpa"] - min_7d["hpa"], 1) if (min_7d and max_7d) else None,
+        "min_7d": min_7d,
+        "max_7d": max_7d,
+        "regime": regime,
+        "events": events,
+        "series": {
+            "labels": vis_labels,
+            "hpa": vis_raw,
+            "smooth_hpa": [round(v, 1) if v is not None else None for v in vis_smooth],
+            "rain_mm": vis_rain,
+        },
+    }
+
+    try:
+        PRESSURE_TRACKER_CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+    return payload
 
 @app.get("/api/cam/latest")
 def get_latest_cam(preview: str | None = Query(default=None)):

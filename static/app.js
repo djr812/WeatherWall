@@ -2352,6 +2352,7 @@ const CARD_PAGE_MAP = {
   "card-storm-event": "/storms#card-storm-event",
   "card-fire": "/storms#card-fire",
   "card-chart": "/forecast#card-chart",
+  "card-pressure-tracker": "/forecast#card-pressure-tracker",
   "card-rainfall": "/storms#card-storm-event",
   "card-records": "/climate#card-records",
   "card-history": "/climate#card-history",
@@ -4153,6 +4154,369 @@ async function fetchLightning() {
   }
 }
 
+let pressureTrackerChart = null;
+
+function formatSignedHpa(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return "--";
+  const n = Math.abs(Number(val)) < 0.05 ? 0 : Number(val);
+  const sign = n > 0 ? "+" : "";
+  return `${sign}${n.toFixed(1)} hPa`;
+}
+
+const pressureAnnotationsPlugin = {
+  id: "pressureAnnotations",
+  afterDatasetsDraw(chart, _args, opts) {
+    const events = Array.isArray(opts?.events) ? opts.events : [];
+    const { ctx, chartArea, scales } = chart;
+    const xScale = scales?.x;
+    const yScale = scales?.y;
+    if (!chartArea || !xScale || !yScale) return;
+
+    const { left, right, top, bottom } = chartArea;
+    ctx.save();
+
+    // Subtle 1013.2 hPa standard-atmosphere reference line when in range
+    const stdY = yScale.getPixelForValue(1013.2);
+    if (Number.isFinite(stdY) && stdY >= top + 6 && stdY <= bottom - 6) {
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+      ctx.moveTo(left, stdY);
+      ctx.lineTo(right, stdY);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+      ctx.fillStyle = "rgba(148, 163, 184, 0.7)";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "bottom";
+      ctx.fillText("1013 hPa", right - 6, stdY - 3);
+    }
+
+    // Ridge (H) and Trough (L) callout markers
+    events.forEach((ev) => {
+      const x = xScale.getPixelForValue(ev.index);
+      const y = yScale.getPixelForValue(ev.hpa);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (x < left - 2 || x > right + 2) return;
+
+      const isRidge = ev.type === "ridge";
+      const accent = isRidge ? "#34d399" : "#fb923c";
+      const fillBg = isRidge ? "rgba(16, 185, 129, 0.22)" : "rgba(249, 115, 22, 0.24)";
+      const textCol = isRidge ? "#a7f3d0" : "#fed7aa";
+
+      // Vertical stem to the curve point
+      const offset = isRidge ? -26 : 26;
+      const badgeY = Math.max(top + 14, Math.min(bottom - 14, y + offset));
+
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = accent;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, badgeY + (isRidge ? 10 : -10));
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Point dot on pressure line
+      ctx.beginPath();
+      ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = "#0f172a";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = accent;
+      ctx.stroke();
+
+      // Compact callout pill: "H 1021.6" or "L 1007.3"
+      const pillText = `${ev.code} ${Number(ev.hpa).toFixed(1)}`;
+      ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+      const textW = ctx.measureText(pillText).width;
+      const pillW = textW + 14;
+      const pillH = 20;
+      const pillX = Math.max(left + 4, Math.min(right - pillW - 4, x - pillW / 2));
+      const pillY = badgeY - pillH / 2;
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(pillX, pillY, pillW, pillH, 999);
+      } else {
+        ctx.rect(pillX, pillY, pillW, pillH);
+      }
+      ctx.fill();
+
+      ctx.fillStyle = fillBg;
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = accent;
+      ctx.stroke();
+
+      ctx.fillStyle = textCol;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pillText, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
+    });
+
+    ctx.restore();
+  },
+};
+
+function renderPressureTrackerChart(data) {
+  const canvas = document.getElementById("pressure-tracker-chart");
+  if (!canvas || typeof Chart === "undefined") return;
+
+  const series = data.series || {};
+  const labels = series.labels || [];
+  const rawHpa = series.hpa || [];
+  const smoothHpa = series.smooth_hpa || [];
+  const rainMm = series.rain_mm || [];
+  const events = Array.isArray(data.events) ? data.events : [];
+
+  if (pressureTrackerChart) {
+    pressureTrackerChart.destroy();
+    pressureTrackerChart = null;
+  }
+
+  const validHpa = rawHpa.filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v))).map(Number);
+  const minVal = validHpa.length ? Math.min(...validHpa) : 1005;
+  const maxVal = validHpa.length ? Math.max(...validHpa) : 1025;
+  const yMin = Math.floor(minVal - 2.5);
+  const yMax = Math.ceil(maxVal + 2.5);
+
+  const maxRain = rainMm.reduce((acc, v) => Math.max(acc, Number(v || 0)), 0);
+  const rainAxisMax = Math.max(10, Math.ceil(maxRain * 3.2));
+
+  pressureTrackerChart = new Chart(canvas.getContext("2d"), {
+    type: "bar",
+    plugins: [pressureAnnotationsPlugin],
+    data: {
+      labels,
+      datasets: [
+        {
+          type: "bar",
+          label: "Hourly Rain (mm)",
+          data: rainMm.map((v) => (v && v > 0 ? v : null)),
+          yAxisID: "yRain",
+          backgroundColor: "rgba(96, 165, 250, 0.34)",
+          borderColor: "rgba(96, 165, 250, 0.65)",
+          borderWidth: 1,
+          borderRadius: 2,
+          barPercentage: 0.9,
+          categoryPercentage: 0.9,
+          order: 3,
+        },
+        {
+          type: "line",
+          label: "Hourly Pressure (hPa)",
+          data: rawHpa,
+          yAxisID: "y",
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56, 189, 248, 0.10)",
+          borderWidth: 1.8,
+          tension: 0.25,
+          fill: true,
+          spanGaps: true,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          order: 2,
+        },
+        {
+          type: "line",
+          label: "13h Tide-Filtered Trend (hPa)",
+          data: smoothHpa,
+          yAxisID: "y",
+          borderColor: "rgba(248, 250, 252, 0.86)",
+          backgroundColor: "transparent",
+          borderWidth: 2,
+          borderDash: [6, 4],
+          tension: 0.35,
+          fill: false,
+          spanGaps: true,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          order: 1,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        pressureAnnotations: { events },
+        tooltip: {
+          backgroundColor: "rgba(15, 23, 42, 0.94)",
+          borderColor: "rgba(148, 163, 184, 0.3)",
+          borderWidth: 1,
+          titleColor: "#f8fafc",
+          bodyColor: "#e2e8f0",
+          padding: 10,
+          callbacks: {
+            label(ctx) {
+              const v = ctx.parsed.y;
+              if (v === null || v === undefined) return null;
+              if (ctx.dataset.yAxisID === "yRain") {
+                return `Hourly Rain: ${Number(v).toFixed(1)} mm`;
+              }
+              return `${ctx.dataset.label}: ${Number(v).toFixed(1)} hPa`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          ticks: {
+            color: "#94a3b8",
+            autoSkip: true,
+            maxTicksLimit: 8,
+            maxRotation: 0,
+            font: { size: 11 },
+          },
+          grid: { color: "rgba(148, 163, 184, 0.08)" },
+        },
+        y: {
+          position: "left",
+          min: yMin,
+          max: yMax,
+          ticks: {
+            color: "#94a3b8",
+            font: { size: 11 },
+            callback: (val) => `${val}`,
+          },
+          grid: { color: "rgba(148, 163, 184, 0.1)" },
+        },
+        yRain: {
+          position: "right",
+          display: false,
+          beginAtZero: true,
+          max: rainAxisMax,
+          grid: { drawOnChartArea: false },
+        },
+      },
+    },
+  });
+}
+
+function renderPressureTracker(data) {
+  const card = document.getElementById("card-pressure-tracker");
+  if (!card || !data) return;
+
+  const regime = data.regime || { code: "neutral", label: "Settled", detail: "" };
+  const regimeCode = regime.code || "neutral";
+
+  card.classList.remove("regime-neutral", "regime-good", "regime-fair", "regime-warn", "regime-storm");
+  card.classList.add(`regime-${regimeCode}`);
+
+  const pill = document.getElementById("pressure-regime-pill");
+  if (pill) {
+    pill.textContent = regime.label || "--";
+    pill.className = `pressure-regime-pill regime-${regimeCode}`;
+  }
+
+  setText(
+    "pressure-updated",
+    data.updated_display ? `Updated ${data.updated_display} · WeeWX` : "WeeWX"
+  );
+  setText("pressure-regime-detail", regime.detail || "");
+
+  // 1. Current Barometer + 3h delta
+  setText(
+    "pres-now-val",
+    data.current_hpa !== null && data.current_hpa !== undefined
+      ? `${Number(data.current_hpa).toFixed(1)} hPa`
+      : "--"
+  );
+  setText("pres-now-sub", `3h change: ${formatSignedHpa(data.delta_3h)}`);
+
+  // 2. 24-Hour Synoptic Change
+  const d24 = data.delta_24h;
+  const tile24 = document.getElementById("pres-tile-24h");
+  if (tile24) {
+    tile24.classList.remove("is-rise", "is-drop", "is-steep-drop");
+    if (d24 !== null && d24 !== undefined) {
+      if (Number(d24) <= -4.0) tile24.classList.add("is-steep-drop");
+      else if (Number(d24) <= -2.0) tile24.classList.add("is-drop");
+      else if (Number(d24) >= 2.0) tile24.classList.add("is-rise");
+    }
+  }
+  setText("pres-24h-val", formatSignedHpa(d24));
+  setText(
+    "pres-24h-sub",
+    data.range_hpa !== null && data.range_hpa !== undefined
+      ? `7d span: ${Number(data.range_hpa).toFixed(1)} hPa`
+      : "Tide-free synoptic shift"
+  );
+
+  // 3. 7-Day High & Low
+  if (data.max_7d) {
+    setText("pres-max-val", `${Number(data.max_7d.hpa).toFixed(1)} hPa`);
+    setText("pres-max-sub", data.max_7d.time || "--");
+  } else {
+    setText("pres-max-val", "--");
+    setText("pres-max-sub", "--");
+  }
+
+  if (data.min_7d) {
+    setText("pres-min-val", `${Number(data.min_7d.hpa).toFixed(1)} hPa`);
+    setText("pres-min-sub", data.min_7d.time || "--");
+  } else {
+    setText("pres-min-val", "--");
+    setText("pres-min-sub", "--");
+  }
+
+  // 4. Detected Ridges & Troughs list
+  const evWrap = document.getElementById("pressure-events-wrap");
+  const evList = document.getElementById("pressure-events-list");
+  const events = Array.isArray(data.events) ? data.events : [];
+
+  if (evWrap && evList) {
+    evList.innerHTML = "";
+    if (!events.length) {
+      evWrap.hidden = true;
+    } else {
+      events.forEach((ev) => {
+        const chip = document.createElement("div");
+        chip.className = `pressure-event-chip is-${ev.type}`;
+
+        const badge = document.createElement("span");
+        badge.className = `pres-ev-badge is-${ev.type}`;
+        badge.textContent = ev.code;
+
+        const body = document.createElement("div");
+        body.className = "pres-ev-body";
+
+        const top = document.createElement("strong");
+        top.textContent = `${ev.label} · ${Number(ev.hpa).toFixed(1)} hPa`;
+
+        const sub = document.createElement("span");
+        sub.textContent = ev.full_time || ev.short_time || "";
+
+        body.append(top, sub);
+        chip.append(badge, body);
+        evList.appendChild(chip);
+      });
+      evWrap.hidden = false;
+    }
+  }
+
+  renderPressureTrackerChart(data);
+}
+
+async function fetchPressureTracker() {
+  try {
+    const res = await fetch("/api/pressure/tracker", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderPressureTracker(data);
+  } catch (err) {
+    console.error("Pressure tracker fetch failed:", err);
+    setText("pressure-updated", "Unavailable");
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   const page = getCurrentPage();
   applyPreviewToLinks();
@@ -4217,12 +4581,14 @@ document.addEventListener("DOMContentLoaded", () => {
     fetchHazardsSummary();
     fetchForecast();
     fetchHistory(activeRange, true);
+    fetchPressureTracker();
     fetchCapitals();
 
     setInterval(fetchHeaderWeather, 60 * 1000);
     setInterval(fetchHazardsSummary, 2 * 60 * 1000);
     setInterval(fetchForecast, 30 * 60 * 1000);
     setInterval(() => fetchHistory(activeRange, true), HISTORY_TTL_MS);
+    setInterval(fetchPressureTracker, 5 * 60 * 1000);
     setInterval(fetchCapitals, 15 * 60 * 1000);
     return;
   }
