@@ -3866,6 +3866,157 @@ def get_lightning_proximity(preview: str | None = Query(default=None)):
 
 FAVICON_PATH = Path(__file__).resolve().parent / "static" / "favicon.svg"
 
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+@app.get("/api/hazards")
+async def get_hazards_summary(preview: str | None = Query(default=None)):
+    """Lightweight aggregated hazard feed for the top banner and Live Overview badges."""
+    import asyncio
+
+    now_local = datetime.now(TIMEZONE)
+
+    bom_prev = "storm" if preview in ("storm", "all") else None
+    fire_prev = preview if preview in ("fire", "all") else None
+    creek_prev = preview if preview in ("flood", "all") else None
+    rain_prev = preview if preview in ("rain", "all") else None
+    ltg_prev = preview if preview in ("lightning", "all") else None
+
+    async def _safe_async(coro):
+        try:
+            return await coro
+        except Exception:
+            return None
+
+    async def _safe_sync(fn, *args, **kwargs):
+        try:
+            return await asyncio.to_thread(fn, *args, **kwargs)
+        except Exception:
+            return None
+
+    bom_res, fire_res, creek_res, storm_res, ltg_res = await asyncio.gather(
+        _safe_async(get_bom_warnings(preview=bom_prev)),
+        _safe_async(get_fire_status(preview=fire_prev)),
+        _safe_async(get_kedron_brook(preview=creek_prev)),
+        _safe_sync(get_storm_event, preview=rain_prev),
+        _safe_sync(get_lightning_proximity, preview=ltg_prev),
+    )
+
+    # Trim heavy chart/sparkline arrays so /api/hazards stays small and fast
+    creek_slim = None
+    if isinstance(creek_res, dict):
+        creek_slim = {
+            "updated_display": creek_res.get("updated_display"),
+            "highest_status": creek_res.get("highest_status"),
+            "gauges": [
+                {
+                    "key": g.get("key"),
+                    "name": g.get("name"),
+                    "available": g.get("available"),
+                    "current_m": g.get("current_m"),
+                    "measured_display": g.get("measured_display"),
+                    "trend_label": g.get("trend_label"),
+                    "status": g.get("status"),
+                    "thresholds": g.get("thresholds"),
+                }
+                for g in (creek_res.get("gauges") or [])
+            ],
+        }
+
+    fire_slim = None
+    today_fire_rating = {"code": "no_rating", "label": "No Rating"}
+    if isinstance(fire_res, dict):
+        days = fire_res.get("days") or []
+        if days and isinstance(days[0], dict) and isinstance(days[0].get("rating"), dict):
+            today_fire_rating = days[0]["rating"]
+        fire_slim = {
+            "updated_display": fire_res.get("updated_display"),
+            "source_url": fire_res.get("source_url"),
+            "highest_rating": fire_res.get("highest_rating"),
+            "highest_incident_level": fire_res.get("highest_incident_level"),
+            "smoke_preview_pm25": fire_res.get("smoke_preview_pm25"),
+            "incidents": fire_res.get("incidents") or [],
+        }
+
+    storm_slim = None
+    if isinstance(storm_res, dict):
+        storm_slim = {
+            "updated_display": storm_res.get("updated_display"),
+            "has_event": storm_res.get("has_event"),
+            "is_active": storm_res.get("is_active"),
+            "status": storm_res.get("status"),
+            "status_label": storm_res.get("status_label"),
+            "total_mm": storm_res.get("total_mm"),
+            "peak_rate_mm_hr": storm_res.get("peak_rate_mm_hr"),
+            "peak_rate_time": storm_res.get("peak_rate_time"),
+            "max_gust_kmh": storm_res.get("max_gust_kmh"),
+            "start_display": storm_res.get("start_display"),
+            "end_display": storm_res.get("end_display"),
+        }
+
+    ltg_slim = None
+    if isinstance(ltg_res, dict):
+        ltg_slim = {
+            "updated_display": ltg_res.get("updated_display"),
+            "phase": ltg_res.get("phase"),
+            "phase_label": ltg_res.get("phase_label"),
+            "guidance": ltg_res.get("guidance"),
+            "banner_severity": ltg_res.get("banner_severity"),
+            "movement_label": ltg_res.get("movement_label"),
+            "strikes_15m": ltg_res.get("strikes_15m"),
+            "strikes_1h": ltg_res.get("strikes_1h"),
+            "closest_30m_km": ltg_res.get("closest_30m_km"),
+            "barometer_delta_15m": ltg_res.get("barometer_delta_15m"),
+            "all_clear_remaining_min": ltg_res.get("all_clear_remaining_min"),
+            "all_clear_at": ltg_res.get("all_clear_at"),
+        }
+
+    bom_count = len((bom_res or {}).get("warnings") or []) if isinstance(bom_res, dict) and bom_res.get("active") else 0
+
+    return {
+        "updated_display": now_local.strftime("%I:%M %p").lstrip("0"),
+        "warnings": bom_res if isinstance(bom_res, dict) else None,
+        "fire": fire_slim,
+        "creek": creek_slim,
+        "storm": storm_slim,
+        "lightning": ltg_slim,
+        "summary": {
+            "bom_active_count": bom_count,
+            "lightning_phase": (ltg_slim or {}).get("phase") or "quiet",
+            "lightning_label": (ltg_slim or {}).get("phase_label") or "Quiet",
+            "creek_code": ((creek_slim or {}).get("highest_status") or {}).get("code") or "normal",
+            "creek_label": ((creek_slim or {}).get("highest_status") or {}).get("label") or "Normal",
+            "fire_rating_code": today_fire_rating.get("code") or "no_rating",
+            "fire_rating_label": today_fire_rating.get("label") or "No Rating",
+            "fire_incidents_count": len((fire_slim or {}).get("incidents") or []),
+            "storm_status": (storm_slim or {}).get("status") or "none",
+            "storm_label": (storm_slim or {}).get("status_label") or "No Recent Storm",
+            "storm_total_mm": (storm_slim or {}).get("total_mm"),
+        },
+    }
+
+
+def _serve_page(filename: str) -> FileResponse:
+    page_path = STATIC_DIR / filename
+    if not page_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Page {filename} not found")
+    return FileResponse(page_path, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/forecast", include_in_schema=False)
+def get_forecast_page():
+    return _serve_page("forecast.html")
+
+
+@app.get("/storms", include_in_schema=False)
+def get_storms_page():
+    return _serve_page("storms.html")
+
+
+@app.get("/climate", include_in_schema=False)
+def get_climate_page():
+    return _serve_page("climate.html")
+
 @app.get("/favicon.ico", include_in_schema=False)
 def get_favicon():
     if not FAVICON_PATH.is_file():

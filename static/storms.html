@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Weather Wall — Radar & Hazards</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/styles.css?v=51" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
+  <script src="/app.js?v=51" defer></script>
+</head>
+<body data-page="storms">
+  <header class="topbar">
+    <a class="brand brand-link" href="/" data-preserve-preview="1">
+      <h1>Weather Wall</h1>
+      <span class="subtitle">weather.djrogers.net.au</span>
+    </a>
+    <div class="sun-pill" id="sun-pill" title="Ferny Grove solar &amp; lunar status">
+      <span class="sun-item sun-rise">
+        <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3v5m0-5-2.5 2.5M12 3l2.5 2.5M4.5 18h15M7 18a5 5 0 0 1 10 0M5.6 11.6l1.4 1.4M18.4 11.6l-1.4 1.4" />
+        </svg>
+        <span class="sun-label">Sunrise</span>
+        <strong id="sunrise-time">--</strong>
+      </span>
+
+      <span class="sun-divider" aria-hidden="true"></span>
+
+      <span class="sun-item sun-set">
+        <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 8V3m0 5-2.5-2.5M12 8l2.5-2.5M4.5 18h15M7 18a5 5 0 0 1 10 0M5.6 11.6l1.4 1.4M18.4 11.6l-1.4 1.4" />
+        </svg>
+        <span class="sun-label">Sunset</span>
+        <strong id="sunset-time">--</strong>
+      </span>
+
+      <span class="sun-divider" aria-hidden="true"></span>
+
+      <span class="sun-item sun-countdown" id="sun-countdown-wrap">
+        <span class="sun-label" id="sun-countdown-label">Daylight left</span>
+        <strong id="sun-countdown-value">--</strong>
+      </span>
+
+      <span class="sun-divider" aria-hidden="true"></span>
+
+      <span class="sun-item moon-item" id="moon-item" title="Moon phase">
+        <span class="moon-icon-wrap" id="moon-icon" aria-hidden="true"></span>
+        <span class="moon-meta" id="moon-label">--</span>
+      </span>
+    </div>
+    <div class="status-pill" id="status-pill">
+      <span class="dot"></span>
+      <span id="status-text">Connecting...</span>
+      <span class="divider">•</span>
+      <span id="last-updated">--</span>
+    </div>
+  </header>
+
+  <nav class="site-nav" aria-label="WeatherWall sections">
+    <div class="site-nav-inner">
+      <a class="site-nav-link" href="/" data-preserve-preview="1">Live Overview</a>
+      <a class="site-nav-link" href="/forecast" data-preserve-preview="1">Forecast &amp; Trends</a>
+      <a class="site-nav-link active" href="/storms" aria-current="page" data-preserve-preview="1">Radar &amp; Hazards <span class="nav-alert-dot" id="nav-storms-dot" hidden aria-hidden="true"></span></a>
+      <a class="site-nav-link" href="/climate" data-preserve-preview="1">Rainfall &amp; Records</a>
+    </div>
+  </nav>
+
+  <section class="warnings-banner" id="warnings-banner" aria-live="polite" hidden></section>
+
+  <main class="bento-grid">
+    <section class="subpage-bar" aria-label="Radar &amp; Hazards navigation">
+      <div class="subpage-bar-title">
+        <h2>Radar &amp; Hazards</h2>
+        <span class="muted small">Live rain radar, lightning proximity, Kedron Brook stream heights, storm rainfall, and fire watch</span>
+      </div>
+      <div class="subpage-bar-links">
+      <a class="subpage-jump-btn" href="/" data-preserve-preview="1">&larr; Live Overview</a>
+      <a class="subpage-jump-btn" href="/forecast" data-preserve-preview="1">Forecast &amp; Trends</a>
+      <a class="subpage-jump-btn" href="/climate" data-preserve-preview="1">Rainfall &amp; Records &rarr;</a>
+      </div>
+    </section>
+
+    <section class="card card-radar" id="card-radar">
+      <div class="card-header-row">
+        <div class="card-label" id="radar-title">Live Rain Radar — Ferny Grove</div>
+        <div class="radar-controls">
+          <div class="range-toggle" role="group" aria-label="Radar overlay">
+            <button class="radar-btn active" data-layer="radar" type="button">Radar</button>
+            <button class="radar-btn" data-layer="rain" type="button">Rain &amp; Thunder</button>
+            <button class="radar-btn" data-layer="wind" type="button">Wind</button>
+            <button class="radar-btn" data-layer="satellite" type="button">Satellite</button>
+          </div>
+          <button class="btn-subtle" id="btn-reset-radar" type="button" title="Recenter map on Ferny Grove">
+            Recenter
+          </button>
+        </div>
+      </div>
+
+      <div class="radar-frame-wrap">
+        <iframe
+          id="windy-radar-frame"
+          title="Live Weather Radar for Ferny Grove, Brisbane"
+          loading="lazy"
+          referrerpolicy="no-referrer-when-downgrade"
+          src="https://embed.windy.com/embed.html?type=map&location=coordinates&metricRain=mm&metricTemp=%C2%B0C&metricWind=km/h&zoom=9&overlay=radar&product=radar&level=surface&lat=-27.4028&lon=152.9282&marker=true"
+        ></iframe>
+      </div>
+
+      <div class="card-crosslinks">
+          <a class="crosslink-btn" href="/forecast" data-preserve-preview="1">7-Day &amp; 24h Forecast &rarr;</a>
+          <a class="crosslink-btn" href="/forecast#card-chart" data-preserve-preview="1">24h / 7d Wind &amp; Rain Trends &rarr;</a>
+      </div>
+    </section>
+
+    <section class="card card-lightning-tracker phase-quiet" id="card-lightning">
+      <div class="card-header-row">
+        <div class="card-label">Storm &amp; Lightning Proximity — Ferny Grove</div>
+        <div class="ltg-header-meta">
+          <span class="ltg-phase-pill phase-quiet" id="lightning-phase-pill">Quiet</span>
+          <span class="ltg-trend-pill" id="lightning-trend-pill" hidden>--</span>
+          <span class="ltg-clear-pill" id="lightning-clear-pill" hidden>--</span>
+          <span class="muted small" id="lightning-updated">Loading WeeWX telemetry...</span>
+        </div>
+      </div>
+
+      <div class="ltg-guidance" id="lightning-guidance">
+        Checking local lightning, barometric pressure, and wind gust sensors...
+      </div>
+
+      <div class="ltg-metrics-grid">
+        <div class="ltg-metric" id="ltg-tile-closest">
+          <div class="record-label">Closest Strike (30m)</div>
+          <div class="ltg-metric-val" id="ltg-closest-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-closest-sub">--</div>
+        </div>
+
+        <div class="ltg-metric" id="ltg-tile-activity">
+          <div class="record-label">Strike Activity</div>
+          <div class="ltg-metric-val" id="ltg-activity-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-activity-sub">--</div>
+        </div>
+
+        <div class="ltg-metric" id="ltg-tile-barom">
+          <div class="record-label">15-Min Pressure</div>
+          <div class="ltg-metric-val" id="ltg-barom-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-barom-sub">--</div>
+        </div>
+
+        <div class="ltg-metric" id="ltg-tile-gust">
+          <div class="record-label">Peak Gust (15m)</div>
+          <div class="ltg-metric-val" id="ltg-gust-val">--</div>
+          <div class="ltg-metric-sub" id="ltg-gust-sub">--</div>
+        </div>
+      </div>
+
+      <div class="ltg-quiet-bar" id="lightning-quiet-bar">
+        <span class="ltg-quiet-dot" aria-hidden="true"></span>
+        <span id="lightning-quiet-text">Quiet skies — no lightning strikes detected in the past 3 hours.</span>
+      </div>
+
+      <div class="ltg-chart-wrap" id="lightning-chart-wrap" hidden>
+        <div class="ltg-chart-head">
+          <span class="ltg-sub-label">3-Hour Strike Proximity Timeline</span>
+          <div class="ltg-zone-legend" aria-label="Proximity zones">
+            <span class="ltg-zone-key zone-overhead">0–10 km Overhead</span>
+            <span class="ltg-zone-key zone-near">10–20 km Near</span>
+            <span class="ltg-zone-key zone-distant">20–40 km Distant</span>
+          </div>
+        </div>
+        <div class="ltg-chart-canvas-box">
+          <canvas
+            id="lightning-chart"
+            aria-label="3-hour lightning strike distance scatter chart"
+          ></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section class="card card-creek" id="card-creek">
+      <div class="card-header-row">
+        <div class="card-label">Kedron Brook — Live Stream Height</div>
+        <div class="creek-header-meta">
+          <span class="badge creek-badge sev-normal" id="creek-overall-badge">--</span>
+          <span class="muted small" id="creek-updated">Loading BCC gauges...</span>
+          <button
+            class="btn-subtle creek-cam-btn"
+            id="btn-creek-cams"
+            type="button"
+            title="View live QLDTraffic corridor cameras near Kedron Brook"
+          >
+            Live Corridor Cams
+          </button>
+          <a
+            class="btn-subtle creek-ext-link"
+            href="https://www.brisbane.qld.gov.au/community-support-and-safety/natural-disasters-and-emergencies/emergency-dashboard"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open Brisbane City Council Emergency Dashboard (flood cameras & alerts)"
+          >
+            BCC Flood Map ↗
+          </a>
+        </div>
+      </div>
+
+      <div class="creek-grid" id="creek-grid">
+        <div class="muted small">Loading Kedron Brook stream heights...</div>
+      </div>
+    </section>
+
+    <!-- Active / Latest Storm Event Rain Summary -->
+    <section class="card card-storm-event" id="card-storm-event">
+      <div class="card-header-row">
+        <div class="card-label">Storm Event Rain Summary</div>
+        <a class="crosslink-btn" href="/climate#card-rainfall" data-preserve-preview="1">Full Rainfall &amp; Streaks &rarr;</a>
+      </div>
+
+      <div class="storm-event-box status-recent" id="storm-event-box" hidden>
+        <div class="storm-event-head">
+          <div class="storm-event-badges">
+            <span class="storm-event-pill" id="storm-event-pill">Last Storm Event</span>
+            <span class="storm-midnight-pill" id="storm-midnight-pill" hidden>Crossed Midnight</span>
+          </div>
+          <span class="muted small" id="storm-event-window">--</span>
+        </div>
+
+        <div class="storm-event-metrics">
+          <div class="storm-metric">
+            <div class="record-label">Event Total</div>
+            <div class="storm-metric-val" id="storm-ev-total">--</div>
+            <div class="rain-sub" id="storm-ev-total-sub">--</div>
+          </div>
+          <div class="storm-metric">
+            <div class="record-label">Peak Rain Rate</div>
+            <div class="storm-metric-val" id="storm-ev-rate">--</div>
+            <div class="rain-sub" id="storm-ev-rate-sub">--</div>
+          </div>
+          <div class="storm-metric">
+            <div class="record-label">Max Storm Gust</div>
+            <div class="storm-metric-val" id="storm-ev-gust">--</div>
+            <div class="rain-sub" id="storm-ev-gust-sub">--</div>
+          </div>
+          <div class="storm-metric">
+            <div class="record-label">Duration</div>
+            <div class="storm-metric-val" id="storm-ev-dur">--</div>
+            <div class="rain-sub" id="storm-ev-dur-sub">--</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="muted small" id="storm-event-empty" hidden>
+        No measurable rain events recorded in the past 14 days.
+      </div>
+    </section>
+
+    <section class="card card-fire" id="card-fire">
+      <div class="card-header-row">
+        <div class="card-label">Fire Danger &amp; Bushfire Watch — Ferny Grove</div>
+        <div class="fire-header-meta">
+          <span class="fdr-pill fdr-none" id="fire-today-badge">--</span>
+          <span class="muted small" id="fire-updated">Loading BOM &amp; QFD feeds...</span>
+          <a
+            class="btn-subtle creek-ext-link"
+            id="fire-qfd-link"
+            href="https://www.fire.qld.gov.au/Current-Incidents"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open Queensland Fire Department Current Warnings &amp; Incidents"
+          >
+            QFD Warnings Map ↗
+          </a>
+        </div>
+      </div>
+
+      <div class="fire-outlook-grid" id="fire-outlook-grid">
+        <div class="muted small">Loading 4-day Fire Danger outlook...</div>
+      </div>
+
+      <div class="fire-smoke-strip smoke-good" id="fire-smoke-strip" hidden>
+        <div class="fire-smoke-main">
+          <span class="smoke-pill smoke-good" id="fire-smoke-pill">Smoke: Good</span>
+          <span class="fire-smoke-val" id="fire-smoke-val">Local PM2.5: -- µg/m³</span>
+          <span class="fire-smoke-peak muted small" id="fire-smoke-peak"></span>
+        </div>
+        <span class="fire-smoke-advice" id="fire-smoke-advice"></span>
+      </div>
+
+      <div class="fire-incidents-wrap">
+        <div class="fire-incidents-head">
+          <span class="fire-sub-label" id="fire-incidents-heading">Active Incidents Within 25 km</span>
+          <span class="muted small" id="fire-incidents-summary">Checking QFD incidents...</span>
+        </div>
+        <div class="fire-incidents-list" id="fire-incidents-list"></div>
+      </div>
+
+      <div class="card-crosslinks">
+          <a class="crosslink-btn" href="/" data-preserve-preview="1">&larr; Live Air Quality (CO2 / PM10 / PM2.5)</a>
+          <a class="crosslink-btn" href="/forecast" data-preserve-preview="1">7-Day Forecast &rarr;</a>
+      </div>
+    </section>
+  </main>
+  <!-- Full-Size Media Lightbox Overlay -->
+  <div
+    class="media-lightbox"
+    id="media-lightbox"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="lightbox-title"
+    hidden
+  >
+    <div class="lightbox-dialog">
+      <div class="lightbox-header">
+        <div class="lightbox-meta">
+          <strong id="lightbox-title">Weather Media</strong>
+          <span class="muted small" id="lightbox-subtitle"></span>
+        </div>
+        <button
+          class="lightbox-close"
+          id="lightbox-close"
+          type="button"
+          aria-label="Close full-size view"
+        >
+          &times;
+        </button>
+      </div>
+
+      <div class="lightbox-cam-bar" id="lightbox-cam-bar" hidden></div>
+
+      <div class="lightbox-stage">
+        <img id="lightbox-img" alt="Full-size Weather Cam snapshot" hidden />
+        <video id="lightbox-video" controls playsinline preload="metadata" hidden></video>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

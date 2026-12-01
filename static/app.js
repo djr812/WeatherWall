@@ -1233,10 +1233,13 @@ function renderStormEvent(data) {
   latestStormEventData = data || null;
   renderUnifiedWarnings();
 
+  const emptyEl = document.getElementById("storm-event-empty");
   if (!data || !data.has_event) {
     box.hidden = true;
+    if (emptyEl) emptyEl.hidden = false;
     return;
   }
+  if (emptyEl) emptyEl.hidden = true;
 
   const status = data.status || "recent";
   const gapHrs = Number(data.gap_hours || 3);
@@ -1920,14 +1923,249 @@ let latestLightningData = null;
 let lightningChart = null;
 let latestSmokePm25 = { current: null, max: null };
 
+const CARD_PAGE_MAP = {
+  "card-radar": "/storms#card-radar",
+  "card-lightning": "/storms#card-lightning",
+  "card-creek": "/storms#card-creek",
+  "card-storm-event": "/storms#card-storm-event",
+  "card-fire": "/storms#card-fire",
+  "card-chart": "/forecast#card-chart",
+  "card-rainfall": "/storms#card-storm-event",
+  "card-records": "/climate#card-records",
+  "card-history": "/climate#card-history",
+};
+
+function getCurrentPage() {
+  return document.body?.dataset?.page || "live";
+}
+
+function getPreviewParam() {
+  return new URLSearchParams(window.location.search).get("preview");
+}
+
+function buildPageUrl(pathWithHash) {
+  const preview = getPreviewParam();
+  if (!preview) return pathWithHash;
+  const [basePath, hash = ""] = pathWithHash.split("#");
+  const sep = basePath.includes("?") ? "&" : "?";
+  return `${basePath}${sep}preview=${encodeURIComponent(preview)}${hash ? `#${hash}` : ""}`;
+}
+
+function applyPreviewToLinks() {
+  if (!getPreviewParam()) return;
+  document.querySelectorAll('a[data-preserve-preview="1"]').forEach((link) => {
+    const rawHref = link.getAttribute("href");
+    if (!rawHref || rawHref.startsWith("http") || rawHref.startsWith("#")) return;
+    link.setAttribute("href", buildPageUrl(rawHref));
+  });
+}
+
+function resolveLocalCardId(cardId) {
+  if (!cardId) return null;
+  if (document.getElementById(cardId)) return cardId;
+  if (cardId === "card-rainfall" && document.getElementById("card-storm-event")) {
+    return "card-storm-event";
+  }
+  return null;
+}
+
 function scrollToCard(cardId) {
-  const card = document.getElementById(cardId);
-  if (!card) return;
-  card.scrollIntoView({ behavior: "smooth", block: "start" });
-  card.classList.remove("is-highlighted");
-  void card.offsetWidth;
-  card.classList.add("is-highlighted");
-  setTimeout(() => card.classList.remove("is-highlighted"), 1800);
+  const localId = resolveLocalCardId(cardId);
+  if (localId) {
+    const card = document.getElementById(localId);
+    if (!card) return;
+    card.scrollIntoView({ behavior: "smooth", block: "start" });
+    card.classList.remove("is-highlighted");
+    void card.offsetWidth;
+    card.classList.add("is-highlighted");
+    setTimeout(() => card.classList.remove("is-highlighted"), 1800);
+    return;
+  }
+
+  const dest = CARD_PAGE_MAP[cardId];
+  if (dest) {
+    window.location.href = buildPageUrl(dest);
+  }
+}
+
+function highlightHashTarget() {
+  const rawHash = window.location.hash;
+  if (!rawHash || rawHash.length < 2) return;
+  const targetId = decodeURIComponent(rawHash.slice(1));
+  const localId = resolveLocalCardId(targetId);
+  if (!localId) return;
+  setTimeout(() => scrollToCard(localId), 260);
+}
+
+function updateNavAlertDot(hasSevere, hasAny) {
+  const dot = document.getElementById("nav-storms-dot");
+  if (!dot) return;
+  if (!hasAny) {
+    dot.hidden = true;
+    dot.classList.remove("is-watch", "is-severe");
+    return;
+  }
+  dot.classList.remove("is-watch", "is-severe");
+  dot.classList.add(hasSevere ? "is-severe" : "is-watch");
+  dot.hidden = false;
+}
+
+function updateExploreBadges(data) {
+  if (!data || !document.getElementById("card-explore")) return;
+  const s = data.summary || {};
+
+  if (data.updated_display) {
+    setText("explore-updated", `Status checked ${data.updated_display}`);
+  }
+
+  // Radar & Hazards pill
+  const stormsPill = document.getElementById("explore-storms-pill");
+  if (stormsPill) {
+    const bomCount = Number(s.bom_active_count || 0);
+    const bomSevere = data.warnings?.highest_severity === "severe";
+    const fireRank = Number(data.fire?.highest_incident_level?.rank || 0);
+    const fireCount = Number(s.fire_incidents_count || 0);
+    const ltgPhase = s.lightning_phase || "quiet";
+    const creekCode = s.creek_code || "normal";
+    const rainActive = s.storm_status === "active";
+    const peakRate = Number(data.storm?.peak_rate_mm_hr || 0);
+
+    let label = "All Clear";
+    let tone = "tone-good";
+
+    if (ltgPhase === "overhead") {
+      label = "Lightning Overhead";
+      tone = "tone-severe";
+    } else if (fireRank >= 3) {
+      label = fireRank >= 4 ? "Bushfire Emergency" : "Bushfire Watch & Act";
+      tone = "tone-severe";
+    } else if (creekCode === "major" || creekCode === "moderate") {
+      label = s.creek_label || "Flood Warning";
+      tone = "tone-severe";
+    } else if (rainActive && peakRate >= 50) {
+      label = `Intense Rain ${peakRate.toFixed(0)} mm/hr`;
+      tone = "tone-severe";
+    } else if (bomSevere) {
+      label = `BOM Severe (${bomCount})`;
+      tone = "tone-severe";
+    } else if (ltgPhase === "approaching" || ltgPhase === "distant") {
+      label = `Lightning ${s.lightning_label || "Nearby"}`;
+      tone = "tone-watch";
+    } else if (creekCode === "minor" || creekCode === "watch") {
+      label = s.creek_label || "Creek Rising";
+      tone = "tone-watch";
+    } else if (fireRank >= 2 || fireCount > 0) {
+      label = `${fireCount} QFD ${fireCount === 1 ? "Incident" : "Incidents"}`;
+      tone = "tone-watch";
+    } else if (bomCount > 0) {
+      label = `BOM Advisory (${bomCount})`;
+      tone = "tone-watch";
+    } else if (s.fire_rating_code && s.fire_rating_code !== "no_rating") {
+      label = `Fire: ${s.fire_rating_label}`;
+      tone = "tone-watch";
+    }
+
+    stormsPill.className = `explore-pill ${tone}`;
+    stormsPill.textContent = label;
+  }
+
+  // Rainfall & Records pill
+  const climatePill = document.getElementById("explore-climate-pill");
+  if (climatePill) {
+    const stormStatus = s.storm_status || "none";
+    const totalVal = s.storm_total_mm;
+    const totalTxt =
+      totalVal !== null && totalVal !== undefined
+        ? `${Number(totalVal).toFixed(1)} mm`
+        : null;
+
+    if (stormStatus === "active" && totalTxt) {
+      climatePill.className = "explore-pill tone-watch";
+      climatePill.textContent = `Active Storm: ${totalTxt}`;
+    } else if (stormStatus === "paused" && totalTxt) {
+      climatePill.className = "explore-pill tone-watch";
+      climatePill.textContent = `Storm Window: ${totalTxt}`;
+    } else if (stormStatus === "recent" && totalTxt) {
+      climatePill.className = "explore-pill tone-neutral";
+      climatePill.textContent = `Last Storm: ${totalTxt}`;
+    } else {
+      climatePill.className = "explore-pill tone-neutral";
+      climatePill.textContent = "Dry Spell";
+    }
+  }
+}
+
+async function fetchHazardsSummary() {
+  try {
+    const preview = getPreviewParam();
+    const url = preview
+      ? `/api/hazards?preview=${encodeURIComponent(preview)}`
+      : "/api/hazards";
+
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    latestBomWarnings = data.warnings || null;
+    latestFireData = data.fire || null;
+    latestCreekData = data.creek || null;
+    latestStormEventData = data.storm || null;
+    latestLightningData = data.lightning || null;
+
+    renderUnifiedWarnings();
+    updateExploreBadges(data);
+  } catch (err) {
+    console.error("Hazards summary fetch failed:", err);
+  }
+}
+
+async function fetchHeaderWeather() {
+  try {
+    const res = await fetch("/api/weather", { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    // Shared header: sunrise, sunset, countdown, moon & live status pill
+    setText("sunrise-time", data.sunrise || "--");
+    setText("sunset-time", data.sunset || "--");
+    setText("sun-countdown-label", data.sun_countdown_label || "Daylight left");
+    setText("sun-countdown-value", data.sun_countdown || "--");
+
+    if (data.moon_phase_name) {
+      const illum =
+        data.moon_illumination !== null && data.moon_illumination !== undefined
+          ? ` (${Math.round(Number(data.moon_illumination))}%)`
+          : "";
+      setText("moon-label", `${data.moon_phase_name}${illum}`);
+    }
+
+    const moonIconEl = document.getElementById("moon-icon");
+    if (moonIconEl && !moonIconEl.innerHTML.trim()) {
+      moonIconEl.innerHTML =
+        '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">' +
+        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+    }
+
+    const ageMin = Number(data.age_minutes ?? 0);
+    setText("status-text", ageMin > 15 ? `Stale (${Math.round(ageMin)}m)` : "Live");
+    setText("last-updated", data.updated_display || "--");
+
+    const statusPill = document.getElementById("status-pill");
+    if (statusPill) {
+      statusPill.classList.remove("offline", "error");
+      statusPill.classList.toggle("stale", ageMin > 15);
+    }
+
+    // Keep Fire card PM2.5 smoke strip synced on /storms without a duplicate fetch
+    latestSmokePm25 = {
+      current: data.pm25 !== null && data.pm25 !== undefined ? Number(data.pm25) : null,
+      max: data.pm25_max !== null && data.pm25_max !== undefined ? Number(data.pm25_max) : null,
+    };
+    renderFireSmoke();
+  } catch (err) {
+    console.error("Header telemetry sync failed:", err);
+    setText("status-text", "Offline");
+  }
 }
 
 function classifySmokePm25(pm25) {
@@ -2190,12 +2428,14 @@ function renderUnifiedWarnings() {
   if (items.length === 0) {
     banner.hidden = true;
     banner.innerHTML = "";
+    updateNavAlertDot(false, false);
     return;
   }
 
   items.sort((a, b) => b.priority - a.priority);
 
   const hasSevere = items.some((it) => it.severity === "severe");
+  updateNavAlertDot(hasSevere, true);
   banner.className = `warnings-banner ${hasSevere ? "sev-severe" : "sev-watch"}`;
   banner.innerHTML = "";
 
@@ -2279,10 +2519,12 @@ function renderUnifiedWarnings() {
     actions.className = "warning-actions";
 
     if (it.scrollTarget) {
+      const onThisPage = Boolean(resolveLocalCardId(it.scrollTarget));
+      const baseLabel = (it.scrollLabel || "View").replace(/\s*[↓→]\s*$/, "");
       const jumpBtn = document.createElement("button");
       jumpBtn.type = "button";
       jumpBtn.className = "warning-link-btn";
-      jumpBtn.textContent = it.scrollLabel || "View ↓";
+      jumpBtn.textContent = `${baseLabel} ${onThisPage ? "↓" : "→"}`;
       jumpBtn.addEventListener("click", () => scrollToCard(it.scrollTarget));
       actions.appendChild(jumpBtn);
     }
@@ -3415,106 +3657,140 @@ async function fetchLightning() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Attach all UI listeners first so controls are always interactive
-  document.getElementById("btn-refresh-cam")?.addEventListener("click", refreshCam);
-  document.getElementById("btn-creek-cams")?.addEventListener("click", () => openCorridorCamsLightbox());
-  document.getElementById("fire-prompt-bar")?.addEventListener("click", scrollToFireCard);
+  const page = getCurrentPage();
+  applyPreviewToLinks();
+  highlightHashTarget();
 
-  document.querySelectorAll(".range-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const nextRange = btn.dataset.range;
-      if (!nextRange || nextRange === activeRange) return;
+  if (page === "live") {
+    document.getElementById("btn-refresh-cam")?.addEventListener("click", refreshCam);
+    initMediaLightbox();
 
-      activeRange = nextRange;
-      document.querySelectorAll(".range-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      setText("chart-title", nextRange === "7d" ? "7-Day Trends" : "24-Hour Trends");
-      fetchHistory(activeRange);
+    fetchWeather();
+    refreshCam();
+    fetchHazardsSummary();
+
+    setInterval(fetchWeather, 60 * 1000);
+    setInterval(refreshCam, 5 * 60 * 1000);
+    setInterval(updateSunCountdown, 30 * 1000);
+    setInterval(fetchHazardsSummary, 2 * 60 * 1000);
+    return;
+  }
+
+  if (page === "forecast") {
+    document.getElementById("fire-prompt-bar")?.addEventListener("click", scrollToFireCard);
+
+    document.querySelectorAll(".range-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextRange = btn.dataset.range;
+        if (!nextRange || nextRange === activeRange) return;
+
+        activeRange = nextRange;
+        document.querySelectorAll(".range-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        setText("chart-title", nextRange === "7d" ? "7-Day Trends" : "24-Hour Trends");
+        fetchHistory(activeRange);
+      });
     });
-  });
 
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const nextMetric = btn.dataset.metric;
-      if (!nextMetric || !METRIC_CONFIG[nextMetric]) return;
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMetric = btn.dataset.metric;
+        if (!nextMetric || !METRIC_CONFIG[nextMetric]) return;
 
-      activeMetric = nextMetric;
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      renderChart(activeMetric);
+        activeMetric = nextMetric;
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderChart(activeMetric);
+      });
     });
-  });
 
-  document.querySelectorAll(".period-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const nextPeriod = btn.dataset.period;
-      if (!nextPeriod || nextPeriod === activeRecordsPeriod) return;
+    document.querySelectorAll(".forecast-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextView = btn.dataset.view;
+        if (!nextView || nextView === activeForecastView) return;
 
-      activeRecordsPeriod = nextPeriod;
-      document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      setText("records-title", RECORDS_TITLES[nextPeriod] || "Station Records");
-      fetchRecords(activeRecordsPeriod);
+        activeForecastView = nextView;
+        document.querySelectorAll(".forecast-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderForecast();
+      });
     });
-  });
 
-  document.querySelectorAll(".forecast-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const nextView = btn.dataset.view;
-      if (!nextView || nextView === activeForecastView) return;
+    fetchHeaderWeather();
+    fetchHazardsSummary();
+    fetchForecast();
+    fetchHistory(activeRange, true);
+    fetchCapitals();
 
-      activeForecastView = nextView;
-      document.querySelectorAll(".forecast-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      renderForecast();
+    setInterval(fetchHeaderWeather, 60 * 1000);
+    setInterval(fetchHazardsSummary, 2 * 60 * 1000);
+    setInterval(fetchForecast, 30 * 60 * 1000);
+    setInterval(() => fetchHistory(activeRange, true), HISTORY_TTL_MS);
+    setInterval(fetchCapitals, 15 * 60 * 1000);
+    return;
+  }
+
+  if (page === "storms") {
+    document.getElementById("btn-creek-cams")?.addEventListener("click", () => openCorridorCamsLightbox());
+    initMediaLightbox();
+
+    document.querySelectorAll(".radar-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextLayer = btn.dataset.layer;
+        if (!nextLayer || nextLayer === activeRadarLayer) return;
+
+        document.querySelectorAll(".radar-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        loadRadarLayer(nextLayer);
+      });
     });
-  });
 
-  document.querySelectorAll(".radar-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const nextLayer = btn.dataset.layer;
-      if (!nextLayer || nextLayer === activeRadarLayer) return;
-
-      document.querySelectorAll(".radar-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      loadRadarLayer(nextLayer);
+    document.getElementById("btn-reset-radar")?.addEventListener("click", () => {
+      loadRadarLayer(activeRadarLayer, true);
     });
-  });
 
-  document.getElementById("btn-reset-radar")?.addEventListener("click", () => {
-    loadRadarLayer(activeRadarLayer, true);
-  });
+    fetchHeaderWeather();
+    fetchWarnings();
+    fetchLightning();
+    fetchCreek();
+    fetchStormEvent();
+    fetchFire();
 
-  // Initial data fetches & refresh schedules
-  fetchWeather();
-  fetchHistory(activeRange, true);
-  refreshCam();
-  fetchRecords(activeRecordsPeriod, true);
-  fetchCapitals();
-  fetchForecast();
-  fetchWarnings();
-  fetchRainfall();
-  fetchStormEvent();
-  fetchLightning();
-  fetchOnThisDay();
-  fetchCreek();
-  fetchFire();
-  fetchSmokePm25();
-  initMediaLightbox();
+    setInterval(fetchHeaderWeather, 60 * 1000);
+    setInterval(fetchWarnings, 10 * 60 * 1000);
+    setInterval(fetchLightning, 60 * 1000);
+    setInterval(fetchCreek, 10 * 60 * 1000);
+    setInterval(fetchStormEvent, 60 * 1000);
+    setInterval(fetchFire, 10 * 60 * 1000);
+    return;
+  }
 
-  setInterval(fetchWeather, 60 * 1000);
-  setInterval(refreshCam, 5 * 60 * 1000);
-  setInterval(() => fetchHistory(activeRange, true), HISTORY_TTL_MS);
-  setInterval(() => fetchRecords(activeRecordsPeriod, true), 15 * 60 * 1000);
-  setInterval(fetchCapitals, 15 * 60 * 1000);
-  setInterval(updateSunCountdown, 30 * 1000);
-  setInterval(fetchForecast, 30 * 60 * 1000);
-  setInterval(fetchWarnings, 10 * 60 * 1000);
-  setInterval(fetchRainfall, 10 * 60 * 1000);
-  setInterval(fetchOnThisDay, 10 * 60 * 1000);
-  setInterval(fetchCreek, 10 * 60 * 1000);
-  setInterval(fetchFire, 10 * 60 * 1000);
-  setInterval(fetchSmokePm25, 2 * 60 * 1000);
-  setInterval(fetchStormEvent, 60 * 1000);
-  setInterval(fetchLightning, 60 * 1000);
+  if (page === "climate") {
+    document.querySelectorAll(".period-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextPeriod = btn.dataset.period;
+        if (!nextPeriod || nextPeriod === activeRecordsPeriod) return;
+
+        activeRecordsPeriod = nextPeriod;
+        document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        setText("records-title", RECORDS_TITLES[nextPeriod] || "Station Records");
+        fetchRecords(activeRecordsPeriod);
+      });
+    });
+
+    fetchHeaderWeather();
+    fetchHazardsSummary();
+    fetchRainfall();
+    fetchStormEvent();
+    fetchRecords(activeRecordsPeriod, true);
+    fetchOnThisDay();
+
+    setInterval(fetchHeaderWeather, 60 * 1000);
+    setInterval(fetchHazardsSummary, 2 * 60 * 1000);
+    setInterval(fetchRainfall, 10 * 60 * 1000);
+    setInterval(fetchStormEvent, 60 * 1000);
+    setInterval(() => fetchRecords(activeRecordsPeriod, true), 15 * 60 * 1000);
+    setInterval(fetchOnThisDay, 10 * 60 * 1000);
+  }
 });
