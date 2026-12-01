@@ -3894,12 +3894,13 @@ async def get_hazards_summary(preview: str | None = Query(default=None)):
         except Exception:
             return None
 
-    bom_res, fire_res, creek_res, storm_res, ltg_res = await asyncio.gather(
+    bom_res, fire_res, creek_res, storm_res, ltg_res, forecast_res = await asyncio.gather(
         _safe_async(get_bom_warnings(preview=bom_prev)),
         _safe_async(get_fire_status(preview=fire_prev)),
         _safe_async(get_kedron_brook(preview=creek_prev)),
         _safe_sync(get_storm_event, preview=rain_prev),
         _safe_sync(get_lightning_proximity, preview=ltg_prev),
+        _safe_async(get_forecast()),
     )
 
     # Trim heavy chart/sparkline arrays so /api/hazards stays small and fast
@@ -3971,6 +3972,55 @@ async def get_hazards_summary(preview: str | None = Query(default=None)):
             "all_clear_at": ltg_res.get("all_clear_at"),
         }
 
+    def _pick_num(obj: dict, keys: tuple[str, ...]) -> float | None:
+        for k in keys:
+            val = obj.get(k)
+            if val is not None:
+                try:
+                    return float(val)
+                except (TypeError, ValueError):
+                    pass
+        return None
+
+    fc_high = None
+    fc_low = None
+    fc_rain_chance = None
+    if isinstance(forecast_res, dict):
+        fc_days = (
+            forecast_res.get("daily")
+            or forecast_res.get("days")
+            or ([forecast_res["today"]] if isinstance(forecast_res.get("today"), dict) else [])
+        )
+        if isinstance(fc_days, list) and fc_days and isinstance(fc_days[0], dict):
+            today_fc = fc_days[0]
+            fc_high = _pick_num(
+                today_fc,
+                ("max_c", "temp_max", "max_temp", "temp_high", "high_c", "high", "max"),
+            )
+            fc_low = _pick_num(
+                today_fc,
+                ("min_c", "temp_min", "min_temp", "temp_low", "low_c", "low", "min"),
+            )
+            fc_rain_chance = _pick_num(
+                today_fc,
+                (
+                    "rain_chance",
+                    "precip_prob",
+                    "precip_chance",
+                    "rain_prob",
+                    "rain_pct",
+                    "precipitation_probability",
+                    "precipitation_probability_max",
+                    "pop",
+                ),
+            )
+            if fc_high is not None:
+                fc_high = round(fc_high, 1)
+            if fc_low is not None:
+                fc_low = round(fc_low, 1)
+            if fc_rain_chance is not None:
+                fc_rain_chance = int(round(fc_rain_chance))
+    
     bom_count = len((bom_res or {}).get("warnings") or []) if isinstance(bom_res, dict) and bom_res.get("active") else 0
 
     return {
@@ -3992,6 +4042,9 @@ async def get_hazards_summary(preview: str | None = Query(default=None)):
             "storm_status": (storm_slim or {}).get("status") or "none",
             "storm_label": (storm_slim or {}).get("status_label") or "No Recent Storm",
             "storm_total_mm": (storm_slim or {}).get("total_mm"),
+            "forecast_high_c": fc_high,
+            "forecast_low_c": fc_low,
+            "forecast_rain_chance": fc_rain_chance,
         },
     }
 

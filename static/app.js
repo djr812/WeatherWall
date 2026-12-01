@@ -2018,6 +2018,35 @@ function updateExploreBadges(data) {
     setText("explore-updated", `Status checked ${data.updated_display}`);
   }
 
+  // Forecast & Trends pill (today's high/low + rain chance)
+  const forecastPill = document.getElementById("explore-forecast-pill");
+  if (forecastPill) {
+    const hi = s.forecast_high_c;
+    const lo = s.forecast_low_c;
+    const rainPct = s.forecast_rain_chance;
+    const parts = [];
+
+    if (hi !== null && hi !== undefined && lo !== null && lo !== undefined) {
+      parts.push(`${Math.round(Number(hi))}° / ${Math.round(Number(lo))}°`);
+    } else if (hi !== null && hi !== undefined) {
+      parts.push(`High ${Math.round(Number(hi))}°`);
+    }
+
+    if (rainPct !== null && rainPct !== undefined) {
+      parts.push(`${Math.round(Number(rainPct))}% rain`);
+    }
+
+    if (parts.length > 0) {
+      const pctNum = Number(rainPct ?? 0);
+      const tone = pctNum >= 60 ? "tone-watch" : "tone-neutral";
+      forecastPill.className = `explore-pill ${tone}`;
+      forecastPill.textContent = parts.join(" · ");
+    } else {
+      forecastPill.className = "explore-pill tone-neutral";
+      forecastPill.textContent = "7-Day & 24h";
+    }
+  }
+  
   // Radar & Hazards pill
   const stormsPill = document.getElementById("explore-storms-pill");
   if (stormsPill) {
