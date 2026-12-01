@@ -4252,3 +4252,93 @@ button.warning-link-btn {
     justify-content: space-between;
   }
 }
+
+/* ==========================================================================
+   Hero Outdoor Heat Stress (WBGT) Row
+   ========================================================================== */
+.hero-wbgt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.65rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--surface-border);
+  border-left: 3px solid rgba(148, 163, 184, 0.45);
+  font-size: 0.82rem;
+}
+
+.hero-wbgt-row.wbgt-low       { border-left-color: #34d399; }
+.hero-wbgt-row.wbgt-moderate  { border-left-color: #fbbf24; }
+.hero-wbgt-row.wbgt-high      { border-left-color: #fb923c; background: linear-gradient(90deg, rgba(249, 115, 22, 0.12) 0%, rgba(15, 23, 42, 0.55) 70%); }
+.hero-wbgt-row.wbgt-very-high { border-left-color: #f87171; background: linear-gradient(90deg, rgba(239, 68, 68, 0.16) 0%, rgba(15, 23, 42, 0.58) 70%); }
+.hero-wbgt-row.wbgt-extreme   { border-left-color: #c084fc; background: linear-gradient(90deg, rgba(168, 85, 247, 0.20) 0%, rgba(15, 23, 42, 0.62) 70%); }
+
+.wbgt-main {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.wbgt-label {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  margin-right: 0.1rem;
+}
+
+.wbgt-main strong {
+  color: var(--text);
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.wbgt-unit {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.wbgt-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.2rem;
+  padding: 0.11rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--muted);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.wbgt-pill.wbgt-low       { color: #6ee7b7; background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.38); }
+.wbgt-pill.wbgt-moderate  { color: #fde68a; background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.40); }
+.wbgt-pill.wbgt-high      { color: #fdba74; background: rgba(249, 115, 22, 0.18); border-color: rgba(251, 146, 60, 0.46); }
+.wbgt-pill.wbgt-very-high { color: #fca5a5; background: rgba(239, 68, 68, 0.22);  border-color: rgba(248, 113, 113, 0.50); }
+.wbgt-pill.wbgt-extreme   { color: #e9d5ff; background: rgba(168, 85, 247, 0.24); border-color: rgba(192, 132, 252, 0.54); }
+
+.wbgt-peak {
+  white-space: nowrap;
+}
+
+.wbgt-peak strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (max-width: 600px) {
+  .hero-wbgt-row {
+    padding: 0.42rem 0.62rem;
+    font-size: 0.78rem;
+  }
+
+  .wbgt-pill {
+    font-size: 0.66rem;
+    padding: 0.1rem 0.46rem;
+  }
+}

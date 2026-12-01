@@ -6,8 +6,8 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=53" />
-  <script src="/app.js?v=53" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=55" />
+  <script src="/app.js?v=55" defer></script>
 </head>
 <body data-page="live">
   <header class="topbar">
@@ -84,6 +84,14 @@
         <span>Feels like <strong id="feels-like">--</strong>°C</span>
         <span>Dew point <strong id="dewpoint-value">--</strong>°C</span>
         <span class="comfort-pill" id="dewpoint-comfort" title="Dew point humidity comfort">--</span>
+      </div>
+      <div class="hero-wbgt-row" id="hero-wbgt-row" title="Wet Bulb Globe Temperature — outdoor heat stress in sun &amp; humidity">
+        <span class="wbgt-main">
+          <span class="wbgt-label">Heat Stress (WBGT)</span>
+          <strong id="wbgt-value">--</strong><span class="wbgt-unit">°C</span>
+          <span class="wbgt-pill" id="wbgt-badge">--</span>
+        </span>
+        <span class="wbgt-peak muted small">Peak <strong id="wbgt-max">--</strong>°C</span>
       </div>
       <div class="extremes-bar">
         <div class="extreme-item">

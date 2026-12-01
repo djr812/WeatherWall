@@ -908,6 +908,84 @@ def _calc_bom_apparent_temp(
     at = ta + 0.33 * e - 0.70 * wind_ms - 4.00
     return round(at, 1)
 
+def _calc_wetbulb_c(temp_c: float | None, humidity_pct: float | None) -> float | None:
+    """Stull (2011) empirical wet-bulb temperature (°C)."""
+    if temp_c is None or humidity_pct is None:
+        return None
+    ta = float(temp_c)
+    rh = max(1.0, min(100.0, float(humidity_pct)))
+    tw = (
+        ta * math.atan(0.151977 * math.sqrt(rh + 8.313659))
+        + math.atan(ta + rh)
+        - math.atan(rh - 1.676331)
+        + 0.00391838 * (rh ** 1.5) * math.atan(0.023101 * rh)
+        - 4.686035
+    )
+    return round(tw, 1)
+
+
+def _calc_wbgt_c(
+    temp_c: float | None,
+    humidity_pct: float | None,
+    wind_kmh: float | None,
+    solar_wm2: float | None,
+) -> float | None:
+    """Outdoor Wet Bulb Globe Temperature (°C): 0.7*Tw + 0.2*Tg + 0.1*Ta."""
+    if temp_c is None or humidity_pct is None:
+        return None
+    ta = float(temp_c)
+    tw = _calc_wetbulb_c(ta, humidity_pct)
+    if tw is None:
+        return None
+
+    v_ms = max(0.2, float(wind_kmh) / 3.6) if wind_kmh is not None else 0.5
+    rad = max(0.0, float(solar_wm2)) if solar_wm2 is not None else 0.0
+
+    # 150 mm black-globe radiative-convective balance
+    t_k = ta + 273.15
+    h_r = 4.0 * 0.95 * 5.670374419e-8 * (t_k ** 3)
+    h_c = max(5.0, 13.45 * (v_ms ** 0.6))
+    t_g = ta + (0.25 * rad) / (h_c + h_r)
+
+    wbgt = 0.7 * tw + 0.2 * t_g + 0.1 * ta
+    return round(wbgt, 1)
+
+
+def _classify_wbgt(wbgt_c: float | None) -> dict:
+    """Outdoor heat-stress bands aligned with Australian sport/work guidelines."""
+    if wbgt_c is None:
+        return {"code": "unknown", "label": "--", "advice": "WBGT heat stress unavailable"}
+    v = float(wbgt_c)
+    if v < 22.0:
+        return {
+            "code": "low",
+            "label": "Low",
+            "advice": "Low heat stress: comfortable for normal outdoor activity",
+        }
+    if v < 26.0:
+        return {
+            "code": "moderate",
+            "label": "Moderate",
+            "advice": "Moderate heat stress: stay hydrated during prolonged outdoor work or sport",
+        }
+    if v < 28.0:
+        return {
+            "code": "high",
+            "label": "High",
+            "advice": "High heat stress: schedule shade and water breaks; pace strenuous effort",
+        }
+    if v < 31.0:
+        return {
+            "code": "very-high",
+            "label": "Very High",
+            "advice": "Very high heat stress: limit strenuous outdoor exertion and take frequent cooling breaks",
+        }
+    return {
+        "code": "extreme",
+        "label": "Extreme",
+        "advice": "Extreme heat stress: high risk of heat illness; avoid strenuous outdoor activity",
+    }
+
 def deg_to_cardinal(deg):
     if deg is None:
         return "--"
@@ -992,6 +1070,14 @@ def get_current_weather():
                 LIMIT 1
             """, (thirty_days_ago,))
             last_strike = cur.fetchone()
+
+            # 6. Today's samples for peak WBGT heat-stress calculation
+            cur.execute("""
+                SELECT usUnits, outTemp, outHumidity, windSpeed, radiation, luminosity
+                FROM archive
+                WHERE dateTime >= %s
+            """, (midnight_epoch,))
+            today_wbgt_rows = cur.fetchall() or []
         conn.close()
     except pymysql.MySQLError as exc:
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
@@ -1001,6 +1087,22 @@ def get_current_weather():
 
     # Australian BOM Steadman Apparent Temperature (temp + humidity + wind)
     feels_like = _calc_bom_apparent_temp(temp_c, latest["outHumidity"], wind_kmh)
+
+    solar_now = _calc_solar_wm2(latest["radiation"], latest.get("luminosity"))
+    wetbulb_now = _calc_wetbulb_c(temp_c, latest["outHumidity"])
+    wbgt_now = _calc_wbgt_c(temp_c, latest["outHumidity"], wind_kmh, solar_now)
+    wbgt_status = _classify_wbgt(wbgt_now)
+
+    today_wbgt_vals = []
+    for row in today_wbgt_rows:
+        ru = row["usUnits"]
+        rt = to_metric(row["outTemp"], "temp", ru)
+        rw = to_metric(row["windSpeed"], "wind", ru)
+        rs = _calc_solar_wm2(row.get("radiation"), row.get("luminosity"))
+        rv = _calc_wbgt_c(rt, row["outHumidity"], rw, rs)
+        if rv is not None:
+            today_wbgt_vals.append(rv)
+    wbgt_max = max(today_wbgt_vals) if today_wbgt_vals else wbgt_now
 
     baro_now = to_metric(latest["barometer"], "pressure", units)
     baro_trend = "Steady"
@@ -1093,6 +1195,10 @@ def get_current_weather():
         "age_minutes": age_minutes,
         "temp": temp_c,
         "feels_like": feels_like,
+        "wetbulb": wetbulb_now,
+        "wbgt": wbgt_now,
+        "wbgt_max": wbgt_max,
+        "wbgt_status": wbgt_status,
         "temp_high": to_metric(today.get("max_temp"), "temp", units),
         "temp_low": to_metric(today.get("min_temp"), "temp", units),
         "dewpoint": to_metric(latest["dewpoint"], "temp", units),
@@ -1236,7 +1342,7 @@ def get_history(
         conn = get_db()
         with conn.cursor() as cur:
             cur.execute(f"""
-                SELECT dateTime, usUnits, outTemp, barometer, rain,
+                SELECT dateTime, usUnits, outTemp, outHumidity, barometer, rain,
                        windSpeed, windDir, windGust,
                        radiation, luminosity,
                        {AQ_CO2_COL} AS co2,
@@ -1253,8 +1359,8 @@ def get_history(
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
 
     step = max(1, len(rows) // max_points)
-    labels, temps, pressures, rains, solar_vals, co2_vals, pm25_vals, pm10_vals, lightning_vals = (
-        [], [], [], [], [], [], [], [], []
+    labels, temps, wbgts, pressures, rains, solar_vals, co2_vals, pm25_vals, pm10_vals, lightning_vals = (
+        [], [], [], [], [], [], [], [], [], []
     )
 
     for i in range(0, len(rows), step):
@@ -1268,6 +1374,19 @@ def get_history(
             for row in bucket if row["outTemp"] is not None
         ]
         temps.append(round(sum(bucket_temps) / len(bucket_temps), 1) if bucket_temps else None)
+
+        bucket_wbgt = []
+        for row in bucket:
+            if row["outTemp"] is None or row["outHumidity"] is None:
+                continue
+            ru = row["usUnits"]
+            rt = to_metric(row["outTemp"], "temp", ru)
+            rw = to_metric(row["windSpeed"], "wind", ru)
+            rs = _calc_solar_wm2(row.get("radiation"), row.get("luminosity"))
+            rv = _calc_wbgt_c(rt, row["outHumidity"], rw, rs)
+            if rv is not None:
+                bucket_wbgt.append(rv)
+        wbgts.append(round(sum(bucket_wbgt) / len(bucket_wbgt), 1) if bucket_wbgt else None)
 
         bucket_press = [
             to_metric(row["barometer"], "pressure", row["usUnits"])
@@ -1306,6 +1425,7 @@ def get_history(
         "range": window,
         "labels": labels,
         "temp": temps,
+        "wbgt": wbgts,
         "barometer": pressures,
         "rain": rains,
         "solar": solar_vals,

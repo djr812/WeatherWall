@@ -65,6 +65,19 @@ const METRIC_CONFIG = {
     type: "line",
     beginAtZero: false,
   },
+  wbgt: {
+    label: "Heat Stress WBGT (°C)",
+    color: "#f43f5e",
+    bg: "rgba(244, 63, 94, 0.14)",
+    type: "line",
+    beginAtZero: false,
+    suggestedMax: 32,
+    thresholds: [
+      { value: 26, label: "High ≥ 26°C", color: "#fbbf24" },
+      { value: 28, label: "Very High ≥ 28°C", color: "#fb923c" },
+      { value: 31, label: "Extreme ≥ 31°C", color: "#f87171" },
+    ],
+  },
   barometer: {
     label: "Barometer (hPa)",
     color: "#38bdf8",
@@ -545,6 +558,31 @@ async function fetchWeather() {
       dpBadge.textContent = dpComfort.label;
       dpBadge.className = `comfort-pill ${dpComfort.cls}`;
       dpBadge.title = dpComfort.tip;
+    }
+
+    // Hero WBGT Heat Stress row
+    const hasWbgt = d.wbgt !== null && d.wbgt !== undefined;
+    const hasWbgtMax = d.wbgt_max !== null && d.wbgt_max !== undefined;
+    const wbgtStatus = d.wbgt_status || { code: "unknown", label: "--", advice: "WBGT heat stress unavailable" };
+    const wbgtCls = wbgtStatus.code && wbgtStatus.code !== "unknown" ? `wbgt-${wbgtStatus.code}` : "";
+
+    setText("wbgt-value", hasWbgt ? Number(d.wbgt).toFixed(1) : "--");
+    setText("wbgt-max", hasWbgtMax ? Number(d.wbgt_max).toFixed(1) : "--");
+
+    const wbgtBadge = document.getElementById("wbgt-badge");
+    if (wbgtBadge) {
+      wbgtBadge.textContent = wbgtStatus.label || "--";
+      wbgtBadge.className = `wbgt-pill ${wbgtCls}`.trim();
+    }
+
+    const wbgtRow = document.getElementById("hero-wbgt-row");
+    if (wbgtRow) {
+      wbgtRow.className = `hero-wbgt-row ${wbgtCls}`.trim();
+      const wbNote =
+        d.wetbulb !== null && d.wetbulb !== undefined
+          ? ` (Wet-bulb: ${Number(d.wetbulb).toFixed(1)}°C)`
+          : "";
+      wbgtRow.title = `${wbgtStatus.advice || "Outdoor WBGT heat stress"}${wbNote}`;
     }
 
     // Hero 3-hour Barometric forecast cue
