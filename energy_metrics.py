@@ -177,8 +177,10 @@ def _estimate_point(
         house_load_exact = gen_w <= 10
     else:
         model_w = gen_w * geo_r * cal["scale_factor"]
+        baseload_floor_w = max(0, grid_w - gen_w + cal["baseload_w"]) if grid_w > 0 else 0
+        floor_w = max(fronius_min_w, baseload_floor_w)
         ceiling_w = max(max_w, float(fronius_min_w))
-        fronius_est_w = int(round(min(ceiling_w, max(model_w, float(fronius_min_w)))))
+        fronius_est_w = int(round(min(ceiling_w, max(model_w, float(floor_w)))))
         total_solar_w = gen_w + fronius_est_w
         house_load_w = max(0, total_solar_w - grid_w)
         house_load_exact = False
