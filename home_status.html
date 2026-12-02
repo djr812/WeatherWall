@@ -1155,12 +1155,32 @@
       return `${Number(minV).toFixed(1)}° / ${Number(maxV).toFixed(1)}°`;
     }
 
-    function dewComfort(dp) {
-      if (dp === null || dp === undefined) return { label: "--", cls: "" };
-      if (dp < 16) return { label: "Comfortable", cls: "ok" };
-      if (dp < 19) return { label: "Mild", cls: "dc" };
-      if (dp < 22) return { label: "Humid", cls: "warn" };
-      return { label: "Muggy", cls: "crit" };
+    function zoneComfort(temp, dp) {
+      if (temp === null || temp === undefined) return { label: "--", cls: "" };
+      const t = Number(temp);
+      const d = dp !== null && dp !== undefined ? Number(dp) : null;
+      const muggy = d !== null && d >= 21;
+      const humid = d !== null && d >= 18;
+
+      if (t >= 34) {
+        return { label: muggy ? "Sweltering" : "Very Hot", cls: "crit" };
+      }
+      if (t >= 30) {
+        if (muggy) return { label: "Hot & Muggy", cls: "crit" };
+        if (humid) return { label: "Hot & Humid", cls: "crit" };
+        return { label: "Hot", cls: t >= 32 ? "crit" : "warn" };
+      }
+      if (t >= 27) {
+        if (muggy) return { label: "Warm & Muggy", cls: "crit" };
+        if (humid) return { label: "Warm & Humid", cls: "warn" };
+        return { label: "Warm", cls: "warn" };
+      }
+      if (t < 15) return { label: "Cold", cls: "dc" };
+      if (t < 19) return { label: "Cool", cls: "dc" };
+
+      if (d !== null && d >= 22) return { label: "Muggy", cls: "crit" };
+      if (d !== null && d >= 19) return { label: "Humid", cls: "warn" };
+      return { label: "Comfortable", cls: "ok" };
     }
 
     function setZone(prefix, z) {
@@ -1168,7 +1188,7 @@
       document.getElementById(`${prefix}-hum`).textContent = z.humidity !== null ? `${z.humidity}%` : "--";
       document.getElementById(`${prefix}-dew`).textContent = fmtTemp(z.dewpoint);
       document.getElementById(`${prefix}-range`).textContent = fmtRange(z.min_24h, z.max_24h);
-      const c = dewComfort(z.dewpoint);
+      const c = zoneComfort(z.temp, z.dewpoint);
       const pill = document.getElementById(`${prefix}-comfort`);
       pill.textContent = c.label;
       pill.className = `pill ${c.cls}`.trim();
