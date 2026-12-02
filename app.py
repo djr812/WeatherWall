@@ -470,17 +470,63 @@ def _resolve_current_condition(
         }
     return None
 
+def _get_home_users() -> dict[str, str]:
+    users: dict[str, str] = {}
+
+    # Keep the existing single-user .env login working
+    primary_user = os.getenv("HOME_STATUS_USER", "dave").strip()
+    primary_pass = os.getenv("HOME_STATUS_PASS", "")
+    if primary_user and primary_pass:
+        users[primary_user] = primary_pass
+
+    # Extra logins via HOME_STATUS_USERS in .env
+    # Supports comma-separated (user2:pass2,user3:pass3) or JSON ({"user2":"pass2"})
+    raw_extra = os.getenv("HOME_STATUS_USERS", "").strip()
+    if raw_extra:
+        if raw_extra.startswith("{"):
+            try:
+                parsed = json.loads(raw_extra)
+                if isinstance(parsed, dict):
+                    for u, p in parsed.items():
+                        u_str = str(u).strip()
+                        p_str = str(p)
+                        if u_str and p_str:
+                            users[u_str] = p_str
+            except ValueError:
+                pass
+        else:
+            for entry in raw_extra.split(","):
+                entry = entry.strip()
+                if ":" not in entry:
+                    continue
+                u_str, p_str = entry.split(":", 1)
+                u_str = u_str.strip()
+                p_str = p_str.strip()
+                if u_str and p_str:
+                    users[u_str] = p_str
+
+    return users
+
+
 def require_home_auth(credentials: HTTPBasicCredentials = Depends(home_security)) -> str:
-    expected_user = os.getenv("HOME_STATUS_USER", "dave")
-    expected_pass = os.getenv("HOME_STATUS_PASS", "")
-    if not expected_pass:
+    users = _get_home_users()
+    if not users:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="HOME_STATUS_PASS is not configured in .env",
+            detail="No /home logins configured in .env (set HOME_STATUS_PASS or HOME_STATUS_USERS)",
         )
-    user_ok = secrets.compare_digest(credentials.username.encode("utf-8"), expected_user.encode("utf-8"))
-    pass_ok = secrets.compare_digest(credentials.password.encode("utf-8"), expected_pass.encode("utf-8"))
-    if not (user_ok and pass_ok):
+
+    given_user = credentials.username.encode("utf-8")
+    given_pass = credentials.password.encode("utf-8")
+
+    authenticated = False
+    for expected_user, expected_pass in users.items():
+        user_ok = secrets.compare_digest(given_user, expected_user.encode("utf-8"))
+        pass_ok = secrets.compare_digest(given_pass, expected_pass.encode("utf-8"))
+        if user_ok and pass_ok:
+            authenticated = True
+
+    if not authenticated:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
