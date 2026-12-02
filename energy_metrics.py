@@ -666,5 +666,230 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
     }
 
 
+def _calc_agl_bill_lines(
+    import_kwh: float,
+    export_kwh: float,
+    billing_days: int,
+    cfg: dict[str, float],
+) -> dict[str, Any]:
+    """Mirror AGL Solar Savers invoice layout: ex-GST charges, GST-free FiT credits, 10% GST on charges."""
+    imp = max(0.0, float(import_kwh))
+    exp = max(0.0, float(export_kwh))
+    days = max(1, int(billing_days))
+
+    usage_rate_ex_gst = round((cfg["usage_rate_c"] / 100.0) / 1.1, 4)
+    supply_rate_ex_gst = round((cfg["supply_charge_c"] / 100.0) / 1.1, 4)
+    fit_t1_rate = round(cfg["fit_tier1_rate_c"] / 100.0, 4)
+    fit_t2_rate = round(cfg["fit_tier2_rate_c"] / 100.0, 4)
+
+    tier1_cap_kwh = round(days * cfg["fit_tier1_kwh_day"], 3)
+    tier1_kwh = min(exp, tier1_cap_kwh)
+    tier2_kwh = max(0.0, exp - tier1_cap_kwh)
+
+    usage_ex_gst = round(imp * usage_rate_ex_gst, 2)
+    supply_ex_gst = round(days * supply_rate_ex_gst, 2)
+    total_charges_ex_gst = round(usage_ex_gst + supply_ex_gst, 2)
+
+    tier1_credit = round(tier1_kwh * fit_t1_rate, 2)
+    tier2_credit = round(tier2_kwh * fit_t2_rate, 2)
+    total_credits = round(tier1_credit + tier2_credit, 2)
+
+    net_ex_gst = round(total_charges_ex_gst - total_credits, 2)
+    gst_aud = round(total_charges_ex_gst * 0.10, 2)
+    total_incl_gst = round(net_ex_gst + gst_aud, 2)
+
+    return {
+        "import_kwh": round(imp, 3),
+        "export_kwh": round(exp, 3),
+        "usage_rate_ex_gst": usage_rate_ex_gst,
+        "supply_rate_ex_gst": supply_rate_ex_gst,
+        "fit_tier1_rate": fit_t1_rate,
+        "fit_tier2_rate": fit_t2_rate,
+        "tier1_cap_kwh": tier1_cap_kwh,
+        "tier1_export_kwh": round(tier1_kwh, 3),
+        "tier2_export_kwh": round(tier2_kwh, 3),
+        "usage_ex_gst_aud": usage_ex_gst,
+        "supply_ex_gst_aud": supply_ex_gst,
+        "total_charges_ex_gst_aud": total_charges_ex_gst,
+        "tier1_credit_aud": tier1_credit,
+        "tier2_credit_aud": tier2_credit,
+        "total_credits_aud": total_credits,
+        "net_ex_gst_aud": net_ex_gst,
+        "gst_aud": gst_aud,
+        "total_incl_gst_aud": total_incl_gst,
+        "avg_daily_usage_kwh": round(imp / days, 2),
+        "avg_daily_export_kwh": round(exp / days, 2),
+    }
+
+
+def get_agl_bill_report(start_date: str, end_date: str) -> dict[str, Any]:
+    """Generate an AGL Solar Savers reconciliation report for an inclusive YYYY-MM-DD date range."""
+    try:
+        start_d = datetime.strptime(start_date.strip(), "%Y-%m-%d").date()
+        end_d = datetime.strptime(end_date.strip(), "%Y-%m-%d").date()
+    except (AttributeError, ValueError) as exc:
+        raise ValueError("Dates must be in YYYY-MM-DD format.") from exc
+
+    if start_d > end_d:
+        raise ValueError("From date must be on or before To date.")
+
+    billing_days = (end_d - start_d).days + 1
+    if billing_days > 370:
+        raise ValueError("Date range cannot exceed 370 days.")
+
+    cfg = _agl_config()
+    start_dt = datetime(start_d.year, start_d.month, start_d.day, 0, 0, 0, tzinfo=BRISBANE_TZ)
+    end_excl_dt = datetime(end_d.year, end_d.month, end_d.day, 0, 0, 0, tzinfo=BRISBANE_TZ) + timedelta(days=1)
+    start_ts = int(start_dt.timestamp())
+    end_excl_ts = int(end_excl_dt.timestamp())
+
+    conn = connect_db()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT MIN(dateTime), MAX(dateTime) FROM meter_archive")
+        bounds = cur.fetchone() or (None, None)
+
+        cur.execute(
+            """
+            SELECT dateTime, e_gen_total_kwh, e_export_total_kwh, e_import_total_kwh
+            FROM meter_archive
+            WHERE dateTime >= %s AND dateTime < %s
+            ORDER BY dateTime DESC
+            LIMIT 1
+            """,
+            (start_ts - 3600, start_ts),
+        )
+        anchor_row = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT dateTime, e_gen_total_kwh, e_export_total_kwh, e_import_total_kwh
+            FROM meter_archive
+            WHERE dateTime >= %s AND dateTime < %s
+            ORDER BY dateTime ASC
+            """,
+            (start_ts, end_excl_ts),
+        )
+        rows = cur.fetchall()
+        cur.close()
+    finally:
+        conn.close()
+
+    def _fmt_d(d_obj) -> str:
+        return d_obj.strftime("%d %b %Y").lstrip("0")
+
+    earliest_logged = (
+        datetime.fromtimestamp(bounds[0], BRISBANE_TZ).date().isoformat()
+        if bounds[0] is not None
+        else None
+    )
+    latest_logged = (
+        datetime.fromtimestamp(bounds[1], BRISBANE_TZ).date().isoformat()
+        if bounds[1] is not None
+        else None
+    )
+
+    period_info = {
+        "start_date": start_d.isoformat(),
+        "end_date": end_d.isoformat(),
+        "label": f"{_fmt_d(start_d)} to {_fmt_d(end_d)}",
+        "billing_days": billing_days,
+    }
+
+    if not rows:
+        return {
+            "available": False,
+            "period": period_info,
+            "earliest_logged": earliest_logged,
+            "latest_logged": latest_logged,
+            "message": (
+                f"No HK1000 meter data recorded for {period_info['label']}."
+                + (
+                    f" Logging started on {_fmt_d(datetime.strptime(earliest_logged, '%Y-%m-%d').date())}."
+                    if earliest_logged
+                    else ""
+                )
+            ),
+        }
+
+    import_kwh = 0.0
+    export_kwh = 0.0
+    goodwe_gen_kwh = 0.0
+    covered_sec = 0
+    days_seen: set[str] = set()
+
+    prev = anchor_row
+    for idx, row in enumerate(rows):
+        ts, e_gen, e_exp, e_imp = row
+        days_seen.add(datetime.fromtimestamp(ts, BRISBANE_TZ).date().isoformat())
+
+        if prev is not None:
+            p_ts, p_eg, p_ee, p_ei = prev
+            dt_sec = ts - p_ts
+            if e_exp is not None and p_ee is not None:
+                d_exp = e_exp - p_ee
+                if 0.0 <= d_exp <= 50.0:
+                    export_kwh += d_exp
+            if e_imp is not None and p_ei is not None:
+                d_imp = e_imp - p_ei
+                if 0.0 <= d_imp <= 50.0:
+                    import_kwh += d_imp
+            if e_gen is not None and p_eg is not None:
+                d_gen = e_gen - p_eg
+                if 0.0 <= d_gen <= 50.0:
+                    goodwe_gen_kwh += d_gen
+            if 1 <= dt_sec <= 600:
+                covered_sec += dt_sec
+        elif idx == 0:
+            covered_sec += 60
+
+        prev = row
+
+    expected_sec = billing_days * 86400.0
+    logged_hours = round(covered_sec / 3600.0, 2)
+    logged_days = round(covered_sec / 86400.0, 2)
+    coverage_pct = round(min(100.0, (covered_sec / expected_sec) * 100.0), 1)
+    is_partial = coverage_pct < 98.0
+
+    measured = _calc_agl_bill_lines(import_kwh, export_kwh, billing_days, cfg)
+    if is_partial and logged_days > 0:
+        measured["avg_daily_usage_kwh"] = round(import_kwh / max(logged_days, 1.0 / 24.0), 2)
+        measured["avg_daily_export_kwh"] = round(export_kwh / max(logged_days, 1.0 / 24.0), 2)
+
+    projected = None
+    if is_partial and covered_sec >= 3600:
+        scale = expected_sec / float(covered_sec)
+        projected = _calc_agl_bill_lines(
+            import_kwh * scale,
+            export_kwh * scale,
+            billing_days,
+            cfg,
+        )
+
+    first_dt = datetime.fromtimestamp(rows[0][0], BRISBANE_TZ)
+    last_dt = datetime.fromtimestamp(rows[-1][0], BRISBANE_TZ)
+
+    return {
+        "available": True,
+        "period": period_info,
+        "coverage": {
+            "sample_count": len(rows),
+            "calendar_days_logged": len(days_seen),
+            "logged_hours": logged_hours,
+            "logged_days": logged_days,
+            "coverage_pct": coverage_pct,
+            "is_partial": is_partial,
+            "first_sample": first_dt.strftime("%d %b %Y, %I:%M %p").lstrip("0"),
+            "last_sample": last_dt.strftime("%d %b %Y, %I:%M %p").lstrip("0"),
+            "earliest_logged": earliest_logged,
+            "latest_logged": latest_logged,
+        },
+        "goodwe_gen_kwh": round(goodwe_gen_kwh, 2),
+        "measured": measured,
+        "projected": projected,
+        "tariff": cfg,
+    }
+
+
 if __name__ == "__main__":
     print(json.dumps(get_home_energy_payload("today"), indent=2))

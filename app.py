@@ -5283,7 +5283,7 @@ def _analyze_solar_diagnostics(
     }
     return marker_by_bucket, panel_est_by_bucket, diagnostics
 
-from energy_metrics import get_home_energy_payload
+from energy_metrics import get_home_energy_payload, get_agl_bill_report
 
 
 @app.get("/api/home/energy", include_in_schema=False)
@@ -5297,6 +5297,22 @@ def get_home_energy_data(
         return get_home_energy_payload(window)
     except Exception as exc:
         return {"available": False, "range": window, "error": str(exc)}
+
+
+@app.get("/api/home/energy/bill-report", include_in_schema=False)
+def get_home_energy_bill_report(
+    response: Response,
+    start: str = Query(..., description="Inclusive start date (YYYY-MM-DD)"),
+    end: str = Query(..., description="Inclusive end date (YYYY-MM-DD)"),
+    _user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    try:
+        return get_agl_bill_report(start, end)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Bill report error: {exc}")
 
 @app.get("/api/home/solar", include_in_schema=False)
 def get_home_solar_data(

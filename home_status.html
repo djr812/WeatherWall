@@ -934,6 +934,50 @@
      #energy-card table.en-table th:first-child, #energy-card table.en-table td:first-child { text-align:left; }
      #energy-card table.en-table th { opacity:.72; font-weight:600; font-size:.73rem; text-transform:uppercase; }
      #energy-card .en-note { margin-top:.75rem; font-size:.75rem; opacity:.66; line-height:1.4; }
+     #energy-card .en-bill-btn { border:1px solid rgba(56,189,248,.42); background:rgba(56,189,248,.14); color:#bae6fd; padding:.28rem .68rem; border-radius:.5rem; font-size:.78rem; font-weight:600; cursor:pointer; }
+     #energy-card .en-bill-btn:hover { background:rgba(56,189,248,.24); color:#f0f9ff; }
+
+     .agl-modal-backdrop { position:fixed; inset:0; z-index:1000; background:rgba(2,6,23,.78); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; padding:1rem; }
+     .agl-modal-backdrop[hidden] { display:none !important; }
+     .agl-modal { width:100%; max-width:680px; max-height:90vh; overflow-y:auto; background:#111827; border:1px solid rgba(148,163,184,.24); border-radius:16px; padding:1.2rem 1.3rem; color:#f1f5f9; box-shadow:0 24px 60px rgba(0,0,0,.55); }
+     .agl-modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; margin-bottom:.9rem; }
+     .agl-modal-head h3 { font-size:1.05rem; font-weight:700; margin:0; }
+     .agl-modal-sub { font-size:.78rem; color:#94a3b8; margin-top:.2rem; }
+     .agl-close-btn { appearance:none; border:1px solid rgba(148,163,184,.25); background:rgba(148,163,184,.1); color:#e2e8f0; width:30px; height:30px; border-radius:8px; font-size:1.1rem; line-height:1; cursor:pointer; flex-shrink:0; }
+     .agl-close-btn:hover { background:rgba(148,163,184,.22); }
+     .agl-form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:.65rem; padding:.75rem .85rem; border-radius:12px; background:rgba(15,23,42,.7); border:1px solid rgba(148,163,184,.16); margin-bottom:.9rem; }
+     .agl-field { display:flex; flex-direction:column; gap:.25rem; flex:1 1 150px; }
+     .agl-field label { font-size:.7rem; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; font-weight:700; }
+     .agl-field input[type="date"] { background:#0b1120; color:#f1f5f9; color-scheme:dark; border:1px solid rgba(148,163,184,.28); border-radius:8px; padding:.42rem .6rem; font-size:.86rem; font-family:inherit; }
+     .agl-run-btn { appearance:none; border:1px solid rgba(56,189,248,.5); background:rgba(56,189,248,.22); color:#e0f2fe; padding:.48rem .95rem; border-radius:8px; font-size:.84rem; font-weight:700; cursor:pointer; white-space:nowrap; }
+     .agl-run-btn:hover { background:rgba(56,189,248,.34); }
+     .agl-run-btn:disabled { opacity:.55; cursor:wait; }
+     .agl-msg { padding:.7rem .85rem; border-radius:10px; font-size:.84rem; background:rgba(15,23,42,.75); border:1px solid rgba(148,163,184,.2); color:#cbd5e1; margin-bottom:.85rem; }
+     .agl-msg.is-warn { background:rgba(245,158,11,.14); border-color:rgba(245,158,11,.42); color:#fde68a; }
+     .agl-msg.is-err { background:rgba(239,68,68,.16); border-color:rgba(239,68,68,.45); color:#fecaca; }
+     .agl-cov-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:.8rem; font-size:.8rem; color:#94a3b8; }
+     .agl-cov-left { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
+     .agl-cov-note { width:100%; font-size:.76rem; color:#fde68a; margin-top:.15rem; }
+     .agl-mode-tabs { display:inline-flex; gap:.2rem; background:rgba(15,23,42,.8); padding:.18rem; border-radius:8px; border:1px solid rgba(148,163,184,.18); }
+     .agl-mode-btn { border:0; background:transparent; color:#94a3b8; padding:.24rem .6rem; border-radius:6px; font-size:.74rem; font-weight:600; cursor:pointer; }
+     .agl-mode-btn.active { background:rgba(56,189,248,.22); color:#e0f2fe; }
+     .agl-kpis { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:.6rem; margin-bottom:.85rem; }
+     .agl-kpi { background:rgba(15,23,42,.68); border:1px solid rgba(148,163,184,.16); border-radius:10px; padding:.65rem .75rem; }
+     .agl-kpi-lbl { font-size:.69rem; text-transform:uppercase; letter-spacing:.04em; color:#94a3b8; margin-bottom:.2rem; }
+     .agl-kpi-val { font-size:1.18rem; font-weight:700; color:#f8fafc; font-variant-numeric:tabular-nums; }
+     .agl-kpi-val.is-credit { color:#4ade80; }
+     .agl-kpi-sub { font-size:.72rem; color:#94a3b8; margin-top:.15rem; }
+     .agl-inv-wrap { overflow-x:auto; border:1px solid rgba(148,163,184,.18); border-radius:12px; background:rgba(15,23,42,.6); }
+     .agl-inv-table { width:100%; min-width:460px; border-collapse:collapse; font-size:.82rem; font-variant-numeric:tabular-nums; }
+     .agl-inv-table th, .agl-inv-table td { padding:.5rem .7rem; border-bottom:1px solid rgba(148,163,184,.1); text-align:right; white-space:nowrap; }
+     .agl-inv-table th:first-child, .agl-inv-table td:first-child { text-align:left; white-space:normal; }
+     .agl-inv-table th { font-size:.7rem; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; background:rgba(15,23,42,.9); }
+     .agl-inv-table tr.sec-row td { background:rgba(148,163,184,.08); color:#cbd5e1; font-size:.73rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:.42rem .7rem; }
+     .agl-inv-table tr.sub-row td { font-weight:700; background:rgba(255,255,255,.025); }
+     .agl-inv-table tr.tot-row td { font-weight:800; font-size:.9rem; background:rgba(56,189,248,.1); color:#f8fafc; border-bottom:none; padding:.62rem .7rem; }
+     .agl-inv-table .cr { color:#4ade80; }
+     .agl-foot { margin-top:.7rem; font-size:.73rem; color:#94a3b8; line-height:1.45; }
+     @media (max-width: 580px) { .agl-kpis { grid-template-columns:1fr; } }
    </style>
 
    <div class="en-head">
@@ -943,6 +987,7 @@
        <span class="en-updated" id="en-updated"></span>
      </div>
      <div class="en-controls">
+       <button type="button" class="en-bill-btn" id="btn-agl-bill">Check AGL Bill</button>
        <div class="en-tabs" id="en-range-tabs">
          <button type="button" class="en-tab active" data-range="today">Today</button>
          <button type="button" class="en-tab" data-range="24h">24h</button>
@@ -1136,6 +1181,80 @@
       <div class="batt-grid" id="battery-grid"></div>
     </section>
   </main>
+
+  <div class="agl-modal-backdrop" id="agl-bill-modal" hidden role="dialog" aria-modal="true" aria-labelledby="agl-modal-title">
+    <div class="agl-modal">
+      <div class="agl-modal-head">
+        <div>
+          <h3 id="agl-modal-title">AGL Solar Savers — Bill Check</h3>
+          <div class="agl-modal-sub">Enter the exact inclusive From and To dates printed on your AGL invoice</div>
+        </div>
+        <button type="button" class="agl-close-btn" id="agl-bill-close" aria-label="Close">&times;</button>
+      </div>
+
+      <form class="agl-form" id="agl-bill-form">
+        <div class="agl-field">
+          <label for="agl-from-date">From Date</label>
+          <input type="date" id="agl-from-date" required />
+        </div>
+        <div class="agl-field">
+          <label for="agl-to-date">To Date</label>
+          <input type="date" id="agl-to-date" required />
+        </div>
+        <button type="submit" class="agl-run-btn" id="agl-run-btn">Run Report</button>
+      </form>
+
+      <div class="agl-msg" id="agl-bill-msg" hidden></div>
+
+      <div id="agl-bill-result" hidden>
+        <div class="agl-cov-bar">
+          <div class="agl-cov-left">
+            <strong id="agl-cov-period">--</strong>
+            <span class="pill" id="agl-cov-pill">--</span>
+          </div>
+          <div class="agl-mode-tabs" id="agl-mode-tabs" hidden>
+            <button type="button" class="agl-mode-btn active" data-mode="measured">Logged Data</button>
+            <button type="button" class="agl-mode-btn" data-mode="projected">Full-Period Est.</button>
+          </div>
+          <div class="agl-cov-note" id="agl-cov-note" hidden></div>
+        </div>
+
+        <div class="agl-kpis">
+          <div class="agl-kpi">
+            <div class="agl-kpi-lbl">Avg Daily Usage</div>
+            <div class="agl-kpi-val" id="agl-kpi-avg-use">--</div>
+            <div class="agl-kpi-sub" id="agl-kpi-use-sub">--</div>
+          </div>
+          <div class="agl-kpi">
+            <div class="agl-kpi-lbl">Solar Export</div>
+            <div class="agl-kpi-val" id="agl-kpi-export">--</div>
+            <div class="agl-kpi-sub" id="agl-kpi-export-sub">--</div>
+          </div>
+          <div class="agl-kpi">
+            <div class="agl-kpi-lbl" id="agl-kpi-total-lbl">New Charges (incl. GST)</div>
+            <div class="agl-kpi-val" id="agl-kpi-total">--</div>
+            <div class="agl-kpi-sub" id="agl-kpi-total-sub">--</div>
+          </div>
+        </div>
+
+        <div class="agl-inv-wrap">
+          <table class="agl-inv-table">
+            <thead>
+              <tr>
+                <th>Invoice Line Item</th>
+                <th>Units</th>
+                <th>Price</th>
+                <th>Amount</th>
+              </tr>
+            </thead>
+            <tbody id="agl-invoice-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="agl-foot" id="agl-bill-foot"></div>
+      </div>
+    </div>
+  </div>
 
   <script>
     let climateChart = null;
@@ -2733,6 +2852,257 @@
 
    loadEnergyData("today");
    setInterval(() => loadEnergyData(energyRange), 60000);
+ })();
+
+ (function () {
+   const openBtn = document.getElementById("btn-agl-bill");
+   const modal = document.getElementById("agl-bill-modal");
+   const closeBtn = document.getElementById("agl-bill-close");
+   const form = document.getElementById("agl-bill-form");
+   const fromInput = document.getElementById("agl-from-date");
+   const toInput = document.getElementById("agl-to-date");
+   const runBtn = document.getElementById("agl-run-btn");
+   const msgEl = document.getElementById("agl-bill-msg");
+   const resultEl = document.getElementById("agl-bill-result");
+   const modeTabs = document.getElementById("agl-mode-tabs");
+   const tbody = document.getElementById("agl-invoice-tbody");
+
+   if (!openBtn || !modal) return;
+
+   let lastReport = null;
+   let viewMode = "measured";
+
+   function toIsoDate(dt) {
+     const y = dt.getFullYear();
+     const m = String(dt.getMonth() + 1).padStart(2, "0");
+     const d = String(dt.getDate()).padStart(2, "0");
+     return `${y}-${m}-${d}`;
+   }
+
+   function fmtAud(val) {
+     const n = Number(val || 0);
+     return n < 0 ? `$${Math.abs(n).toFixed(2)}cr` : `$${n.toFixed(2)}`;
+   }
+
+   function fmtCr(val) {
+     return `$${Math.abs(Number(val || 0)).toFixed(2)}cr`;
+   }
+
+   function showMsg(text, cls) {
+     msgEl.textContent = text;
+     msgEl.className = `agl-msg${cls ? ` ${cls}` : ""}`;
+     msgEl.hidden = false;
+   }
+
+   function hideMsg() {
+     msgEl.hidden = true;
+   }
+
+   function addRow(cells, rowCls) {
+     const tr = document.createElement("tr");
+     if (rowCls) tr.className = rowCls;
+     cells.forEach((cell) => {
+       const td = document.createElement("td");
+       if (typeof cell === "object" && cell !== null) {
+         td.textContent = cell.text;
+         if (cell.colspan) td.colSpan = cell.colspan;
+         if (cell.cls) td.className = cell.cls;
+       } else {
+         td.textContent = cell;
+       }
+       tr.appendChild(td);
+     });
+     tbody.appendChild(tr);
+   }
+
+   function renderReport() {
+     if (!lastReport || !lastReport.available) return;
+
+     const p = lastReport.period;
+     const cov = lastReport.coverage;
+     const useProj = viewMode === "projected" && Boolean(lastReport.projected);
+     const m = useProj ? lastReport.projected : lastReport.measured;
+
+     document.getElementById("agl-cov-period").textContent =
+       `${p.label} (${p.billing_days} ${p.billing_days === 1 ? "day" : "days"})`;
+
+     const covPill = document.getElementById("agl-cov-pill");
+     if (cov.is_partial) {
+       covPill.textContent = `Partial (${cov.coverage_pct}% · ${cov.logged_days}d logged)`;
+       covPill.className = "pill warn";
+     } else {
+       covPill.textContent = `Full Coverage (${cov.coverage_pct}%)`;
+       covPill.className = "pill ok";
+     }
+
+     const covNote = document.getElementById("agl-cov-note");
+     if (cov.is_partial) {
+       covNote.hidden = false;
+       covNote.textContent = useProj
+         ? `Showing full ${p.billing_days}-day estimate prorated from ${cov.logged_hours} hrs of HK1000 data (${cov.first_sample} → ${cov.last_sample}).`
+         : `HK1000 data covers ${cov.logged_hours} hrs (${cov.first_sample} → ${cov.last_sample}). Usage & export reflect logged data only; supply charge covers all ${p.billing_days} days.`;
+     } else {
+       covNote.hidden = true;
+     }
+
+     modeTabs.hidden = !lastReport.projected;
+     modeTabs.querySelectorAll(".agl-mode-btn").forEach((b) => {
+       b.classList.toggle("active", b.dataset.mode === (useProj ? "projected" : "measured"));
+     });
+
+     document.getElementById("agl-kpi-avg-use").textContent = `${m.avg_daily_usage_kwh.toFixed(2)} kWh`;
+     document.getElementById("agl-kpi-use-sub").textContent = `${m.import_kwh.toFixed(3)} kWh imported`;
+
+     document.getElementById("agl-kpi-export").textContent = `${m.export_kwh.toFixed(3)} kWh`;
+     document.getElementById("agl-kpi-export-sub").textContent =
+       `${m.avg_daily_export_kwh.toFixed(2)} kWh/day · ${fmtCr(m.total_credits_aud)}`;
+
+     document.getElementById("agl-kpi-total-lbl").textContent =
+       useProj ? "Est. Charges (incl. GST)" : "New Charges (incl. GST)";
+     const totEl = document.getElementById("agl-kpi-total");
+     totEl.textContent = fmtAud(m.total_incl_gst_aud);
+     totEl.className = `agl-kpi-val${m.total_incl_gst_aud < 0 ? " is-credit" : ""}`;
+     document.getElementById("agl-kpi-total-sub").textContent =
+       `Excl. GST ${fmtAud(m.net_ex_gst_aud)} + GST ${fmtAud(m.gst_aud)}`;
+
+     tbody.innerHTML = "";
+     addRow([{ text: "Usage and supply charges (excl. GST)", colspan: 4 }], "sec-row");
+     addRow([
+       "General usage (T11)",
+       `${m.import_kwh.toFixed(3)} kWh`,
+       `$${m.usage_rate_ex_gst.toFixed(4)}`,
+       fmtAud(m.usage_ex_gst_aud),
+     ]);
+     addRow([
+       "Supply charge",
+       `${p.billing_days} ${p.billing_days === 1 ? "day" : "days"}`,
+       `$${m.supply_rate_ex_gst.toFixed(4)}`,
+       fmtAud(m.supply_ex_gst_aud),
+     ]);
+     addRow(["Total charges", "", "", fmtAud(m.total_charges_ex_gst_aud)], "sub-row");
+
+     addRow([{ text: "Solar export (GST-free*)", colspan: 4 }], "sec-row");
+     addRow([
+       `Standard feed-in tariff* (first ${m.tier1_cap_kwh.toFixed(0)} kWh)`,
+       `${m.tier1_export_kwh.toFixed(3)} kWh`,
+       `$${m.fit_tier1_rate.toFixed(2)}`,
+       { text: fmtCr(m.tier1_credit_aud), cls: "cr" },
+     ]);
+     addRow([
+       "Next*",
+       `${m.tier2_export_kwh.toFixed(3)} kWh`,
+       `$${m.fit_tier2_rate.toFixed(2)}`,
+       { text: fmtCr(m.tier2_credit_aud), cls: "cr" },
+     ]);
+     addRow(
+       [
+         "Total credits",
+         `${m.export_kwh.toFixed(3)} kWh`,
+         "",
+         { text: fmtCr(m.total_credits_aud), cls: "cr" },
+       ],
+       "sub-row"
+     );
+
+     addRow([{ text: "Summary", colspan: 4 }], "sec-row");
+     addRow([
+       "Total new charges and credits (excl. GST)",
+       "",
+       "",
+       { text: fmtAud(m.net_ex_gst_aud), cls: m.net_ex_gst_aud < 0 ? "cr" : "" },
+     ]);
+     addRow(["Total GST (10% on charges only)", "", "", `+${fmtAud(m.gst_aud)}`]);
+     addRow(
+       [
+         useProj
+           ? "Est. total new charges and credits (incl. GST)"
+           : "Total new charges and credits (incl. GST)",
+         "",
+         "",
+         { text: fmtAud(m.total_incl_gst_aud), cls: m.total_incl_gst_aud < 0 ? "cr" : "" },
+       ],
+       "tot-row"
+     );
+
+     document.getElementById("agl-bill-foot").textContent =
+       `*Item is not subject to GST. Based on ${cov.sample_count.toLocaleString()} HK1000 samples ` +
+       `(${cov.first_sample} to ${cov.last_sample}).`;
+
+     resultEl.hidden = false;
+   }
+
+   async function loadBillReport() {
+     const start = fromInput.value;
+     const end = toInput.value;
+     if (!start || !end) {
+       showMsg("Please choose both From and To dates.", "is-warn");
+       return;
+     }
+
+     runBtn.disabled = true;
+     showMsg("Calculating AGL bill report…", "");
+     resultEl.hidden = true;
+
+     try {
+       const url = `/api/home/energy/bill-report?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+       const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+       const data = await res.json().catch(() => ({}));
+
+       if (!res.ok) {
+         showMsg(data.detail || `Request failed (HTTP ${res.status})`, "is-err");
+         return;
+       }
+       if (!data.available) {
+         showMsg(data.message || "No HK1000 meter data found in that date range.", "is-warn");
+         return;
+       }
+
+       hideMsg();
+       lastReport = data;
+       viewMode = "measured";
+       renderReport();
+     } catch (err) {
+       showMsg(`Error loading bill report (${err.message})`, "is-err");
+     } finally {
+       runBtn.disabled = false;
+     }
+   }
+
+   function openModal() {
+     if (!fromInput.value || !toInput.value) {
+       const now = new Date();
+       const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+       fromInput.value = toIsoDate(firstOfMonth);
+       toInput.value = toIsoDate(now);
+     }
+     modal.hidden = false;
+     document.body.style.overflow = "hidden";
+     loadBillReport();
+   }
+
+   function closeModal() {
+     modal.hidden = true;
+     document.body.style.overflow = "";
+   }
+
+   openBtn.addEventListener("click", openModal);
+   closeBtn.addEventListener("click", closeModal);
+   modal.addEventListener("click", (e) => {
+     if (e.target === modal) closeModal();
+   });
+   document.addEventListener("keydown", (e) => {
+     if (e.key === "Escape" && !modal.hidden) closeModal();
+   });
+   form.addEventListener("submit", (e) => {
+     e.preventDefault();
+     loadBillReport();
+   });
+   modeTabs.querySelectorAll(".agl-mode-btn").forEach((btn) => {
+     btn.addEventListener("click", () => {
+       viewMode = btn.dataset.mode || "measured";
+       renderReport();
+     });
+   });
  })();
   </script>
 </body>
