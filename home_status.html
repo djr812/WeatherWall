@@ -904,6 +904,15 @@
         #energy-card .en-stale-alert { margin-bottom:.85rem; padding:.7rem .9rem; border-radius:.65rem; background:rgba(245,158,11,.16); border:1px solid rgba(245,158,11,.55); border-left:4px solid #f59e0b; color:#fde68a; font-size:.86rem; font-weight:600; line-height:1.4; }
         #energy-card.is-stale { border-color:rgba(245,158,11,.6); }
         #energy-card.is-stale #en-grid-now { opacity:.55; }
+        #energy-card .en-est-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:.65rem; margin-bottom:.9rem; }
+        #energy-card .en-est-card { padding:.65rem .8rem; border-radius:.65rem; background:rgba(15,23,42,.45); border:1px solid rgba(148,163,184,.2); }
+        #energy-card .en-est-lbl { font-size:.72rem; text-transform:uppercase; letter-spacing:.05em; color:#94a3b8; margin-bottom:.2rem; }
+        #energy-card .en-est-val { font-size:1.25rem; font-weight:700; line-height:1.2; color:#f8fafc; }
+        #energy-card .en-est-val.fronius { color:#38bdf8; }
+        #energy-card .en-est-val.total { color:#fbbf24; }
+        #energy-card .en-est-val.load { color:#c084fc; }
+        #energy-card .en-est-sub { font-size:.76rem; color:#94a3b8; margin-top:.22rem; line-height:1.35; }
+        #energy-card.is-stale .en-est-grid { opacity:.55; }
      #energy-card .en-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:.65rem; margin-bottom:.95rem; }
      #energy-card .en-kpi { background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:.65rem; padding:.7rem .8rem; }
      #energy-card .en-kpi-label { font-size:.73rem; text-transform:uppercase; letter-spacing:.04em; opacity:.7; margin-bottom:.25rem; }
@@ -944,6 +953,23 @@
 
    <div class="en-stale-alert" id="en-stale-banner" hidden></div>
    <div class="en-alert" id="en-deficit-banner" hidden></div>
+   <div class="en-est-grid" id="en-est-strip" hidden>
+     <div class="en-est-card">
+       <div class="en-est-lbl">Est. Fronius (5 kW West)</div>
+       <div class="en-est-val fronius" id="en-fronius-now">—</div>
+       <div class="en-est-sub" id="en-fronius-sub">Calibrating…</div>
+     </div>
+     <div class="en-est-card">
+       <div class="en-est-lbl">Est. Total Solar</div>
+       <div class="en-est-val total" id="en-total-solar-now">—</div>
+       <div class="en-est-sub" id="en-total-solar-sub">GoodWe + Est. Fronius</div>
+     </div>
+     <div class="en-est-card">
+       <div class="en-est-lbl" id="en-house-load-lbl">Est. House Load</div>
+       <div class="en-est-val load" id="en-house-load-now">—</div>
+       <div class="en-est-sub" id="en-house-load-sub">Whole-house draw</div>
+     </div>
+   </div>
 
    <div class="en-kpis">
      <div class="en-kpi">
@@ -2431,6 +2457,28 @@
              tension: 0.25,
              fill: false,
            },
+          {
+            label: "Est. Fronius (kW)",
+            data: series.fronius_est_kw || [],
+            borderColor: "#38bdf8",
+            backgroundColor: "rgba(56,189,248,0.08)",
+            borderDash: [5, 4],
+            borderWidth: 1.8,
+            pointRadius: 0,
+            tension: 0.25,
+            fill: false
+          },
+          {
+            label: "Est. House Load (kW)",
+            data: series.house_load_est_kw || [],
+            borderColor: "#c084fc",
+            backgroundColor: "rgba(192,132,252,0.08)",
+            borderDash: [4, 4],
+            borderWidth: 1.8,
+            pointRadius: 0,
+            tension: 0.25,
+            fill: false
+          }
          ],
        },
        options: {
@@ -2584,6 +2632,31 @@
          } else {
            banner.hidden = true;
          }
+       }
+
+       const estStrip = document.getElementById("en-est-strip");
+       if (estStrip && d.current && d.current.fronius_est_kw != null) {
+         estStrip.hidden = false;
+         const cur = d.current;
+         const tod = d.today || {};
+         const est = d.estimator || {};
+         const frNow = Number(cur.fronius_est_kw || 0);
+         const frMin = Number(cur.fronius_min_kw || 0);
+         const gwNow = Number(cur.goodwe_gen_kw || 0);
+         const totNow = Number(cur.total_solar_est_kw || 0);
+         const loadNow = Number(cur.house_load_est_kw || 0);
+         const isExact = Boolean(cur.house_load_exact);
+         setText("en-fronius-now", frNow > 0 ? `~${frNow.toFixed(2)} kW` : "0.00 kW");
+         const frToday = tod.fronius_est_kwh != null ? ` · Today ~${Number(tod.fronius_est_kwh).toFixed(1)} kWh` : "";
+         setText("en-fronius-sub", `Floor ${frMin.toFixed(2)} kW${frToday}`);
+         setText("en-total-solar-now", totNow > 0 ? `~${totNow.toFixed(2)} kW` : "0.00 kW");
+         const totToday = tod.total_solar_est_kwh != null ? ` · Today ~${Number(tod.total_solar_est_kwh).toFixed(1)} kWh` : "";
+         setText("en-total-solar-sub", `GW ${gwNow.toFixed(2)} + Fr ~${frNow.toFixed(2)} kW${totToday}`);
+         setText("en-house-load-lbl", isExact ? "House Load (Exact)" : "Est. House Load");
+         setText("en-house-load-now", `${isExact ? "" : "~"}${loadNow.toFixed(2)} kW`);
+         const loadToday = tod.house_load_est_kwh != null ? `Today ~${Number(tod.house_load_est_kwh).toFixed(1)} kWh` : "Whole-house draw";
+         const calTag = est.scale_factor != null ? ` · Cal ${Number(est.scale_factor).toFixed(2)}x` : "";
+         setText("en-house-load-sub", `${loadToday}${calTag}`);
        }
 
        const cur = d.current || {};

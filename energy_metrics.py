@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""AGL Solar Savers $A accounting and HK1000 Solar vs. Net Grid telemetry."""
+"""AGL Solar Savers $A accounting, HK1000 telemetry, and West-roof Fronius estimator."""
 
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -18,6 +19,9 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 BRISBANE_TZ = ZoneInfo("Australia/Brisbane")
+SITE_LAT_DEG = -27.40
+SITE_LON_DEG = 152.94
+SITE_TZ_OFFSET_HR = 10.0
 
 
 def _agl_config() -> dict[str, float]:
@@ -30,6 +34,161 @@ def _agl_config() -> dict[str, float]:
         "fit_tier2_rate_c": float(os.getenv("AGL_FIT_TIER2_RATE_C", "2.0")),
         "deficit_alert_w": float(os.getenv("AGL_DEFICIT_ALERT_W", "300")),
         "stale_alert_sec": float(os.getenv("HK1000_STALE_ALERT_SEC", "300")),
+        "fronius_max_ac_w": float(os.getenv("FRONIUS_MAX_AC_W", "5000")),
+        "fronius_roof_tilt_deg": float(os.getenv("FRONIUS_ROOF_TILT_DEG", "20")),
+        "fronius_scale_factor": float(os.getenv("FRONIUS_SCALE_FACTOR", "1.0")),
+        "house_baseload_w": float(os.getenv("HOUSE_BASELOAD_W", "450")),
+    }
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    idx = (pct / 100.0) * (len(ordered) - 1)
+    lo = int(math.floor(idx))
+    hi = min(len(ordered) - 1, lo + 1)
+    frac = idx - lo
+    return ordered[lo] * (1.0 - frac) + ordered[hi] * frac
+
+
+def _fronius_geo_ratio(ts: int, tilt_deg: float) -> float:
+    """Relative POA irradiance ratio: 100% West (Fronius) vs 50% North + 50% West (GoodWe)."""
+    dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
+    doy = dt.timetuple().tm_yday
+    local_hr = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
+
+    gamma = (2.0 * math.pi / 365.0) * (doy - 1 + (local_hr - 12.0) / 24.0)
+    eqtime = 229.18 * (
+        0.000075
+        + 0.001868 * math.cos(gamma)
+        - 0.032077 * math.sin(gamma)
+        - 0.014615 * math.cos(2.0 * gamma)
+        - 0.040849 * math.sin(2.0 * gamma)
+    )
+    decl = (
+        0.006918
+        - 0.399912 * math.cos(gamma)
+        + 0.070257 * math.sin(gamma)
+        - 0.006758 * math.cos(2.0 * gamma)
+        + 0.000907 * math.sin(2.0 * gamma)
+        - 0.002697 * math.cos(3.0 * gamma)
+        + 0.00148 * math.sin(3.0 * gamma)
+    )
+
+    time_offset = eqtime + 4.0 * SITE_LON_DEG - 60.0 * SITE_TZ_OFFSET_HR
+    tst = local_hr * 60.0 + time_offset
+    ha = math.radians((tst / 4.0) - 180.0)
+    lat = math.radians(SITE_LAT_DEG)
+
+    # Local East-North-Up (ENU) solar unit vector
+    s_u = math.sin(lat) * math.sin(decl) + math.cos(lat) * math.cos(decl) * math.cos(ha)
+    if s_u <= 0.02:
+        return 1.0
+    s_e = -math.cos(decl) * math.sin(ha)
+    s_n = math.cos(lat) * math.sin(decl) - math.sin(lat) * math.cos(decl) * math.cos(ha)
+
+    tilt = math.radians(max(0.0, min(60.0, tilt_deg)))
+    sin_b = math.sin(tilt)
+    cos_b = math.cos(tilt)
+
+    cos_north = max(0.0, s_n * sin_b + s_u * cos_b)
+    cos_west = max(0.0, -s_e * sin_b + s_u * cos_b)
+
+    # 82% direct beam + 18% sky diffuse keeps dawn/dusk and cloudy ratios stable
+    diffuse = 0.18 * s_u
+    irrad_north = 0.82 * cos_north + diffuse
+    irrad_west = 0.82 * cos_west + diffuse
+    irrad_goodwe = 0.5 * irrad_north + 0.5 * irrad_west
+    if irrad_goodwe <= 1e-6:
+        return 1.0
+
+    return max(0.45, min(1.65, irrad_west / irrad_goodwe))
+
+
+def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[str, Any]:
+    """Auto-calibrate overnight baseload and Fronius DC scale factor from quiet switchboard samples."""
+    tilt_deg = cfg["fronius_roof_tilt_deg"]
+    night_loads: list[float] = []
+
+    for ts, gen_w, grid_w, *_rest in all_rows:
+        g = gen_w or 0
+        gr = grid_w or 0
+        if g <= 20 and gr < 0:
+            hr = datetime.fromtimestamp(ts, BRISBANE_TZ).hour
+            if hr >= 23 or hr <= 4:
+                night_loads.append(float(abs(gr)))
+
+    if len(night_loads) >= 15:
+        baseload_w = int(round(max(100.0, min(2500.0, _percentile(night_loads, 25.0)))))
+        baseload_src = f"auto ({len(night_loads)} night samples)"
+    else:
+        baseload_w = int(round(cfg["house_baseload_w"]))
+        baseload_src = "default (.env)"
+
+    # Quiet daytime moments sit at the upper envelope of (export + baseload - goodwe) / (goodwe * geo_ratio)
+    scale_samples: list[float] = []
+    for ts, gen_w, grid_w, *_rest in all_rows:
+        g = gen_w or 0
+        gr = grid_w or 0
+        if 600 <= g <= 4600 and gr > 0:
+            geo_r = _fronius_geo_ratio(ts, tilt_deg)
+            implied_fronius = (gr + baseload_w) - g
+            if implied_fronius > 0:
+                sample_scale = implied_fronius / (g * geo_r)
+                if 0.35 <= sample_scale <= 2.20:
+                    scale_samples.append(sample_scale)
+
+    if len(scale_samples) >= 15:
+        scale_factor = round(max(0.50, min(1.80, _percentile(scale_samples, 90.0))), 3)
+        cal_src = f"auto ({len(scale_samples)} quiet samples)"
+    else:
+        scale_factor = round(cfg["fronius_scale_factor"], 3)
+        cal_src = "default (.env)"
+
+    return {
+        "fronius_max_ac_w": int(round(cfg["fronius_max_ac_w"])),
+        "roof_tilt_deg": round(tilt_deg, 1),
+        "baseload_w": baseload_w,
+        "baseload_source": baseload_src,
+        "scale_factor": scale_factor,
+        "calibration_source": cal_src,
+    }
+
+
+def _estimate_point(
+    ts: int,
+    gen_w: int,
+    grid_w: int,
+    cal: dict[str, Any],
+    cfg: dict[str, float],
+) -> dict[str, Any]:
+    max_w = cfg["fronius_max_ac_w"]
+    geo_r = _fronius_geo_ratio(ts, cfg["fronius_roof_tilt_deg"])
+    fronius_min_w = max(0, grid_w - gen_w)
+
+    if gen_w < 25 and fronius_min_w == 0:
+        fronius_est_w = 0
+        total_solar_w = max(0, gen_w)
+        house_load_w = max(0, total_solar_w - grid_w)
+        house_load_exact = gen_w <= 10
+    else:
+        model_w = gen_w * geo_r * cal["scale_factor"]
+        ceiling_w = max(max_w, float(fronius_min_w))
+        fronius_est_w = int(round(min(ceiling_w, max(model_w, float(fronius_min_w)))))
+        total_solar_w = gen_w + fronius_est_w
+        house_load_w = max(0, total_solar_w - grid_w)
+        house_load_exact = False
+
+    return {
+        "geo_ratio": round(geo_r, 3),
+        "fronius_min_w": fronius_min_w,
+        "fronius_est_w": fronius_est_w,
+        "total_solar_est_w": total_solar_w,
+        "house_load_est_w": house_load_w,
+        "house_load_exact": house_load_exact,
     }
 
 
@@ -37,11 +196,13 @@ def _calc_day_money(
     export_kwh: float,
     import_kwh: float,
     self_use_min_kwh: float,
+    self_use_est_kwh: float,
     cfg: dict[str, float],
 ) -> dict[str, float]:
     exp = max(0.0, export_kwh)
     imp = max(0.0, import_kwh)
-    self_kwh = max(0.0, self_use_min_kwh)
+    self_min = max(0.0, self_use_min_kwh)
+    self_est = max(self_min, self_use_est_kwh)
 
     tier1_cap = cfg["fit_tier1_kwh_day"]
     tier1_kwh = min(exp, tier1_cap)
@@ -52,7 +213,8 @@ def _calc_day_money(
     ) / 100.0
     import_aud = (imp * cfg["usage_rate_c"]) / 100.0
     supply_aud = cfg["supply_charge_c"] / 100.0
-    self_use_aud = (self_kwh * cfg["usage_rate_c"]) / 100.0
+    self_use_min_aud = (self_min * cfg["usage_rate_c"]) / 100.0
+    self_use_est_aud = (self_est * cfg["usage_rate_c"]) / 100.0
     net_bill_aud = import_aud + supply_aud - export_aud
 
     return {
@@ -65,8 +227,10 @@ def _calc_day_money(
         "export_aud": round(export_aud, 2),
         "import_aud": round(import_aud, 2),
         "supply_aud": round(supply_aud, 2),
-        "self_use_min_kwh": round(self_kwh, 2),
-        "self_use_min_aud": round(self_use_aud, 2),
+        "self_use_min_kwh": round(self_min, 2),
+        "self_use_min_aud": round(self_use_min_aud, 2),
+        "self_use_est_kwh": round(self_est, 2),
+        "self_use_est_aud": round(self_use_est_aud, 2),
         "net_bill_aud": round(net_bill_aud, 2),
     }
 
@@ -216,8 +380,20 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
             },
         }
 
+    cal = _calibrate_estimator(all_rows, cfg)
+
     daily_acc: dict[str, dict[str, float]] = defaultdict(
-        lambda: {"exp": 0.0, "imp": 0.0, "gen": 0.0, "self_min": 0.0, "samples": 0}
+        lambda: {
+            "exp": 0.0,
+            "imp": 0.0,
+            "gen": 0.0,
+            "self_min": 0.0,
+            "self_est": 0.0,
+            "fronius_est": 0.0,
+            "total_solar_est": 0.0,
+            "house_load_est": 0.0,
+            "samples": 0,
+        }
     )
 
     prev = None
@@ -242,21 +418,42 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
                 if 0.0 <= d_gen <= 50.0:
                     daily_acc[day_key]["gen"] += d_gen
             if 1 <= dt_sec <= 600 and gen_w is not None and grid_w is not None:
-                self_w = max(0, gen_w - max(0, grid_w))
-                daily_acc[day_key]["self_min"] += (self_w * (dt_sec / 3600.0)) / 1000.0
+                dt_hr = dt_sec / 3600.0
+                self_min_w = max(0, gen_w - max(0, grid_w))
+                daily_acc[day_key]["self_min"] += (self_min_w * dt_hr) / 1000.0
+
+                est = _estimate_point(ts, gen_w, grid_w, cal, cfg)
+                self_est_w = max(0, est["total_solar_est_w"] - max(0, grid_w))
+                daily_acc[day_key]["fronius_est"] += (est["fronius_est_w"] * dt_hr) / 1000.0
+                daily_acc[day_key]["total_solar_est"] += (est["total_solar_est_w"] * dt_hr) / 1000.0
+                daily_acc[day_key]["house_load_est"] += (est["house_load_est_w"] * dt_hr) / 1000.0
+                daily_acc[day_key]["self_est"] += (self_est_w * dt_hr) / 1000.0
         prev = row
 
     if today_str not in daily_acc:
-        daily_acc[today_str] = {"exp": 0.0, "imp": 0.0, "gen": 0.0, "self_min": 0.0, "samples": 0}
+        daily_acc[today_str] = {
+            "exp": 0.0,
+            "imp": 0.0,
+            "gen": 0.0,
+            "self_min": 0.0,
+            "self_est": 0.0,
+            "fronius_est": 0.0,
+            "total_solar_est": 0.0,
+            "house_load_est": 0.0,
+            "samples": 0,
+        }
 
     daily_ledger = []
     for day_key in sorted(daily_acc.keys(), reverse=True):
         acc = daily_acc[day_key]
-        money = _calc_day_money(acc["exp"], acc["imp"], acc["self_min"], cfg)
+        money = _calc_day_money(acc["exp"], acc["imp"], acc["self_min"], acc["self_est"], cfg)
         daily_ledger.append(
             {
                 "date": day_key,
                 "goodwe_gen_kwh": round(acc["gen"], 2),
+                "fronius_est_kwh": round(acc["fronius_est"], 2),
+                "total_solar_est_kwh": round(acc["total_solar_est"], 2),
+                "house_load_est_kwh": round(acc["house_load_est"], 2),
                 "samples": int(acc["samples"]),
                 **money,
             }
@@ -275,6 +472,11 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
         "supply_aud": round(sum(d["supply_aud"] for d in mtd_days), 2),
         "self_use_min_kwh": round(sum(d["self_use_min_kwh"] for d in mtd_days), 2),
         "self_use_min_aud": round(sum(d["self_use_min_aud"] for d in mtd_days), 2),
+        "self_use_est_kwh": round(sum(d["self_use_est_kwh"] for d in mtd_days), 2),
+        "self_use_est_aud": round(sum(d["self_use_est_aud"] for d in mtd_days), 2),
+        "fronius_est_kwh": round(sum(d["fronius_est_kwh"] for d in mtd_days), 2),
+        "total_solar_est_kwh": round(sum(d["total_solar_est_kwh"] for d in mtd_days), 2),
+        "house_load_est_kwh": round(sum(d["house_load_est_kwh"] for d in mtd_days), 2),
         "net_bill_aud": round(sum(d["net_bill_aud"] for d in mtd_days), 2),
     }
 
@@ -325,6 +527,8 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
     gen_val = last_gen_w or 0
     grid_val = last_grid_w or 0
     alert_w = cfg["deficit_alert_w"]
+    cur_est = _estimate_point(last_ts, gen_val, grid_val, cal, cfg)
+    cal["current_geo_ratio"] = cur_est["geo_ratio"]
 
     if is_stale:
         status = {
@@ -335,16 +539,14 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
             "is_stale": True,
         }
     elif grid_val >= 200:
-        rate_c = (
-            cfg["fit_tier1_rate_c"]
-            if today_summary["tier1_remaining_kwh"] > 0
-            else cfg["fit_tier2_rate_c"]
-        )
+        in_tier1 = today_summary["tier1_remaining_kwh"] > 0
+        rate_c = cfg["fit_tier1_rate_c"] if in_tier1 else cfg["fit_tier2_rate_c"]
+        tier_lbl = f"T1 {rate_c:g}c" if in_tier1 else f"T2 {rate_c:g}c"
         earn_c_hr = (grid_val / 1000.0) * rate_c
         status = {
             "state": "ok",
             "badge": "Exporting Surplus",
-            "detail": f"+{grid_val / 1000.0:.2f} kW headroom · Earning {earn_c_hr:.1f} c/hr",
+            "detail": f"+{grid_val / 1000.0:.2f} kW headroom · Earning {earn_c_hr:.1f} c/hr ({tier_lbl})",
             "is_deficit": False,
             "is_stale": False,
         }
@@ -379,22 +581,43 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
     today_rows = [r for r in all_rows if r[0] >= int(today_start_dt.timestamp())]
     deficit_windows = _detect_deficit_windows(today_rows, cfg)
 
-    buckets: dict[int, list[tuple[int, int]]] = defaultdict(list)
+    buckets: dict[int, list[tuple[int, int, int, int, int]]] = defaultdict(list)
     for r in series_rows:
-        b_ts = (r[0] // bucket_sec) * bucket_sec
-        buckets[b_ts].append((r[1] or 0, r[2] or 0))
+        r_ts = r[0]
+        r_gen = r[1] or 0
+        r_grid = r[2] or 0
+        r_est = _estimate_point(r_ts, r_gen, r_grid, cal, cfg)
+        b_ts = (r_ts // bucket_sec) * bucket_sec
+        buckets[b_ts].append(
+            (
+                r_gen,
+                r_grid,
+                r_est["fronius_est_w"],
+                r_est["total_solar_est_w"],
+                r_est["house_load_est_w"],
+            )
+        )
 
     include_day = range_key == "7d"
     labels, gen_kw, grid_kw, export_kw, import_kw = [], [], [], [], []
+    fronius_est_kw, total_solar_est_kw, house_load_est_kw = [], [], []
     for b_ts in sorted(buckets.keys()):
         pts = buckets[b_ts]
-        avg_gen = sum(p[0] for p in pts) / len(pts) / 1000.0
-        avg_grid = sum(p[1] for p in pts) / len(pts) / 1000.0
+        n = len(pts)
+        avg_gen = sum(p[0] for p in pts) / n / 1000.0
+        avg_grid = sum(p[1] for p in pts) / n / 1000.0
+        avg_fr = sum(p[2] for p in pts) / n / 1000.0
+        avg_tot = sum(p[3] for p in pts) / n / 1000.0
+        avg_load = sum(p[4] for p in pts) / n / 1000.0
+
         labels.append(_fmt_time(b_ts, include_day=include_day))
         gen_kw.append(round(avg_gen, 2))
         grid_kw.append(round(avg_grid, 2))
         export_kw.append(round(max(0.0, avg_grid), 2))
         import_kw.append(round(min(0.0, avg_grid), 2))
+        fronius_est_kw.append(round(avg_fr, 2))
+        total_solar_est_kw.append(round(avg_tot, 2))
+        house_load_est_kw.append(round(avg_load, 2))
 
     return {
         "available": True,
@@ -402,6 +625,7 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
         "updated_at": _fmt_time(last_pkt_ts),
         "age_sec": max(db_age_sec, packet_age_sec),
         "tariff": cfg,
+        "estimator": cal,
         "health": health,
         "status": status,
         "current": {
@@ -410,6 +634,15 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
             "grid_export_w": grid_val,
             "grid_export_kw": round(grid_val / 1000.0, 2),
             "exporting": grid_val >= 0,
+            "fronius_min_w": cur_est["fronius_min_w"],
+            "fronius_min_kw": round(cur_est["fronius_min_w"] / 1000.0, 2),
+            "fronius_est_w": cur_est["fronius_est_w"],
+            "fronius_est_kw": round(cur_est["fronius_est_w"] / 1000.0, 2),
+            "total_solar_est_w": cur_est["total_solar_est_w"],
+            "total_solar_est_kw": round(cur_est["total_solar_est_w"] / 1000.0, 2),
+            "house_load_est_w": cur_est["house_load_est_w"],
+            "house_load_est_kw": round(cur_est["house_load_est_w"] / 1000.0, 2),
+            "house_load_exact": cur_est["house_load_exact"],
         },
         "today": today_summary,
         "month": mtd_summary,
@@ -421,10 +654,14 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
             "grid_kw": grid_kw,
             "export_kw": export_kw,
             "import_kw": import_kw,
+            "fronius_est_kw": fronius_est_kw,
+            "total_solar_est_kw": total_solar_est_kw,
+            "house_load_est_kw": house_load_est_kw,
         },
         "note": (
-            "Export earnings, import cost, and A/C deficit alerts are exact across both inverters. "
-            "Self-consumption savings reflect a conservative GoodWe-measured minimum because the older Fronius is unmetered."
+            "Export earnings, import cost, and A/C deficit alerts are exact from HK1000 switchboard counters. "
+            "Fronius (~5 kW West) and House Load figures are solar-geometry estimates calibrated from quiet daytime exports "
+            "(House Load is exact after sunset)."
         ),
     }
 
