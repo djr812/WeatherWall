@@ -56,7 +56,12 @@
 
       <div class="en-est-grid" id="en-est-strip" hidden>
         <div class="en-est-card">
-          <div class="en-est-lbl">Est. Fronius (5 kW West)</div>
+          <div class="en-est-lbl">GoodWe (5kW North &amp; West)</div>
+          <div class="en-est-val goodwe" id="en-goodwe-now">—</div>
+          <div class="en-est-sub" id="en-goodwe-sub">Actual meter reading</div>
+        </div>
+        <div class="en-est-card">
+          <div class="en-est-lbl">Est. Fronius (5 kW East &amp; West)</div>
           <div class="en-est-val fronius" id="en-fronius-now">—</div>
           <div class="en-est-sub" id="en-fronius-sub">Calibrating…</div>
         </div>
@@ -642,6 +647,16 @@
             const totNow = Number(cur.total_solar_est_kw || 0);
             const loadNow = Number(cur.house_load_est_kw || 0);
             const isExact = Boolean(cur.house_load_exact);
+            const gwKwhVal =
+              tod.goodwe_kwh ??
+              tod.goodwe_gen_kwh ??
+              tod.gen_kwh ??
+              (tod.total_solar_est_kwh != null && tod.fronius_est_kwh != null
+                ? Math.max(0, Number(tod.total_solar_est_kwh) - Number(tod.fronius_est_kwh))
+                : null);
+            const gwToday = gwKwhVal != null ? ` · Today ${Number(gwKwhVal).toFixed(1)} kWh` : "";
+            setText("en-goodwe-now", `${gwNow.toFixed(2)} kW`);
+            setText("en-goodwe-sub", `Actual${gwToday}`);
             setText("en-fronius-now", frNow > 0 ? `~${frNow.toFixed(2)} kW` : "0.00 kW");
             const frToday = tod.fronius_est_kwh != null ? ` · Today ~${Number(tod.fronius_est_kwh).toFixed(1)} kWh` : "";
             setText("en-fronius-sub", `Floor ${frMin.toFixed(2)} kW${frToday}`);
