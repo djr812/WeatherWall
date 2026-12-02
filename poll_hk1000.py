@@ -49,7 +49,7 @@ def connect_db():
         pass
 
     try:
-        import mysql.connector
+        import mysql.connector   # pyright: ignore[reportMissingImports]
         conn = mysql.connector.connect(
             host=host, port=port, user=user, password=password, database=db,
         )
@@ -58,7 +58,7 @@ def connect_db():
     except ImportError:
         pass
 
-    import MySQLdb
+    import MySQLdb    # pyright: ignore[reportMissingModuleSource]
     conn = MySQLdb.connect(
         host=host, port=port, user=user, passwd=password, db=db,
     )
