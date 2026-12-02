@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Energy &amp; Grid — Home Status</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/home.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="header-top">
+        <div class="title-group">
+          <h1>Energy, Grid &amp; AGL Billing</h1>
+          <div class="meta">
+            <span id="updated-at">Loading HK1000 telemetry...</span>
+            <span class="pill" id="freshness-pill">--</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" id="btn-refresh" type="button">Refresh</button>
+          <a class="btn" href="/">Public Dashboard</a>
+        </div>
+      </div>
+      <nav class="home-nav" aria-label="Home sections">
+        <a class="nav-link" href="/home">Overview</a>
+        <a class="nav-link" href="/home/climate">Climate &amp; Sensors</a>
+        <a class="nav-link active" href="/home/energy">Energy &amp; Grid</a>
+        <a class="nav-link" href="/home/solar">Solar &amp; Forecast</a>
+      </nav>
+    </header>
+
+    <section class="card" id="energy-card">
+      <div class="en-head">
+        <div class="en-title-wrap">
+          <h3 class="en-title">⚡ Live Grid &amp; AGL Solar Savers</h3>
+          <span class="en-badge ok" id="en-status-badge">Loading…</span>
+          <span class="en-updated" id="en-updated"></span>
+        </div>
+        <div class="en-controls">
+          <button type="button" class="en-bill-btn" id="btn-agl-bill">Check AGL Bill</button>
+          <div class="en-tabs" id="en-range-tabs">
+            <button type="button" class="en-tab active" data-range="today">Today</button>
+            <button type="button" class="en-tab" data-range="24h">24h</button>
+            <button type="button" class="en-tab" data-range="7d">7d</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="en-stale-alert" id="en-stale-banner" hidden></div>
+      <div class="en-alert" id="en-deficit-banner" hidden></div>
+
+      <div class="en-est-grid" id="en-est-strip" hidden>
+        <div class="en-est-card">
+          <div class="en-est-lbl">Est. Fronius (5 kW West)</div>
+          <div class="en-est-val fronius" id="en-fronius-now">—</div>
+          <div class="en-est-sub" id="en-fronius-sub">Calibrating…</div>
+        </div>
+        <div class="en-est-card">
+          <div class="en-est-lbl">Est. Total Solar</div>
+          <div class="en-est-val total" id="en-total-solar-now">—</div>
+          <div class="en-est-sub" id="en-total-solar-sub">GoodWe + Est. Fronius</div>
+        </div>
+        <div class="en-est-card">
+          <div class="en-est-lbl" id="en-house-load-lbl">Est. House Load</div>
+          <div class="en-est-val load" id="en-house-load-now">—</div>
+          <div class="en-est-sub" id="en-house-load-sub">Whole-house draw</div>
+        </div>
+      </div>
+
+      <div class="en-kpis">
+        <div class="en-kpi">
+          <div class="en-kpi-label">Net Grid Now (Whole House)</div>
+          <div class="en-kpi-val" id="en-grid-now">--</div>
+          <div class="en-kpi-sub" id="en-grid-sub">Waiting for HK1000 telemetry</div>
+        </div>
+        <div class="en-kpi">
+          <div class="en-kpi-label">Today Net AGL Bill</div>
+          <div class="en-kpi-val" id="en-today-net">--</div>
+          <div class="en-kpi-sub" id="en-today-breakdown">--</div>
+        </div>
+        <div class="en-kpi">
+          <div class="en-kpi-label">8c FiT Tier-1 Quota</div>
+          <div class="en-kpi-val" id="en-tier1-val">--</div>
+          <div class="en-kpi-sub" id="en-tier1-sub">--</div>
+          <div class="en-bar"><div class="en-bar-fill" id="en-tier1-bar"></div></div>
+        </div>
+        <div class="en-kpi">
+          <div class="en-kpi-label">Month-to-Date (<span id="en-mtd-label">--</span>)</div>
+          <div class="en-kpi-val" id="en-mtd-net">--</div>
+          <div class="en-kpi-sub" id="en-mtd-sub">--</div>
+        </div>
+      </div>
+
+      <div class="en-chart-box">
+        <canvas id="energy-grid-chart"></canvas>
+      </div>
+
+      <div class="en-split">
+        <div class="en-panel">
+          <h4>Daytime Solar Deficits (A/C &amp; Heavy Loads)</h4>
+          <div id="en-deficit-list">Loading…</div>
+        </div>
+        <div class="en-panel">
+          <h4>Daily AGL $A Ledger (Last 14 Days)</h4>
+          <div class="en-table-wrap">
+            <table class="en-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Export</th>
+                  <th>Import</th>
+                  <th>Credit</th>
+                  <th>Usage</th>
+                  <th>Net Bill</th>
+                </tr>
+              </thead>
+              <tbody id="en-ledger-body">
+                <tr><td colspan="6">Loading…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="en-note" id="en-note"></div>
+    </section>
+
+    <section class="card" id="savings-card">
+      <div class="sav-head">
+        <div class="sav-title-wrap">
+          <h3 class="sav-title">☀️ Solar Savings vs. No Solar</h3>
+          <span class="pill ok" id="sav-overall-pill">--</span>
+        </div>
+        <span class="sav-since" id="sav-since">Waiting for HK1000 telemetry...</span>
+      </div>
+
+      <div class="sav-grid">
+        <div class="sav-panel">
+          <div class="sav-panel-top">
+            <span class="sav-panel-lbl">Saved Today</span>
+            <span class="pill ok" id="sav-today-pct">--</span>
+          </div>
+          <div class="sav-hero" id="sav-today-total">--</div>
+
+          <div class="sav-compare">
+            <div class="sav-cmp-item">
+              <span class="sav-cmp-lbl">Without Solar</span>
+              <span class="sav-cmp-val is-nosolar" id="sav-today-nosolar">--</span>
+            </div>
+            <div class="sav-cmp-item">
+              <span class="sav-cmp-lbl">With Solar (AGL)</span>
+              <span class="sav-cmp-val" id="sav-today-actual">--</span>
+            </div>
+          </div>
+
+          <div class="sav-bar-wrap">
+            <div class="sav-bar-meta">
+              <span>Bill Offset Today</span>
+              <strong id="sav-today-bar-lbl">--</strong>
+            </div>
+            <div class="sav-bar"><div class="sav-bar-fill" id="sav-today-bar"></div></div>
+          </div>
+
+          <div class="sav-rows">
+            <div class="sav-row">
+              <span class="sav-row-lbl">Avoided Grid Import (Self-Use)</span>
+              <span class="sav-row-val"><span id="sav-today-self">--</span><span class="sav-row-sub" id="sav-today-self-sub"></span></span>
+            </div>
+            <div class="sav-row">
+              <span class="sav-row-lbl">Export Credits (FiT)</span>
+              <span class="sav-row-val"><span id="sav-today-exp">--</span><span class="sav-row-sub" id="sav-today-exp-sub"></span></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sav-panel">
+          <div class="sav-panel-top">
+            <span class="sav-panel-lbl">Cumulative Savings</span>
+            <span class="pill dc" id="sav-cum-avg">--</span>
+          </div>
+          <div class="sav-hero cum" id="sav-cum-total">--</div>
+
+          <div class="sav-compare">
+            <div class="sav-cmp-item">
+              <span class="sav-cmp-lbl">Without Solar</span>
+              <span class="sav-cmp-val is-nosolar" id="sav-cum-nosolar">--</span>
+            </div>
+            <div class="sav-cmp-item">
+              <span class="sav-cmp-lbl">With Solar (AGL)</span>
+              <span class="sav-cmp-val" id="sav-cum-actual">--</span>
+            </div>
+          </div>
+
+          <div class="sav-bar-wrap">
+            <div class="sav-bar-meta">
+              <span>Cumulative Bill Offset</span>
+              <strong id="sav-cum-bar-lbl">--</strong>
+            </div>
+            <div class="sav-bar"><div class="sav-bar-fill" id="sav-cum-bar"></div></div>
+          </div>
+
+          <div class="sav-rows">
+            <div class="sav-row">
+              <span class="sav-row-lbl">Avoided Grid Import (Self-Use)</span>
+              <span class="sav-row-val"><span id="sav-cum-self">--</span><span class="sav-row-sub" id="sav-cum-self-sub"></span></span>
+            </div>
+            <div class="sav-row">
+              <span class="sav-row-lbl">Export Credits (FiT)</span>
+              <span class="sav-row-val"><span id="sav-cum-exp">--</span><span class="sav-row-sub" id="sav-cum-exp-sub"></span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sav-note" id="sav-note"></div>
+    </section>
+  </main>
+
+  <div class="agl-modal-backdrop" id="agl-bill-modal" hidden role="dialog" aria-modal="true" aria-labelledby="agl-modal-title">
+    <div class="agl-modal">
+      <div class="agl-modal-head">
+        <div>
+          <h3 id="agl-modal-title">AGL Solar Savers — Bill Check</h3>
+          <div class="agl-modal-sub">Enter the exact inclusive From and To dates printed on your AGL invoice</div>
+        </div>
+        <button type="button" class="agl-close-btn" id="agl-bill-close" aria-label="Close">&times;</button>
+      </div>
+
+      <form class="agl-form" id="agl-bill-form">
+        <div class="agl-field">
+          <label for="agl-from-date">From Date</label>
+          <input type="date" id="agl-from-date" required />
+        </div>
+        <div class="agl-field">
+          <label for="agl-to-date">To Date</label>
+          <input type="date" id="agl-to-date" required />
+        </div>
+        <button type="submit" class="agl-run-btn" id="agl-run-btn">Run Report</button>
+      </form>
+
+      <div class="agl-msg" id="agl-bill-msg" hidden></div>
+
+      <div id="agl-bill-result" hidden>
+        <div class="agl-cov-bar">
+          <div class="agl-cov-left">
+            <strong id="agl-cov-period">--</strong>
+            <span class="pill" id="agl-cov-pill">--</span>
+          </div>
+          <div class="agl-mode-tabs" id="agl-mode-tabs" hidden>
+            <button type="button" class="agl-mode-btn active" data-mode="measured">Logged Data</button>
+            <button type="button" class="agl-mode-btn" data-mode="projected">Full-Period Est.</button>
+          </div>
+          <div class="agl-cov-note" id="agl-cov-note" hidden></div>
+        </div>
+
+        <div class="agl-kpis">
+          <div class="agl-kpi">
+            <div class="agl-kpi-lbl">Avg Daily Usage</div>
+            <div class="agl-kpi-val" id="agl-kpi-avg-use">--</div>
+            <div class="agl-kpi-sub" id="agl-kpi-use-sub">--</div>
+          </div>
+          <div class="agl-kpi">
+            <div class="agl-kpi-lbl">Solar Export</div>
+            <div class="agl-kpi-val" id="agl-kpi-export">--</div>
+            <div class="agl-kpi-sub" id="agl-kpi-export-sub">--</div>
+          </div>
+          <div class="agl-kpi">
+            <div class="agl-kpi-lbl" id="agl-kpi-total-lbl">New Charges (incl. GST)</div>
+            <div class="agl-kpi-val" id="agl-kpi-total">--</div>
+            <div class="agl-kpi-sub" id="agl-kpi-total-sub">--</div>
+          </div>
+        </div>
+
+        <div class="agl-inv-wrap">
+          <table class="agl-inv-table">
+            <thead>
+              <tr>
+                <th>Invoice Line Item</th>
+                <th>Units</th>
+                <th>Price</th>
+                <th>Amount</th>
+              </tr>
+            </thead>
+            <tbody id="agl-invoice-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="agl-foot" id="agl-bill-foot"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      let energyChart = null;
+      let energyRange = "today";
+
+      function fmtAud(val) {
+        const num = Number(val || 0);
+        const sign = num < 0 ? "-" : "";
+        return sign + "$" + Math.abs(num).toFixed(2);
+      }
+
+      function setText(id, text) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+      }
+
+      function renderChart(series) {
+        const canvas = document.getElementById("energy-grid-chart");
+        if (!canvas || typeof Chart === "undefined") return;
+        const ctx = canvas.getContext("2d");
+        if (energyChart) energyChart.destroy();
+
+        energyChart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: series.labels || [],
+            datasets: [
+              {
+                label: "Net Grid (+Export / -Import kW)",
+                data: series.grid_kw || [],
+                borderColor: "#e2e8f0",
+                borderWidth: 2,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+                tension: 0.25,
+                fill: {
+                  target: "origin",
+                  above: "rgba(34, 197, 94, 0.24)",
+                  below: "rgba(239, 68, 68, 0.30)",
+                },
+              },
+              {
+                label: "GoodWe PV (kW)",
+                data: series.goodwe_kw || [],
+                borderColor: "#f59e0b",
+                borderWidth: 1.8,
+                borderDash: [5, 4],
+                pointRadius: 0,
+                pointHoverRadius: 4,
+                tension: 0.25,
+                fill: false,
+              },
+              {
+                label: "Est. Fronius (kW)",
+                data: series.fronius_est_kw || [],
+                borderColor: "#22d3ee",
+                backgroundColor: "rgba(34, 211, 238, 0.08)",
+                borderDash: [5, 4],
+                borderWidth: 1.8,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+                tension: 0.25,
+                fill: false,
+              },
+              {
+                label: "Est. House Load (kW)",
+                data: series.house_load_est_kw || [],
+                borderColor: "#c084fc",
+                backgroundColor: "rgba(192, 132, 252, 0.08)",
+                borderDash: [4, 4],
+                borderWidth: 1.8,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+                tension: 0.25,
+                fill: false,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: {
+                position: "top",
+                align: "end",
+                labels: {
+                  color: "#cbd5e1",
+                  usePointStyle: true,
+                  boxWidth: 10,
+                  padding: 12,
+                  font: { size: 11, weight: "600" },
+                },
+              },
+              tooltip: {
+                backgroundColor: "rgba(15, 23, 42, 0.94)",
+                borderColor: "rgba(148, 163, 184, 0.25)",
+                borderWidth: 1,
+                titleColor: "#f1f5f9",
+                bodyColor: "#e2e8f0",
+                padding: 10,
+                callbacks: {
+                  label: function (ctx) {
+                    if (ctx.parsed.y === null || ctx.parsed.y === undefined) return null;
+                    const v = Number(ctx.parsed.y);
+                    if (ctx.datasetIndex === 0) {
+                      const dir = v >= 0 ? "Export" : "Import";
+                      return `Net Grid: ${v >= 0 ? "+" : ""}${v.toFixed(2)} kW (${dir})`;
+                    }
+                    const lbl = ctx.dataset.label.replace(/\s*\(kW\)\s*$/, "");
+                    return `${lbl}: ${v.toFixed(2)} kW`;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: {
+                ticks: { color: "#94a3b8", maxTicksLimit: 10, font: { size: 10 } },
+                grid: { color: "rgba(255,255,255,0.05)" },
+              },
+              y: {
+                title: { display: true, text: "kW", color: "#94a3b8", font: { size: 11 } },
+                ticks: {
+                  color: "#94a3b8",
+                  font: { size: 10 },
+                  callback: (v) => (v > 0 ? `+${v}` : `${v}`),
+                },
+                grid: {
+                  color: (c) =>
+                    c.tick && c.tick.value === 0
+                      ? "rgba(255,255,255,0.45)"
+                      : "rgba(255,255,255,0.06)",
+                },
+              },
+            },
+          },
+        });
+      }
+
+      function renderDeficits(windows) {
+        const box = document.getElementById("en-deficit-list");
+        if (!box) return;
+        box.innerHTML = "";
+        if (!windows || !windows.length) {
+          const empty = document.createElement("div");
+          empty.style.fontSize = ".83rem";
+          empty.style.color = "#4ade80";
+          empty.textContent = "✓ No daytime solar deficits recorded today.";
+          box.appendChild(empty);
+          return;
+        }
+        windows.forEach((w) => {
+          const row = document.createElement("div");
+          row.className = "en-def-item";
+          const left = document.createElement("span");
+          left.textContent = `${w.range_label} (${w.duration_min}m)`;
+          const right = document.createElement("span");
+          right.className = "en-neg";
+          right.textContent = `Peak -${Number(w.peak_import_kw).toFixed(2)} kW · ${Number(w.import_kwh).toFixed(2)} kWh (${fmtAud(w.cost_aud)})`;
+          row.appendChild(left);
+          row.appendChild(right);
+          box.appendChild(row);
+        });
+      }
+
+      function renderLedger(rows) {
+        const tbody = document.getElementById("en-ledger-body");
+        if (!tbody) return;
+        tbody.innerHTML = "";
+        if (!rows || !rows.length) {
+          tbody.innerHTML = '<tr><td colspan="6">No daily rows yet.</td></tr>';
+          return;
+        }
+        rows.forEach((r) => {
+          const tr = document.createElement("tr");
+          const cells = [
+            r.date,
+            `${Number(r.export_kwh).toFixed(2)} kWh`,
+            `${Number(r.import_kwh).toFixed(2)} kWh`,
+            `-${fmtAud(r.export_aud)}`,
+            fmtAud(r.import_aud),
+            fmtAud(r.net_bill_aud),
+          ];
+          cells.forEach((txt, i) => {
+            const td = document.createElement("td");
+            td.textContent = txt;
+            if (i === 3) td.className = "en-pos";
+            if (i === 5) td.style.fontWeight = "700";
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+      }
+
+      function renderSavings(sav, tariff) {
+        if (!sav || !sav.today || !sav.cumulative) return;
+
+        const td = sav.today;
+        const cm = sav.cumulative;
+        const rateC = Number((tariff && tariff.usage_rate_c) || 36.64);
+        const dayWord = cm.days_logged === 1 ? "day" : "days";
+
+        setText("sav-since", `Since ${cm.since_label} (${cm.days_logged} ${dayWord} logged)`);
+
+        const overallPill = document.getElementById("sav-overall-pill");
+        if (overallPill) {
+          const pct = Number(cm.bill_reduction_pct || 0);
+          overallPill.textContent = pct >= 100 ? "100%+ Bill Offset" : `${pct.toFixed(0)}% Bill Reduction`;
+        }
+
+        const tdPct = Number(td.bill_reduction_pct || 0);
+        setText("sav-today-pct", tdPct >= 100 ? "Net Credit" : `${tdPct.toFixed(0)}% off`);
+        setText("sav-today-total", fmtAud(td.total_saved_aud));
+        setText("sav-today-nosolar", fmtAud(td.no_solar_bill_aud));
+
+        const tdActEl = document.getElementById("sav-today-actual");
+        if (tdActEl) {
+          const act = Number(td.actual_bill_aud || 0);
+          tdActEl.textContent = act < 0 ? `${fmtAud(Math.abs(act))} cr` : fmtAud(act);
+          tdActEl.className = `sav-cmp-val${act <= 0 ? " is-credit" : ""}`;
+        }
+
+        setText("sav-today-bar-lbl", `${tdPct.toFixed(1)}%`);
+        const tdBar = document.getElementById("sav-today-bar");
+        if (tdBar) tdBar.style.width = `${Math.min(100, Math.max(0, tdPct))}%`;
+
+        setText("sav-today-self", fmtAud(td.self_use_aud));
+        setText("sav-today-self-sub", `(${Number(td.self_use_kwh || 0).toFixed(1)} kWh)`);
+        setText("sav-today-exp", fmtAud(td.export_aud));
+        setText("sav-today-exp-sub", `(${Number(td.export_kwh || 0).toFixed(1)} kWh)`);
+
+        setText("sav-cum-avg", `${fmtAud(cm.avg_daily_saved_aud)}/day avg`);
+        setText("sav-cum-total", fmtAud(cm.total_saved_aud));
+        setText("sav-cum-nosolar", fmtAud(cm.no_solar_bill_aud));
+
+        const cmActEl = document.getElementById("sav-cum-actual");
+        if (cmActEl) {
+          const act = Number(cm.actual_bill_aud || 0);
+          cmActEl.textContent = act < 0 ? `${fmtAud(Math.abs(act))} cr` : fmtAud(act);
+          cmActEl.className = `sav-cmp-val${act <= 0 ? " is-credit" : ""}`;
+        }
+
+        const cmPct = Number(cm.bill_reduction_pct || 0);
+        setText("sav-cum-bar-lbl", `${cmPct.toFixed(1)}%`);
+        const cmBar = document.getElementById("sav-cum-bar");
+        if (cmBar) cmBar.style.width = `${Math.min(100, Math.max(0, cmPct))}%`;
+
+        setText("sav-cum-self", fmtAud(cm.self_use_aud));
+        setText("sav-cum-self-sub", `(${Number(cm.self_use_kwh || 0).toFixed(1)} kWh)`);
+        setText("sav-cum-exp", fmtAud(cm.export_aud));
+        setText("sav-cum-exp-sub", `(${Number(cm.export_kwh || 0).toFixed(1)} kWh)`);
+
+        setText(
+          "sav-note",
+          `Savings = avoided grid purchases (solar self-consumption @ ${rateC.toFixed(2)} c/kWh) + exact HK1000 export credits. ` +
+          `Conservative GoodWe-only floor: ${fmtAud(td.min_saved_aud)} today · ${fmtAud(cm.min_saved_aud)} cumulative.`
+        );
+      }
+
+      async function loadEnergyData(rangeKey) {
+        if (rangeKey) energyRange = rangeKey;
+        const btn = document.getElementById("btn-refresh");
+        if (btn) btn.disabled = true;
+
+        try {
+          const res = await fetch(`/api/home/energy?range=${encodeURIComponent(energyRange)}`, {
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const d = await res.json();
+          const cardEl = document.getElementById("energy-card");
+          const staleBanner = document.getElementById("en-stale-banner");
+          const freshPill = document.getElementById("freshness-pill");
+          const health = (d && d.health) || {};
+          const isStale = Boolean(health.is_stale || (d && d.status && d.status.is_stale));
+
+          if (!d || !d.available) {
+            setText("en-status-badge", isStale ? "Meter Stale" : "Waiting for Meter");
+            const badgeEl = document.getElementById("en-status-badge");
+            if (badgeEl) badgeEl.className = `en-badge ${isStale ? "crit" : "warn"}`;
+            if (cardEl) cardEl.classList.toggle("is-stale", isStale);
+            if (staleBanner) {
+              staleBanner.hidden = !health.message;
+              staleBanner.textContent = health.message ? `🚨 HK1000 Telemetry Stale — ${health.message}` : "";
+            }
+            setText("updated-at", health.message || "Waiting for HK1000 telemetry");
+            if (freshPill) {
+              freshPill.textContent = isStale ? "Stale" : "Waiting";
+              freshPill.className = `pill ${isStale ? "crit" : "warn"}`;
+            }
+            return;
+          }
+
+          if (cardEl) cardEl.classList.toggle("is-stale", isStale);
+          if (staleBanner) {
+            if (isStale) {
+              staleBanner.hidden = false;
+              staleBanner.textContent = `🚨 HK1000 Telemetry Stale — ${health.message || d.status.detail}`;
+            } else {
+              staleBanner.hidden = true;
+            }
+          }
+
+          const badge = document.getElementById("en-status-badge");
+          if (badge) {
+            badge.textContent = d.status.badge;
+            badge.className = `en-badge ${d.status.state || "ok"}`;
+          }
+          const pktTag = health.packets_total != null ? ` · pkt #${health.packets_total}` : "";
+          setText("en-updated", isStale ? `Last packet ${d.updated_at} (stale)` : `Updated ${d.updated_at}${pktTag}`);
+          setText("updated-at", isStale ? `HK1000 stale · last packet ${d.updated_at}` : `HK1000 updated ${d.updated_at}${pktTag}`);
+
+          if (freshPill) {
+            if (isStale) {
+              freshPill.textContent = "Meter Stale";
+              freshPill.className = "pill crit";
+            } else {
+              const ageMin = Math.floor(Number(d.age_sec || 0) / 60);
+              freshPill.textContent = ageMin === 0 ? "Live" : `${ageMin}m ago`;
+              freshPill.className = "pill ok";
+            }
+          }
+
+          const banner = document.getElementById("en-deficit-banner");
+          if (banner) {
+            if (!isStale && d.status && d.status.is_deficit) {
+              banner.hidden = false;
+              banner.textContent = `⚠️ A/C / Load Deficit Active — ${d.status.detail} (T11 @ ${d.tariff.usage_rate_c} c/kWh)`;
+            } else {
+              banner.hidden = true;
+            }
+          }
+
+          const estStrip = document.getElementById("en-est-strip");
+          if (estStrip && d.current && d.current.fronius_est_kw != null) {
+            estStrip.hidden = false;
+            const cur = d.current;
+            const tod = d.today || {};
+            const est = d.estimator || {};
+            const frNow = Number(cur.fronius_est_kw || 0);
+            const frMin = Number(cur.fronius_min_kw || 0);
+            const gwNow = Number(cur.goodwe_gen_kw || 0);
+            const totNow = Number(cur.total_solar_est_kw || 0);
+            const loadNow = Number(cur.house_load_est_kw || 0);
+            const isExact = Boolean(cur.house_load_exact);
+            setText("en-fronius-now", frNow > 0 ? `~${frNow.toFixed(2)} kW` : "0.00 kW");
+            const frToday = tod.fronius_est_kwh != null ? ` · Today ~${Number(tod.fronius_est_kwh).toFixed(1)} kWh` : "";
+            setText("en-fronius-sub", `Floor ${frMin.toFixed(2)} kW${frToday}`);
+            setText("en-total-solar-now", totNow > 0 ? `~${totNow.toFixed(2)} kW` : "0.00 kW");
+            const totToday = tod.total_solar_est_kwh != null ? ` · Today ~${Number(tod.total_solar_est_kwh).toFixed(1)} kWh` : "";
+            setText("en-total-solar-sub", `GW ${gwNow.toFixed(2)} + Fr ~${frNow.toFixed(2)} kW${totToday}`);
+            setText("en-house-load-lbl", isExact ? "House Load (Exact)" : "Est. House Load");
+            setText("en-house-load-now", `${isExact ? "" : "~"}${loadNow.toFixed(2)} kW`);
+            const loadToday = tod.house_load_est_kwh != null ? `Today ~${Number(tod.house_load_est_kwh).toFixed(1)} kWh` : "Whole-house draw";
+            const calTag = est.scale_factor != null ? ` · Cal ${Number(est.scale_factor).toFixed(2)}x` : "";
+            setText("en-house-load-sub", `${loadToday}${calTag}`);
+          }
+
+          const cur = d.current || {};
+          const gridEl = document.getElementById("en-grid-now");
+          if (gridEl) {
+            const kw = Number(cur.grid_export_kw || 0);
+            gridEl.textContent = `${kw >= 0 ? "+" : ""}${kw.toFixed(2)} kW ${kw >= 0 ? "Export" : "Import"}`;
+            gridEl.className = `en-kpi-val ${kw >= 0 ? "en-pos" : "en-neg"}`;
+          }
+          setText("en-grid-sub", `${d.status.detail} · GoodWe ${Number(cur.goodwe_gen_kw || 0).toFixed(2)} kW`);
+
+          const t = d.today || {};
+          setText("en-today-net", fmtAud(t.net_bill_aud));
+          setText(
+            "en-today-breakdown",
+            `Supply ${fmtAud(t.supply_aud)} + Import ${fmtAud(t.import_aud)} − Export ${fmtAud(t.export_aud)}`
+          );
+
+          const cap = Number((d.tariff && d.tariff.fit_tier1_kwh_day) || 8);
+          setText("en-tier1-val", `${Number(t.tier1_export_kwh || 0).toFixed(2)} / ${cap.toFixed(0)} kWh`);
+          setText(
+            "en-tier1-sub",
+            t.tier1_remaining_kwh > 0
+              ? `${Number(t.tier1_remaining_kwh).toFixed(2)} kWh left @ ${d.tariff.fit_tier1_rate_c}c (then ${d.tariff.fit_tier2_rate_c}c)`
+              : `Tier-1 full · +${Number(t.tier2_export_kwh || 0).toFixed(2)} kWh @ ${d.tariff.fit_tier2_rate_c}c`
+          );
+          const bar = document.getElementById("en-tier1-bar");
+          if (bar) bar.style.width = `${Math.min(100, Number(t.tier1_pct || 0))}%`;
+
+          const m = d.month || {};
+          setText("en-mtd-label", `${m.month || ""} · ${m.days_logged || 0}d`);
+          setText("en-mtd-net", fmtAud(m.net_bill_aud));
+          setText(
+            "en-mtd-sub",
+            `Exp ${Number(m.export_kwh || 0).toFixed(1)} kWh (${fmtAud(m.export_aud)}) · Imp ${Number(m.import_kwh || 0).toFixed(1)} kWh (${fmtAud(m.import_aud)})`
+          );
+
+          renderChart(d.series || {});
+          renderDeficits(d.deficit_windows || []);
+          renderLedger(d.daily_ledger || []);
+          renderSavings(d.savings, d.tariff);
+          setText("en-note", d.note || "");
+        } catch (err) {
+          setText("updated-at", `Error loading energy telemetry (${err.message})`);
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        document.querySelectorAll("#en-range-tabs .en-tab").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            document.querySelectorAll("#en-range-tabs .en-tab").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            loadEnergyData(btn.dataset.range);
+          });
+        });
+
+        const refreshBtn = document.getElementById("btn-refresh");
+        if (refreshBtn) {
+          refreshBtn.addEventListener("click", () => loadEnergyData(energyRange));
+        }
+
+        loadEnergyData("today");
+        setInterval(() => loadEnergyData(energyRange), 60000);
+      });
+    })();
+
+    (function () {
+      const openBtn = document.getElementById("btn-agl-bill");
+      const modal = document.getElementById("agl-bill-modal");
+      const closeBtn = document.getElementById("agl-bill-close");
+      const form = document.getElementById("agl-bill-form");
+      const fromInput = document.getElementById("agl-from-date");
+      const toInput = document.getElementById("agl-to-date");
+      const runBtn = document.getElementById("agl-run-btn");
+      const msgEl = document.getElementById("agl-bill-msg");
+      const resultEl = document.getElementById("agl-bill-result");
+      const modeTabs = document.getElementById("agl-mode-tabs");
+      const tbody = document.getElementById("agl-invoice-tbody");
+
+      if (!openBtn || !modal) return;
+
+      let lastReport = null;
+      let viewMode = "measured";
+
+      function toIsoDate(dt) {
+        const y = dt.getFullYear();
+        const m = String(dt.getMonth() + 1).padStart(2, "0");
+        const d = String(dt.getDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+      }
+
+      function fmtAud(val) {
+        const n = Number(val || 0);
+        return n < 0 ? `$${Math.abs(n).toFixed(2)}cr` : `$${n.toFixed(2)}`;
+      }
+
+      function fmtCr(val) {
+        return `$${Math.abs(Number(val || 0)).toFixed(2)}cr`;
+      }
+
+      function showMsg(text, cls) {
+        msgEl.textContent = text;
+        msgEl.className = `agl-msg${cls ? ` ${cls}` : ""}`;
+        msgEl.hidden = false;
+      }
+
+      function hideMsg() {
+        msgEl.hidden = true;
+      }
+
+      function addRow(cells, rowCls) {
+        const tr = document.createElement("tr");
+        if (rowCls) tr.className = rowCls;
+        cells.forEach((cell) => {
+          const td = document.createElement("td");
+          if (typeof cell === "object" && cell !== null) {
+            td.textContent = cell.text;
+            if (cell.colspan) td.colSpan = cell.colspan;
+            if (cell.cls) td.className = cell.cls;
+          } else {
+            td.textContent = cell;
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      }
+
+      function renderReport() {
+        if (!lastReport || !lastReport.available) return;
+
+        const p = lastReport.period;
+        const cov = lastReport.coverage;
+        const useProj = viewMode === "projected" && Boolean(lastReport.projected);
+        const m = useProj ? lastReport.projected : lastReport.measured;
+
+        document.getElementById("agl-cov-period").textContent =
+          `${p.label} (${p.billing_days} ${p.billing_days === 1 ? "day" : "days"})`;
+
+        const covPill = document.getElementById("agl-cov-pill");
+        if (cov.is_partial) {
+          covPill.textContent = `Partial (${cov.coverage_pct}% · ${cov.logged_days}d logged)`;
+          covPill.className = "pill warn";
+        } else {
+          covPill.textContent = `Full Coverage (${cov.coverage_pct}%)`;
+          covPill.className = "pill ok";
+        }
+
+        const covNote = document.getElementById("agl-cov-note");
+        if (cov.is_partial) {
+          covNote.hidden = false;
+          covNote.textContent = useProj
+            ? `Showing full ${p.billing_days}-day estimate prorated from ${cov.logged_hours} hrs of HK1000 data (${cov.first_sample} → ${cov.last_sample}).`
+            : `HK1000 data covers ${cov.logged_hours} hrs (${cov.first_sample} → ${cov.last_sample}). Usage & export reflect logged data only; supply charge covers all ${p.billing_days} days.`;
+        } else {
+          covNote.hidden = true;
+        }
+
+        modeTabs.hidden = !lastReport.projected;
+        modeTabs.querySelectorAll(".agl-mode-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.mode === (useProj ? "projected" : "measured"));
+        });
+
+        document.getElementById("agl-kpi-avg-use").textContent = `${m.avg_daily_usage_kwh.toFixed(2)} kWh`;
+        document.getElementById("agl-kpi-use-sub").textContent = `${m.import_kwh.toFixed(3)} kWh imported`;
+
+        document.getElementById("agl-kpi-export").textContent = `${m.export_kwh.toFixed(3)} kWh`;
+        document.getElementById("agl-kpi-export-sub").textContent =
+          `${m.avg_daily_export_kwh.toFixed(2)} kWh/day · ${fmtCr(m.total_credits_aud)}`;
+
+        document.getElementById("agl-kpi-total-lbl").textContent =
+          useProj ? "Est. Charges (incl. GST)" : "New Charges (incl. GST)";
+        const totEl = document.getElementById("agl-kpi-total");
+        totEl.textContent = fmtAud(m.total_incl_gst_aud);
+        totEl.className = `agl-kpi-val${m.total_incl_gst_aud < 0 ? " is-credit" : ""}`;
+        document.getElementById("agl-kpi-total-sub").textContent =
+          `Excl. GST ${fmtAud(m.net_ex_gst_aud)} + GST ${fmtAud(m.gst_aud)}`;
+
+        tbody.innerHTML = "";
+        addRow([{ text: "Usage and supply charges (excl. GST)", colspan: 4 }], "sec-row");
+        addRow([
+          "General usage (T11)",
+          `${m.import_kwh.toFixed(3)} kWh`,
+          `$${m.usage_rate_ex_gst.toFixed(4)}`,
+          fmtAud(m.usage_ex_gst_aud),
+        ]);
+        addRow([
+          "Supply charge",
+          `${p.billing_days} ${p.billing_days === 1 ? "day" : "days"}`,
+          `$${m.supply_rate_ex_gst.toFixed(4)}`,
+          fmtAud(m.supply_ex_gst_aud),
+        ]);
+        addRow(["Total charges", "", "", fmtAud(m.total_charges_ex_gst_aud)], "sub-row");
+
+        addRow([{ text: "Solar export (GST-free*)", colspan: 4 }], "sec-row");
+        addRow([
+          `Standard feed-in tariff* (first ${m.tier1_cap_kwh.toFixed(0)} kWh)`,
+          `${m.tier1_export_kwh.toFixed(3)} kWh`,
+          `$${m.fit_tier1_rate.toFixed(2)}`,
+          { text: fmtCr(m.tier1_credit_aud), cls: "cr" },
+        ]);
+        addRow([
+          "Next*",
+          `${m.tier2_export_kwh.toFixed(3)} kWh`,
+          `$${m.fit_tier2_rate.toFixed(2)}`,
+          { text: fmtCr(m.tier2_credit_aud), cls: "cr" },
+        ]);
+        addRow(
+          [
+            "Total credits",
+            `${m.export_kwh.toFixed(3)} kWh`,
+            "",
+            { text: fmtCr(m.total_credits_aud), cls: "cr" },
+          ],
+          "sub-row"
+        );
+
+        addRow([{ text: "Summary", colspan: 4 }], "sec-row");
+        addRow([
+          "Total new charges and credits (excl. GST)",
+          "",
+          "",
+          { text: fmtAud(m.net_ex_gst_aud), cls: m.net_ex_gst_aud < 0 ? "cr" : "" },
+        ]);
+        addRow(["Total GST (10% on charges only)", "", "", `+${fmtAud(m.gst_aud)}`]);
+        addRow(
+          [
+            useProj
+              ? "Est. total new charges and credits (incl. GST)"
+              : "Total new charges and credits (incl. GST)",
+            "",
+            "",
+            { text: fmtAud(m.total_incl_gst_aud), cls: m.total_incl_gst_aud < 0 ? "cr" : "" },
+          ],
+          "tot-row"
+        );
+
+        document.getElementById("agl-bill-foot").textContent =
+          `*Item is not subject to GST. Based on ${cov.sample_count.toLocaleString()} HK1000 samples ` +
+          `(${cov.first_sample} to ${cov.last_sample}).`;
+
+        resultEl.hidden = false;
+      }
+
+      async function loadBillReport() {
+        const start = fromInput.value;
+        const end = toInput.value;
+        if (!start || !end) {
+          showMsg("Please choose both From and To dates.", "is-warn");
+          return;
+        }
+
+        runBtn.disabled = true;
+        showMsg("Calculating AGL bill report…", "");
+        resultEl.hidden = true;
+
+        try {
+          const url = `/api/home/energy/bill-report?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;
+          const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+          const data = await res.json().catch(() => ({}));
+
+          if (!res.ok) {
+            showMsg(data.detail || `Request failed (HTTP ${res.status})`, "is-err");
+            return;
+          }
+          if (!data.available) {
+            showMsg(data.message || "No HK1000 meter data found in that date range.", "is-warn");
+            return;
+          }
+
+          hideMsg();
+          lastReport = data;
+          viewMode = "measured";
+          renderReport();
+        } catch (err) {
+          showMsg(`Error loading bill report (${err.message})`, "is-err");
+        } finally {
+          runBtn.disabled = false;
+        }
+      }
+
+      function openModal() {
+        if (!fromInput.value || !toInput.value) {
+          const now = new Date();
+          const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+          fromInput.value = toIsoDate(firstOfMonth);
+          toInput.value = toIsoDate(now);
+        }
+        modal.hidden = false;
+        document.body.style.overflow = "hidden";
+        loadBillReport();
+      }
+
+      function closeModal() {
+        modal.hidden = true;
+        document.body.style.overflow = "";
+      }
+
+      openBtn.addEventListener("click", openModal);
+      closeBtn.addEventListener("click", closeModal);
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeModal();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !modal.hidden) closeModal();
+      });
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        loadBillReport();
+      });
+      modeTabs.querySelectorAll(".agl-mode-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          viewMode = btn.dataset.mode || "measured";
+          renderReport();
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

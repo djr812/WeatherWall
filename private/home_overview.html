@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Home Status — Weather Wall</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/home.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="header-top">
+        <div class="title-group">
+          <h1>Home Status Overview</h1>
+          <div class="meta">
+            <span id="updated-at">Loading live summary...</span>
+            <span class="pill" id="freshness-pill">--</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" id="btn-refresh" type="button">Refresh</button>
+          <a class="btn" href="/">Public Dashboard</a>
+        </div>
+      </div>
+      <nav class="home-nav" aria-label="Home sections">
+        <a class="nav-link active" href="/home">Overview</a>
+        <a class="nav-link" href="/home/climate">Climate &amp; Sensors</a>
+        <a class="nav-link" href="/home/energy">Energy &amp; Grid</a>
+        <a class="nav-link" href="/home/solar">Solar &amp; Forecast</a>
+      </nav>
+    </header>
+
+    <section class="alert-stack" id="alert-stack" aria-live="polite" hidden></section>
+
+    <section class="vent-banner" id="vent-banner" aria-live="polite">
+      <div class="vent-main">
+        <div class="vent-top">
+          <span class="pill" id="vent-badge">--</span>
+          <span class="vent-headline" id="vent-headline">Evaluating ventilation conditions...</span>
+        </div>
+        <div class="vent-detail" id="vent-detail">--</div>
+      </div>
+      <div class="vent-outdoor">
+        <span>Outdoor: <strong id="vent-out-temp">--</strong></span>
+        <span>RH <strong id="vent-out-hum">--</strong></span>
+        <span>DP <strong id="vent-out-dew">--</strong></span>
+      </div>
+    </section>
+
+    <section class="hub-grid">
+      <a class="hub-card" href="/home/climate">
+        <div class="hub-card-head">
+          <span class="hub-card-title">Climate &amp; Sensors</span>
+          <span class="pill" id="hub-climate-pill">--</span>
+        </div>
+        <div class="hub-hero">
+          <div class="hub-hero-val accent" id="hub-inside-temp">--</div>
+          <div class="hub-hero-sub" id="hub-climate-sub">Loading indoor &amp; bar sensors...</div>
+        </div>
+        <div class="hub-stats">
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Inside RH / DP</span>
+            <span class="hub-stat-val" id="hub-inside-rh">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Bar Area</span>
+            <span class="hub-stat-val" id="hub-bar-temp">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Bar Rating</span>
+            <span class="hub-stat-val" id="hub-bar-rating">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Sensor Batteries</span>
+            <span class="hub-stat-val" id="hub-batt-status">--</span>
+          </div>
+        </div>
+        <div class="hub-card-foot">
+          <span>24h Chart &amp; Battery Health</span>
+          <span>&rarr;</span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="/home/energy">
+        <div class="hub-card-head">
+          <span class="hub-card-title">Energy &amp; Grid</span>
+          <span class="pill" id="hub-energy-pill">--</span>
+        </div>
+        <div class="hub-hero">
+          <div class="hub-hero-val" id="hub-grid-now">--</div>
+          <div class="hub-hero-sub" id="hub-energy-sub">Loading HK1000 telemetry...</div>
+        </div>
+        <div class="hub-stats">
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Today Net Bill</span>
+            <span class="hub-stat-val" id="hub-today-bill">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Saved Today</span>
+            <span class="hub-stat-val" id="hub-saved-today">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Cumulative Saved</span>
+            <span class="hub-stat-val" id="hub-saved-cum">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Exp / Imp Today</span>
+            <span class="hub-stat-val" id="hub-exp-imp">--</span>
+          </div>
+        </div>
+        <div class="hub-card-foot">
+          <span>Grid Graph, Savings &amp; AGL Bill Check</span>
+          <span>&rarr;</span>
+        </div>
+      </a>
+
+      <a class="hub-card" href="/home/solar">
+        <div class="hub-card-head">
+          <span class="hub-card-title">Solar &amp; Forecast</span>
+          <span class="pill" id="hub-solar-pill">--</span>
+        </div>
+        <div class="hub-hero">
+          <div class="hub-hero-val ok" id="hub-solar-ac">--</div>
+          <div class="hub-hero-sub" id="hub-solar-sub">Loading GoodWe inverter...</div>
+        </div>
+        <div class="hub-stats">
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Today's Yield</span>
+            <span class="hub-stat-val" id="hub-solar-eday">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Grid Voltage</span>
+            <span class="hub-stat-val" id="hub-solar-vgrid">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Inverter Temp</span>
+            <span class="hub-stat-val" id="hub-solar-temp">--</span>
+          </div>
+          <div class="hub-stat">
+            <span class="hub-stat-lbl">Diagnostics</span>
+            <span class="hub-stat-val" id="hub-solar-diag">--</span>
+          </div>
+        </div>
+        <div class="hub-card-foot">
+          <span>Irradiance, Forecast &amp; Ledger</span>
+          <span>&rarr;</span>
+        </div>
+      </a>
+    </section>
+  </main>
+
+  <script>
+    const activeAlerts = {
+      climate: [],
+      energy: [],
+      solar: [],
+    };
+
+    function setText(id, text) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+
+    function fmtTemp(v) {
+      return v === null || v === undefined ? "--" : `${Number(v).toFixed(1)}°C`;
+    }
+
+    function fmtAud(val) {
+      const n = Number(val || 0);
+      return n < 0 ? `-$${Math.abs(n).toFixed(2)}` : `$${n.toFixed(2)}`;
+    }
+
+    function zoneComfort(temp, dp) {
+      if (temp === null || temp === undefined) return { label: "--", cls: "" };
+      const t = Number(temp);
+      const d = dp !== null && dp !== undefined ? Number(dp) : null;
+      const muggy = d !== null && d >= 21;
+      const humid = d !== null && d >= 18;
+
+      if (t >= 34) return { label: muggy ? "Sweltering" : "Very Hot", cls: "crit" };
+      if (t >= 30) {
+        if (muggy) return { label: "Hot & Muggy", cls: "crit" };
+        if (humid) return { label: "Hot & Humid", cls: "crit" };
+        return { label: "Hot", cls: t >= 32 ? "crit" : "warn" };
+      }
+      if (t >= 27) {
+        if (muggy) return { label: "Warm & Muggy", cls: "crit" };
+        if (humid) return { label: "Warm & Humid", cls: "warn" };
+        return { label: "Warm", cls: "warn" };
+      }
+      if (t < 15) return { label: "Cold", cls: "dc" };
+      if (t < 19) return { label: "Cool", cls: "dc" };
+      if (d !== null && d >= 22) return { label: "Muggy", cls: "crit" };
+      if (d !== null && d >= 19) return { label: "Humid", cls: "warn" };
+      return { label: "Comfortable", cls: "ok" };
+    }
+
+    function renderAlerts() {
+      const stack = document.getElementById("alert-stack");
+      if (!stack) return;
+
+      const list = [
+        ...activeAlerts.energy,
+        ...activeAlerts.solar,
+        ...activeAlerts.climate,
+      ];
+
+      stack.innerHTML = "";
+      if (!list.length) {
+        stack.hidden = true;
+        return;
+      }
+
+      list.forEach((item) => {
+        const div = document.createElement("div");
+        div.className = `alert-strip ${item.level}`;
+        const msg = document.createElement("span");
+        msg.textContent = item.text;
+        const link = document.createElement("a");
+        link.href = item.href;
+        link.textContent = item.linkText;
+        div.appendChild(msg);
+        div.appendChild(link);
+        stack.appendChild(div);
+      });
+      stack.hidden = false;
+    }
+
+    async function loadClimateSummary() {
+      try {
+        const res = await fetch("/api/home", { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+
+        setText("updated-at", `Updated ${d.updated_at}`);
+        const fresh = document.getElementById("freshness-pill");
+        if (fresh) {
+          if (d.age_minutes <= 10) {
+            fresh.textContent = d.age_minutes === 0 ? "Just now" : `${d.age_minutes}m ago`;
+            fresh.className = "pill ok";
+          } else if (d.age_minutes <= 20) {
+            fresh.textContent = `Stale (${d.age_minutes}m)`;
+            fresh.className = "pill warn";
+          } else {
+            fresh.textContent = `Offline (${d.age_minutes}m)`;
+            fresh.className = "pill crit";
+          }
+        }
+
+        const vent = d.ventilation || {};
+        const banner = document.getElementById("vent-banner");
+        const vBadge = document.getElementById("vent-badge");
+        if (banner) banner.className = `vent-banner ${vent.state || ""}`.trim();
+        if (vBadge) {
+          vBadge.textContent = vent.badge || "--";
+          vBadge.className = `pill ${vent.state || ""}`.trim();
+        }
+        setText("vent-headline", vent.headline || "--");
+        setText("vent-detail", vent.detail || "--");
+
+        if (d.outdoor) {
+          setText("vent-out-temp", fmtTemp(d.outdoor.temp));
+          setText(
+            "vent-out-hum",
+            d.outdoor.humidity !== null && d.outdoor.humidity !== undefined ? `${d.outdoor.humidity}%` : "--"
+          );
+          setText("vent-out-dew", fmtTemp(d.outdoor.dewpoint));
+        }
+
+        const inside = d.inside || {};
+        const bar = d.bar_area || {};
+        const inComfort = zoneComfort(inside.temp, inside.dewpoint);
+        const barComfort = zoneComfort(bar.temp, bar.dewpoint);
+
+        const cPill = document.getElementById("hub-climate-pill");
+        if (cPill) {
+          cPill.textContent = inComfort.label;
+          cPill.className = `pill ${inComfort.cls}`.trim();
+        }
+        setText("hub-inside-temp", fmtTemp(inside.temp));
+        setText(
+          "hub-climate-sub",
+          `Inside now · 24h ${inside.min_24h != null ? Number(inside.min_24h).toFixed(1) : "--"}° / ${inside.max_24h != null ? Number(inside.max_24h).toFixed(1) : "--"}°`
+        );
+        setText(
+          "hub-inside-rh",
+          `${inside.humidity != null ? `${inside.humidity}%` : "--"} / ${fmtTemp(inside.dewpoint)}`
+        );
+        setText(
+          "hub-bar-temp",
+          `${fmtTemp(bar.temp)}${bar.humidity != null ? ` · ${bar.humidity}%` : ""}`
+        );
+        setText("hub-bar-rating", barComfort.label);
+
+        const bs = d.battery_summary || {};
+        setText(
+          "hub-batt-status",
+          bs.state === "ok" ? "All Healthy" : bs.state === "crit" ? "Replace Soon" : bs.state === "warn" ? "Check Low" : "--"
+        );
+
+        const alerts = [];
+        if (bs.state === "crit" || bs.state === "warn") {
+          const flagged = (d.batteries || [])
+            .filter((b) => b.state === "crit" || b.state === "warn")
+            .map((b) => `${b.name} (${b.badge})`)
+            .join(", ");
+          alerts.push({
+            level: bs.state,
+            text: `Battery Health: ${flagged || bs.text}`,
+            href: "/home/climate",
+            linkText: "View sensors →",
+          });
+        }
+        activeAlerts.climate = alerts;
+        renderAlerts();
+      } catch (err) {
+        setText("hub-climate-sub", `Climate telemetry error (${err.message})`);
+      }
+    }
+
+    async function loadEnergySummary() {
+      try {
+        const res = await fetch("/api/home/energy?range=today", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+
+        const pill = document.getElementById("hub-energy-pill");
+        const gridEl = document.getElementById("hub-grid-now");
+        const health = (d && d.health) || {};
+        const isStale = Boolean(health.is_stale || (d && d.status && d.status.is_stale));
+
+        if (!d || !d.available) {
+          if (pill) {
+            pill.textContent = isStale ? "Meter Stale" : "Waiting";
+            pill.className = `pill ${isStale ? "crit" : "warn"}`;
+          }
+          setText("hub-grid-now", "--");
+          setText("hub-energy-sub", health.message || "Waiting for HK1000 telemetry");
+          activeAlerts.energy = isStale
+            ? [{ level: "crit", text: `HK1000 Meter Stale — ${health.message || "Check poller"}`, href: "/home/energy", linkText: "View energy →" }]
+            : [];
+          renderAlerts();
+          return;
+        }
+
+        if (pill) {
+          pill.textContent = d.status.badge || "--";
+          pill.className = `pill ${d.status.state || "ok"}`;
+        }
+
+        const cur = d.current || {};
+        const kw = Number(cur.grid_export_kw || 0);
+        if (gridEl) {
+          gridEl.textContent = `${kw >= 0 ? "+" : ""}${kw.toFixed(2)} kW`;
+          gridEl.className = `hub-hero-val ${kw >= 0 ? "ok" : "crit"}`;
+        }
+
+        const loadTxt = cur.house_load_est_kw != null
+          ? `Load ${cur.house_load_exact ? "" : "~"}${Number(cur.house_load_est_kw).toFixed(2)} kW`
+          : "";
+        const totTxt = cur.total_solar_est_kw != null
+          ? `Total Solar ~${Number(cur.total_solar_est_kw).toFixed(2)} kW`
+          : "";
+        setText(
+          "hub-energy-sub",
+          [kw >= 0 ? "Exporting" : "Importing", loadTxt, totTxt].filter(Boolean).join(" · ")
+        );
+
+        const t = d.today || {};
+        const savTd = d.savings?.today;
+        const savCm = d.savings?.cumulative;
+
+        setText("hub-today-bill", fmtAud(t.net_bill_aud));
+        setText("hub-saved-today", savTd ? fmtAud(savTd.total_saved_aud) : "--");
+        setText("hub-saved-cum", savCm ? fmtAud(savCm.total_saved_aud) : "--");
+        setText(
+          "hub-exp-imp",
+          `${Number(t.export_kwh || 0).toFixed(1)} / ${Number(t.import_kwh || 0).toFixed(1)} kWh`
+        );
+
+        const alerts = [];
+        if (isStale) {
+          alerts.push({
+            level: "crit",
+            text: `HK1000 Meter Stale — ${health.message || d.status.detail}`,
+            href: "/home/energy",
+            linkText: "Check energy →",
+          });
+        } else if (d.status && d.status.is_deficit) {
+          alerts.push({
+            level: "crit",
+            text: `A/C / Load Deficit Active — ${d.status.detail}`,
+            href: "/home/energy",
+            linkText: "View load →",
+          });
+        }
+        activeAlerts.energy = alerts;
+        renderAlerts();
+      } catch (err) {
+        setText("hub-energy-sub", `Energy telemetry error (${err.message})`);
+      }
+    }
+
+    async function loadSolarSummary() {
+      try {
+        const res = await fetch("/api/home/solar?range=today", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+
+        const pill = document.getElementById("hub-solar-pill");
+        const acEl = document.getElementById("hub-solar-ac");
+
+        if (!d || !d.available) {
+          if (pill) {
+            pill.textContent = "Waiting";
+            pill.className = "pill";
+          }
+          setText("hub-solar-ac", "--");
+          setText("hub-solar-sub", "Waiting for GoodWe poller...");
+          activeAlerts.solar = [];
+          renderAlerts();
+          return;
+        }
+
+        if (pill) {
+          pill.textContent = d.status.badge || "--";
+          pill.className = `pill ${d.status.state || ""}`.trim();
+        }
+
+        const c = d.current || {};
+        if (acEl) {
+          acEl.textContent = c.ac_kw != null ? `${Number(c.ac_kw).toFixed(2)} kW` : "--";
+          acEl.className = `hub-hero-val ${c.ac_kw > 0.05 ? "ok" : ""}`.trim();
+        }
+
+        const peakTxt = c.peak_ac_kw != null ? `Peak ${Number(c.peak_ac_kw).toFixed(2)} kW` : "";
+        const radTxt = c.rad_wm2 != null ? `Sun ${c.rad_wm2} W/m²` : "";
+        setText("hub-solar-sub", [peakTxt, radTxt, `Polled ${d.updated_at}`].filter(Boolean).join(" · "));
+
+        setText("hub-solar-eday", c.e_day_kwh != null ? `${Number(c.e_day_kwh).toFixed(1)} kWh` : "--");
+        setText("hub-solar-vgrid", c.vgrid_v != null ? `${Number(c.vgrid_v).toFixed(1)} V` : "--");
+        setText("hub-solar-temp", c.temp_c != null ? `${Number(c.temp_c).toFixed(1)}°C` : "--");
+
+        const diag = d.diagnostics || {};
+        const diagParts = [];
+        if (Number(diag.curtailment_mins || 0) > 0) diagParts.push(`≥253V ${diag.curtailment_mins}m`);
+        if (Number(diag.clipping_mins || 0) > 0) diagParts.push(`Clip ${diag.clipping_mins}m`);
+        if (Number(diag.thermal_mins || 0) > 0) diagParts.push(`Hot ${diag.thermal_mins}m`);
+        setText("hub-solar-diag", diagParts.length ? diagParts.join(" · ") : "Normal");
+
+        const alerts = [];
+        if (d.status && (d.status.state === "crit" || d.status.state === "warn")) {
+          alerts.push({
+            level: d.status.state,
+            text: `GoodWe Inverter (${d.status.badge}) — ${d.status.detail}`,
+            href: "/home/solar",
+            linkText: "View solar →",
+          });
+        }
+        activeAlerts.solar = alerts;
+        renderAlerts();
+      } catch (err) {
+        setText("hub-solar-sub", `Solar telemetry error (${err.message})`);
+      }
+    }
+
+    async function refreshOverview() {
+      const btn = document.getElementById("btn-refresh");
+      btn.disabled = true;
+      try {
+        await Promise.allSettled([
+          loadClimateSummary(),
+          loadEnergySummary(),
+          loadSolarSummary(),
+        ]);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      document.getElementById("btn-refresh").addEventListener("click", refreshOverview);
+      refreshOverview();
+      setInterval(refreshOverview, 60000);
+    });
+  </script>
+</body>
+</html>

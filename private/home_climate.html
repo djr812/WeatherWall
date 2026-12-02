@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Climate &amp; Sensors — Home Status</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/home.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="header-top">
+        <div class="title-group">
+          <h1>Climate &amp; Sensor Health</h1>
+          <div class="meta">
+            <span id="updated-at">Loading telemetry...</span>
+            <span class="pill" id="freshness-pill">--</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" id="btn-refresh" type="button">Refresh</button>
+          <a class="btn" href="/">Public Dashboard</a>
+        </div>
+      </div>
+      <nav class="home-nav" aria-label="Home sections">
+        <a class="nav-link" href="/home">Overview</a>
+        <a class="nav-link active" href="/home/climate">Climate &amp; Sensors</a>
+        <a class="nav-link" href="/home/energy">Energy &amp; Grid</a>
+        <a class="nav-link" href="/home/solar">Solar &amp; Forecast</a>
+      </nav>
+    </header>
+
+    <section class="vent-banner" id="vent-banner" aria-live="polite">
+      <div class="vent-main">
+        <div class="vent-top">
+          <span class="pill" id="vent-badge">--</span>
+          <span class="vent-headline" id="vent-headline">Evaluating ventilation conditions...</span>
+        </div>
+        <div class="vent-detail" id="vent-detail">--</div>
+      </div>
+      <div class="vent-outdoor">
+        <span>Outdoor: <strong id="vent-out-temp">--</strong></span>
+        <span>RH <strong id="vent-out-hum">--</strong></span>
+        <span>DP <strong id="vent-out-dew">--</strong></span>
+      </div>
+    </section>
+
+    <section class="climate-grid">
+      <article class="card">
+        <div class="card-header">
+          <span class="card-title">Inside</span>
+          <span class="pill" id="inside-comfort">--</span>
+        </div>
+        <div class="temp-row">
+          <span class="big-temp" id="inside-temp">--</span>
+        </div>
+        <div class="delta-strip" id="inside-delta-strip" title="Inside minus Outdoor">
+          <span class="delta-prefix">vs Outdoor</span>
+          <span class="delta-badge" id="inside-delta-temp">--</span>
+          <span class="delta-badge" id="inside-delta-hum">--</span>
+        </div>
+        <div class="sub-metrics">
+          <div class="sub-item">
+            <span class="sub-label">Humidity</span>
+            <span class="sub-val" id="inside-hum">--</span>
+          </div>
+          <div class="sub-item">
+            <span class="sub-label">Dew Point</span>
+            <span class="sub-val" id="inside-dew">--</span>
+          </div>
+          <div class="sub-item">
+            <span class="sub-label">24h Range</span>
+            <span class="sub-val" id="inside-range">--</span>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <span class="card-title">Bar Area</span>
+          <span class="pill" id="bar-comfort">--</span>
+        </div>
+        <div class="temp-row">
+          <span class="big-temp" id="bar-temp">--</span>
+        </div>
+        <div class="delta-strip" id="bar-delta-strip" title="Bar Area minus Inside">
+          <span class="delta-prefix">vs Inside</span>
+          <span class="delta-badge" id="bar-delta-temp">--</span>
+          <span class="delta-badge" id="bar-delta-hum">--</span>
+        </div>
+        <div class="sub-metrics">
+          <div class="sub-item">
+            <span class="sub-label">Humidity</span>
+            <span class="sub-val" id="bar-hum">--</span>
+          </div>
+          <div class="sub-item">
+            <span class="sub-label">Dew Point</span>
+            <span class="sub-val" id="bar-dew">--</span>
+          </div>
+          <div class="sub-item">
+            <span class="sub-label">24h Range</span>
+            <span class="sub-val" id="bar-range">--</span>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span class="card-title">24h Comparison — Inside, Bar Area &amp; Outdoor</span>
+        <div class="chart-controls">
+          <button class="tab-btn active" data-metric="temp" type="button">Temp (°C)</button>
+          <button class="tab-btn" data-metric="hum" type="button">Humidity (%)</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="climate-chart"></canvas>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span class="card-title">Ecowitt Sensor Battery Health</span>
+        <span class="pill" id="battery-overall">--</span>
+      </div>
+      <div class="batt-grid" id="battery-grid"></div>
+    </section>
+  </main>
+
+  <script>
+    let climateChart = null;
+    let latestHistory = null;
+    let activeMetric = "temp";
+
+    function fmtTemp(v) {
+      return v === null || v === undefined ? "--" : `${Number(v).toFixed(1)}°C`;
+    }
+
+    function fmtRange(minV, maxV) {
+      if (minV === null || minV === undefined || maxV === null || maxV === undefined) return "--";
+      return `${Number(minV).toFixed(1)}° / ${Number(maxV).toFixed(1)}°`;
+    }
+
+    function zoneComfort(temp, dp) {
+      if (temp === null || temp === undefined) return { label: "--", cls: "" };
+      const t = Number(temp);
+      const d = dp !== null && dp !== undefined ? Number(dp) : null;
+      const muggy = d !== null && d >= 21;
+      const humid = d !== null && d >= 18;
+
+      if (t >= 34) {
+        return { label: muggy ? "Sweltering" : "Very Hot", cls: "crit" };
+      }
+      if (t >= 30) {
+        if (muggy) return { label: "Hot & Muggy", cls: "crit" };
+        if (humid) return { label: "Hot & Humid", cls: "crit" };
+        return { label: "Hot", cls: t >= 32 ? "crit" : "warn" };
+      }
+      if (t >= 27) {
+        if (muggy) return { label: "Warm & Muggy", cls: "crit" };
+        if (humid) return { label: "Warm & Humid", cls: "warn" };
+        return { label: "Warm", cls: "warn" };
+      }
+      if (t < 15) return { label: "Cold", cls: "dc" };
+      if (t < 19) return { label: "Cool", cls: "dc" };
+
+      if (d !== null && d >= 22) return { label: "Muggy", cls: "crit" };
+      if (d !== null && d >= 19) return { label: "Humid", cls: "warn" };
+      return { label: "Comfortable", cls: "ok" };
+    }
+
+    function setZone(prefix, z) {
+      document.getElementById(`${prefix}-temp`).textContent = fmtTemp(z.temp);
+      document.getElementById(`${prefix}-hum`).textContent =
+        z.humidity !== null && z.humidity !== undefined ? `${z.humidity}%` : "--";
+      document.getElementById(`${prefix}-dew`).textContent = fmtTemp(z.dewpoint);
+      document.getElementById(`${prefix}-range`).textContent = fmtRange(z.min_24h, z.max_24h);
+      const c = zoneComfort(z.temp, z.dewpoint);
+      const pill = document.getElementById(`${prefix}-comfort`);
+      pill.textContent = c.label;
+      pill.className = `pill ${c.cls}`.trim();
+    }
+
+    function setDeltaBadges(prefix, delta) {
+      const tempEl = document.getElementById(`${prefix}-delta-temp`);
+      const humEl = document.getElementById(`${prefix}-delta-hum`);
+      if (!tempEl || !humEl) return;
+
+      if (!delta || delta.temp === null || delta.temp === undefined) {
+        tempEl.textContent = "--";
+        tempEl.className = "delta-badge";
+      } else {
+        const dt = Number(delta.temp);
+        const sign = dt > 0 ? "+" : "";
+        tempEl.textContent = Math.abs(dt) < 0.05 ? "0.0°C" : `${sign}${dt.toFixed(1)}°C`;
+        let cls = "";
+        if (dt >= 0.5) cls = "warm";
+        else if (dt <= -0.5) cls = "cool";
+        tempEl.className = `delta-badge ${cls}`.trim();
+      }
+
+      if (!delta || delta.humidity === null || delta.humidity === undefined) {
+        humEl.textContent = "--";
+        humEl.className = "delta-badge";
+      } else {
+        const dh = Number(delta.humidity);
+        const sign = dh > 0 ? "+" : "";
+        humEl.textContent = `${sign}${dh}% RH`;
+        let cls = "";
+        if (dh >= 3) cls = "humid";
+        else if (dh <= -3) cls = "dry";
+        humEl.className = `delta-badge ${cls}`.trim();
+      }
+    }
+
+    function renderVentilation(vent, outdoor) {
+      const banner = document.getElementById("vent-banner");
+      const badge = document.getElementById("vent-badge");
+      if (banner && vent) {
+        banner.className = `vent-banner ${vent.state || ""}`.trim();
+      }
+      if (badge && vent) {
+        badge.textContent = vent.badge || "--";
+        badge.className = `pill ${vent.state || ""}`.trim();
+      }
+      document.getElementById("vent-headline").textContent = vent?.headline || "--";
+      document.getElementById("vent-detail").textContent = vent?.detail || "--";
+
+      if (outdoor) {
+        document.getElementById("vent-out-temp").textContent = fmtTemp(outdoor.temp);
+        document.getElementById("vent-out-hum").textContent =
+          outdoor.humidity !== null && outdoor.humidity !== undefined ? `${outdoor.humidity}%` : "--";
+        document.getElementById("vent-out-dew").textContent = fmtTemp(outdoor.dewpoint);
+      }
+    }
+
+    function renderComparisonChart() {
+      if (!latestHistory || typeof Chart === "undefined") return;
+
+      const isTemp = activeMetric === "temp";
+      const unit = isTemp ? "°C" : "%";
+      const insideSeries = isTemp ? latestHistory.inside_temp : latestHistory.inside_hum;
+      const barSeries = isTemp ? latestHistory.bar_temp : latestHistory.bar_hum;
+      const outSeries = isTemp ? latestHistory.out_temp : latestHistory.out_hum;
+
+      const datasets = [
+        {
+          label: "Inside",
+          data: insideSeries,
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56, 189, 248, 0.12)",
+          borderWidth: 2,
+          tension: 0.3,
+          fill: false,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          spanGaps: false,
+        },
+        {
+          label: "Bar Area",
+          data: barSeries,
+          borderColor: "#f59e0b",
+          backgroundColor: "rgba(245, 158, 11, 0.12)",
+          borderWidth: 2,
+          tension: 0.3,
+          fill: false,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          spanGaps: false,
+        },
+        {
+          label: "Outdoor",
+          data: outSeries,
+          borderColor: "rgba(148, 163, 184, 0.72)",
+          backgroundColor: "transparent",
+          borderWidth: 1.6,
+          borderDash: [5, 4],
+          tension: 0.3,
+          fill: false,
+          pointRadius: 0,
+          pointHoverRadius: 3,
+          spanGaps: false,
+        },
+      ];
+
+      const canvas = document.getElementById("climate-chart");
+      if (climateChart) climateChart.destroy();
+
+      climateChart = new Chart(canvas, {
+        type: "line",
+        data: { labels: latestHistory.labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: {
+              position: "top",
+              align: "end",
+              labels: {
+                color: "#cbd5e1",
+                usePointStyle: true,
+                boxWidth: 8,
+                padding: 14,
+                font: { size: 12, weight: "600" },
+              },
+            },
+            tooltip: {
+              backgroundColor: "rgba(15, 23, 42, 0.94)",
+              borderColor: "rgba(148, 163, 184, 0.25)",
+              borderWidth: 1,
+              titleColor: "#f1f5f9",
+              bodyColor: "#e2e8f0",
+              padding: 10,
+              callbacks: {
+                label: (ctx) => {
+                  const v = ctx.parsed.y;
+                  if (v === null || v === undefined) return `${ctx.dataset.label}: --`;
+                  return `${ctx.dataset.label}: ${Number(v).toFixed(1)}${unit}`;
+                },
+                afterBody: (items) => {
+                  const inPt = items.find((i) => i.dataset.label === "Inside")?.parsed.y;
+                  const barPt = items.find((i) => i.dataset.label === "Bar Area")?.parsed.y;
+                  const outPt = items.find((i) => i.dataset.label === "Outdoor")?.parsed.y;
+                  const lines = [];
+                  if (inPt != null && barPt != null) {
+                    const diff = barPt - inPt;
+                    lines.push(`Bar vs Inside: ${diff >= 0 ? "+" : ""}${diff.toFixed(1)}${unit}`);
+                  }
+                  if (inPt != null && outPt != null) {
+                    const diff = inPt - outPt;
+                    lines.push(`Inside vs Outdoor: ${diff >= 0 ? "+" : ""}${diff.toFixed(1)}${unit}`);
+                  }
+                  return lines.length ? `\n${lines.join("\n")}` : "";
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              grid: { color: "rgba(148, 163, 184, 0.08)" },
+              ticks: { color: "#94a3b8", maxTicksLimit: 8, font: { size: 11 } },
+            },
+            y: {
+              min: isTemp ? undefined : 0,
+              max: isTemp ? undefined : 100,
+              grid: { color: "rgba(148, 163, 184, 0.1)" },
+              ticks: {
+                color: "#94a3b8",
+                font: { size: 11 },
+                callback: (val) => `${val}${unit}`,
+              },
+            },
+          },
+        },
+      });
+    }
+
+    async function loadHomeClimate() {
+      const btn = document.getElementById("btn-refresh");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/home", { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+
+        document.getElementById("updated-at").textContent = `Updated ${d.updated_at}`;
+        const fresh = document.getElementById("freshness-pill");
+        if (d.age_minutes <= 10) {
+          fresh.textContent = d.age_minutes === 0 ? "Just now" : `${d.age_minutes}m ago`;
+          fresh.className = "pill ok";
+        } else if (d.age_minutes <= 20) {
+          fresh.textContent = `Stale (${d.age_minutes}m)`;
+          fresh.className = "pill warn";
+        } else {
+          fresh.textContent = `Offline (${d.age_minutes}m)`;
+          fresh.className = "pill crit";
+        }
+
+        setZone("inside", d.inside);
+        setZone("bar", d.bar_area);
+        setDeltaBadges("inside", d.deltas?.inside_vs_outdoor);
+        setDeltaBadges("bar", d.deltas?.bar_vs_inside);
+        renderVentilation(d.ventilation, d.outdoor);
+
+        if (d.history_24h) {
+          latestHistory = d.history_24h;
+          renderComparisonChart();
+        }
+
+        const overall = document.getElementById("battery-overall");
+        overall.textContent = d.battery_summary.text;
+        overall.className = `pill ${d.battery_summary.state}`.trim();
+
+        const grid = document.getElementById("battery-grid");
+        grid.innerHTML = "";
+        for (const b of d.batteries) {
+          const tile = document.createElement("div");
+          tile.className = "batt-tile";
+          const pct = b.pct === null || b.pct === undefined ? 0 : b.pct;
+          tile.innerHTML = `
+            <div class="batt-top">
+              <span class="batt-name">${b.name}</span>
+              <span class="pill ${b.state}">${b.badge}</span>
+            </div>
+            <div class="batt-reading">${b.reading}</div>
+            <div class="bar-track"><div class="bar-fill ${b.state}" style="width:${pct}%"></div></div>
+            <div class="batt-detail">${b.detail}</div>
+          `;
+          grid.appendChild(tile);
+        }
+      } catch (err) {
+        document.getElementById("updated-at").textContent = `Error loading telemetry (${err.message})`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const metric = btn.dataset.metric;
+          if (!metric || metric === activeMetric) return;
+          activeMetric = metric;
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderComparisonChart();
+        });
+      });
+
+      document.getElementById("btn-refresh").addEventListener("click", loadHomeClimate);
+
+      loadHomeClimate();
+      setInterval(loadHomeClimate, 60000);
+    });
+  </script>
+</body>
+</html>
