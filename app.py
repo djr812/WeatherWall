@@ -304,7 +304,6 @@ COMPASS_16 = [
 CONDITION_CACHE_FILE = Path("/tmp/weatherwall_condition.json")
 CONDITION_CACHE_TTL = 600
 
-HOME_STATUS_FILE = Path(__file__).resolve().parent / "home_status.html"
 home_security = HTTPBasic()
 
 app = FastAPI(title="Weather Wall API")
