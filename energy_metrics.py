@@ -22,6 +22,7 @@ BRISBANE_TZ = ZoneInfo("Australia/Brisbane")
 SITE_LAT_DEG = -27.40
 SITE_LON_DEG = 152.94
 SITE_TZ_OFFSET_HR = 10.0
+SAVINGS_PRIOR_CACHE_FILE = Path("/tmp/weatherwall_energy_prior_savings_cache.json")
 
 
 def _agl_config() -> dict[str, float]:
@@ -208,14 +209,24 @@ def _calc_day_money(
     tier1_kwh = min(exp, tier1_cap)
     tier2_kwh = max(0.0, exp - tier1_cap)
 
-    export_aud = (
-        tier1_kwh * cfg["fit_tier1_rate_c"] + tier2_kwh * cfg["fit_tier2_rate_c"]
-    ) / 100.0
-    import_aud = (imp * cfg["usage_rate_c"]) / 100.0
-    supply_aud = cfg["supply_charge_c"] / 100.0
-    self_use_min_aud = (self_min * cfg["usage_rate_c"]) / 100.0
-    self_use_est_aud = (self_est * cfg["usage_rate_c"]) / 100.0
-    net_bill_aud = import_aud + supply_aud - export_aud
+    export_aud = round(
+        (tier1_kwh * cfg["fit_tier1_rate_c"] + tier2_kwh * cfg["fit_tier2_rate_c"]) / 100.0,
+        2,
+    )
+    import_aud = round((imp * cfg["usage_rate_c"]) / 100.0, 2)
+    supply_aud = round(cfg["supply_charge_c"] / 100.0, 2)
+    self_use_min_aud = round((self_min * cfg["usage_rate_c"]) / 100.0, 2)
+    self_use_est_aud = round((self_est * cfg["usage_rate_c"]) / 100.0, 2)
+    net_bill_aud = round(import_aud + supply_aud - export_aud, 2)
+
+    solar_savings_est_aud = round(self_use_est_aud + export_aud, 2)
+    solar_savings_min_aud = round(self_use_min_aud + export_aud, 2)
+    no_solar_bill_aud = round(net_bill_aud + solar_savings_est_aud, 2)
+    bill_reduction_pct = (
+        round((solar_savings_est_aud / no_solar_bill_aud) * 100.0, 1)
+        if no_solar_bill_aud > 0
+        else 0.0
+    )
 
     return {
         "export_kwh": round(exp, 2),
@@ -224,15 +235,140 @@ def _calc_day_money(
         "tier2_export_kwh": round(tier2_kwh, 2),
         "tier1_remaining_kwh": round(max(0.0, tier1_cap - tier1_kwh), 2),
         "tier1_pct": round((tier1_kwh / tier1_cap) * 100.0, 1) if tier1_cap > 0 else 0.0,
-        "export_aud": round(export_aud, 2),
-        "import_aud": round(import_aud, 2),
-        "supply_aud": round(supply_aud, 2),
+        "export_aud": export_aud,
+        "import_aud": import_aud,
+        "supply_aud": supply_aud,
         "self_use_min_kwh": round(self_min, 2),
-        "self_use_min_aud": round(self_use_min_aud, 2),
+        "self_use_min_aud": self_use_min_aud,
         "self_use_est_kwh": round(self_est, 2),
-        "self_use_est_aud": round(self_use_est_aud, 2),
-        "net_bill_aud": round(net_bill_aud, 2),
+        "self_use_est_aud": self_use_est_aud,
+        "net_bill_aud": net_bill_aud,
+        "no_solar_bill_aud": no_solar_bill_aud,
+        "solar_savings_est_aud": solar_savings_est_aud,
+        "solar_savings_min_aud": solar_savings_min_aud,
+        "bill_reduction_pct": bill_reduction_pct,
     }
+
+
+def _get_prior_cumulative_savings(
+    today_start_ts: int,
+    today_str: str,
+    cal: dict[str, Any],
+    cfg: dict[str, float],
+) -> dict[str, Any]:
+    """Sum completed prior days across all of meter_archive, cached once per day."""
+    tariff_sig = [
+        cfg["usage_rate_c"],
+        cfg["supply_charge_c"],
+        cfg["fit_tier1_rate_c"],
+        cfg["fit_tier1_kwh_day"],
+        cfg["fit_tier2_rate_c"],
+        round(float(cal.get("scale_factor", 1.0)), 2),
+    ]
+
+    if SAVINGS_PRIOR_CACHE_FILE.is_file():
+        try:
+            cached = json.loads(SAVINGS_PRIOR_CACHE_FILE.read_text(encoding="utf-8"))
+            if (
+                cached.get("before_date") == today_str
+                and cached.get("tariff_sig") == tariff_sig
+            ):
+                return cached
+        except (OSError, ValueError):
+            pass
+
+    conn = connect_db()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT dateTime, gen_w, grid_export_w,
+                   e_export_total_kwh, e_import_total_kwh
+            FROM meter_archive
+            WHERE dateTime < %s
+            ORDER BY dateTime ASC
+            """,
+            (today_start_ts,),
+        )
+        prior_rows = cur.fetchall()
+        cur.close()
+    finally:
+        conn.close()
+
+    prior_daily: dict[str, dict[str, float]] = defaultdict(
+        lambda: {"exp": 0.0, "imp": 0.0, "self_min": 0.0, "self_est": 0.0}
+    )
+
+    prev = None
+    for row in prior_rows:
+        ts, gen_w, grid_w, e_exp, e_imp = row
+        day_key = datetime.fromtimestamp(ts, BRISBANE_TZ).date().isoformat()
+        _ = prior_daily[day_key]
+
+        if prev is not None:
+            p_ts, _p_gen, _p_grid, p_ee, p_ei = prev
+            dt_sec = ts - p_ts
+            if e_exp is not None and p_ee is not None:
+                d_exp = e_exp - p_ee
+                if 0.0 <= d_exp <= 50.0:
+                    prior_daily[day_key]["exp"] += d_exp
+            if e_imp is not None and p_ei is not None:
+                d_imp = e_imp - p_ei
+                if 0.0 <= d_imp <= 50.0:
+                    prior_daily[day_key]["imp"] += d_imp
+            if 1 <= dt_sec <= 600 and gen_w is not None and grid_w is not None:
+                dt_hr = dt_sec / 3600.0
+                self_min_w = max(0, gen_w - max(0, grid_w))
+                prior_daily[day_key]["self_min"] += (self_min_w * dt_hr) / 1000.0
+                est = _estimate_point(ts, gen_w, grid_w, cal, cfg)
+                self_est_w = max(0, est["total_solar_est_w"] - max(0, grid_w))
+                prior_daily[day_key]["self_est"] += (self_est_w * dt_hr) / 1000.0
+        prev = row
+
+    totals = {
+        "before_date": today_str,
+        "tariff_sig": tariff_sig,
+        "first_date": min(prior_daily.keys()) if prior_daily else None,
+        "days_logged": len(prior_daily),
+        "export_kwh": 0.0,
+        "import_kwh": 0.0,
+        "self_use_est_kwh": 0.0,
+        "self_use_min_kwh": 0.0,
+        "export_aud": 0.0,
+        "import_aud": 0.0,
+        "supply_aud": 0.0,
+        "self_use_est_aud": 0.0,
+        "self_use_min_aud": 0.0,
+        "actual_bill_aud": 0.0,
+    }
+
+    for day_key in sorted(prior_daily.keys()):
+        acc = prior_daily[day_key]
+        m = _calc_day_money(acc["exp"], acc["imp"], acc["self_min"], acc["self_est"], cfg)
+        totals["export_kwh"] += m["export_kwh"]
+        totals["import_kwh"] += m["import_kwh"]
+        totals["self_use_est_kwh"] += m["self_use_est_kwh"]
+        totals["self_use_min_kwh"] += m["self_use_min_kwh"]
+        totals["export_aud"] += m["export_aud"]
+        totals["import_aud"] += m["import_aud"]
+        totals["supply_aud"] += m["supply_aud"]
+        totals["self_use_est_aud"] += m["self_use_est_aud"]
+        totals["self_use_min_aud"] += m["self_use_min_aud"]
+        totals["actual_bill_aud"] += m["net_bill_aud"]
+
+    for key in (
+        "export_kwh", "import_kwh", "self_use_est_kwh", "self_use_min_kwh",
+        "export_aud", "import_aud", "supply_aud",
+        "self_use_est_aud", "self_use_min_aud", "actual_bill_aud",
+    ):
+        totals[key] = round(totals[key], 2)
+
+    try:
+        SAVINGS_PRIOR_CACHE_FILE.write_text(json.dumps(totals), encoding="utf-8")
+    except OSError:
+        pass
+
+    return totals
 
 
 def _fmt_time(ts: int, include_day: bool = False) -> str:
@@ -619,6 +755,60 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
         total_solar_est_kw.append(round(avg_tot, 2))
         house_load_est_kw.append(round(avg_load, 2))
 
+    prior_sav = _get_prior_cumulative_savings(
+        int(today_start_dt.timestamp()), today_str, cal, cfg
+    )
+    today_has_data = today_summary["samples"] > 0
+    cum_days = int(prior_sav["days_logged"]) + (1 if today_has_data else 0)
+    first_date = prior_sav["first_date"] or today_str
+    since_label = datetime.strptime(first_date, "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
+
+    cum_exp_kwh = round(prior_sav["export_kwh"] + today_summary["export_kwh"], 2)
+    cum_imp_kwh = round(prior_sav["import_kwh"] + today_summary["import_kwh"], 2)
+    cum_self_est_kwh = round(prior_sav["self_use_est_kwh"] + today_summary["self_use_est_kwh"], 2)
+    cum_exp_aud = round(prior_sav["export_aud"] + today_summary["export_aud"], 2)
+    cum_self_est_aud = round(prior_sav["self_use_est_aud"] + today_summary["self_use_est_aud"], 2)
+    cum_self_min_aud = round(prior_sav["self_use_min_aud"] + today_summary["self_use_min_aud"], 2)
+    cum_actual_bill_aud = round(prior_sav["actual_bill_aud"] + today_summary["net_bill_aud"], 2)
+    cum_saved_aud = round(cum_self_est_aud + cum_exp_aud, 2)
+    cum_min_saved_aud = round(cum_self_min_aud + cum_exp_aud, 2)
+    cum_no_solar_aud = round(cum_actual_bill_aud + cum_saved_aud, 2)
+    cum_reduction_pct = (
+        round((cum_saved_aud / cum_no_solar_aud) * 100.0, 1)
+        if cum_no_solar_aud > 0
+        else 0.0
+    )
+
+    savings = {
+        "today": {
+            "total_saved_aud": today_summary["solar_savings_est_aud"],
+            "min_saved_aud": today_summary["solar_savings_min_aud"],
+            "self_use_aud": today_summary["self_use_est_aud"],
+            "self_use_kwh": today_summary["self_use_est_kwh"],
+            "export_aud": today_summary["export_aud"],
+            "export_kwh": today_summary["export_kwh"],
+            "no_solar_bill_aud": today_summary["no_solar_bill_aud"],
+            "actual_bill_aud": today_summary["net_bill_aud"],
+            "bill_reduction_pct": today_summary["bill_reduction_pct"],
+        },
+        "cumulative": {
+            "since_date": first_date,
+            "since_label": since_label,
+            "days_logged": cum_days,
+            "total_saved_aud": cum_saved_aud,
+            "min_saved_aud": cum_min_saved_aud,
+            "avg_daily_saved_aud": round(cum_saved_aud / max(1, cum_days), 2),
+            "self_use_aud": cum_self_est_aud,
+            "self_use_kwh": cum_self_est_kwh,
+            "export_aud": cum_exp_aud,
+            "export_kwh": cum_exp_kwh,
+            "import_kwh": cum_imp_kwh,
+            "no_solar_bill_aud": cum_no_solar_aud,
+            "actual_bill_aud": cum_actual_bill_aud,
+            "bill_reduction_pct": cum_reduction_pct,
+        },
+    }
+
     return {
         "available": True,
         "range": range_key,
@@ -646,6 +836,7 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
         },
         "today": today_summary,
         "month": mtd_summary,
+        "savings": savings,
         "deficit_windows": deficit_windows,
         "daily_ledger": daily_ledger[:14],
         "series": {
