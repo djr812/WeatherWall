@@ -4830,15 +4830,38 @@ def get_favicon():
         headers={"Cache-Control": "public, max-age=86400"},
     )
 
-@app.get("/home", include_in_schema=False)
-def get_home_status_page(_user: str = Depends(require_home_auth)):
-    if not HOME_STATUS_FILE.exists():
-        raise HTTPException(status_code=404, detail="home_status.html not found")
+PRIVATE_DIR = Path(__file__).resolve().parent / "private"
+
+
+def _serve_private_page(filename: str) -> FileResponse:
+    page_path = PRIVATE_DIR / filename
+    if not page_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Private page {filename} not found")
     return FileResponse(
-        HOME_STATUS_FILE,
+        page_path,
         media_type="text/html",
         headers={"Cache-Control": "no-store, private"},
     )
+
+
+@app.get("/home", include_in_schema=False)
+def get_home_status_page(_user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_overview.html")
+
+
+@app.get("/home/climate", include_in_schema=False)
+def get_home_climate_page(_user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_climate.html")
+
+
+@app.get("/home/energy", include_in_schema=False)
+def get_home_energy_page(_user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_energy.html")
+
+
+@app.get("/home/solar", include_in_schema=False)
+def get_home_solar_page(_user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_solar.html")
 
 
 @app.get("/api/home", include_in_schema=False)
