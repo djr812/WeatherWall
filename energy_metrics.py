@@ -37,6 +37,9 @@ def _agl_config() -> dict[str, float]:
         "stale_alert_sec": float(os.getenv("HK1000_STALE_ALERT_SEC", "300")),
         "fronius_max_ac_w": float(os.getenv("FRONIUS_MAX_AC_W", "5000")),
         "fronius_roof_tilt_deg": float(os.getenv("FRONIUS_ROOF_TILT_DEG", "20")),
+        "fronius_east_share": float(os.getenv("FRONIUS_EAST_SHARE", "0.5")),
+        "fronius_west_share": float(os.getenv("FRONIUS_WEST_SHARE", "0.5")),
+        "fronius_north_share": float(os.getenv("FRONIUS_NORTH_SHARE", "0.0")),
         "fronius_scale_factor": float(os.getenv("FRONIUS_SCALE_FACTOR", "1.0")),
         "house_baseload_w": float(os.getenv("HOUSE_BASELOAD_W", "450")),
     }
@@ -55,8 +58,14 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[lo] * (1.0 - frac) + ordered[hi] * frac
 
 
-def _fronius_geo_ratio(ts: int, tilt_deg: float) -> float:
-    """Relative POA irradiance ratio: 100% West (Fronius) vs 50% North + 50% West (GoodWe)."""
+def _fronius_geo_ratio(
+    ts: int,
+    tilt_deg: float,
+    east_share: float = 0.5,
+    west_share: float = 0.5,
+    north_share: float = 0.0,
+) -> float:
+    """Relative POA irradiance ratio: Fronius (East/West/North split) vs 50% North + 50% West (GoodWe)."""
     dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
     doy = dt.timetuple().tm_yday
     local_hr = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
@@ -95,23 +104,38 @@ def _fronius_geo_ratio(ts: int, tilt_deg: float) -> float:
     sin_b = math.sin(tilt)
     cos_b = math.cos(tilt)
 
+    cos_east = max(0.0, s_e * sin_b + s_u * cos_b)
     cos_north = max(0.0, s_n * sin_b + s_u * cos_b)
     cos_west = max(0.0, -s_e * sin_b + s_u * cos_b)
 
     # 82% direct beam + 18% sky diffuse keeps dawn/dusk and cloudy ratios stable
     diffuse = 0.18 * s_u
+    irrad_east = 0.82 * cos_east + diffuse
     irrad_north = 0.82 * cos_north + diffuse
     irrad_west = 0.82 * cos_west + diffuse
+
+    total_share = east_share + west_share + north_share
+    if total_share <= 0:
+        e_s, w_s, n_s = 0.5, 0.5, 0.0
+    else:
+        e_s = east_share / total_share
+        w_s = west_share / total_share
+        n_s = north_share / total_share
+
+    irrad_fronius = e_s * irrad_east + w_s * irrad_west + n_s * irrad_north
     irrad_goodwe = 0.5 * irrad_north + 0.5 * irrad_west
     if irrad_goodwe <= 1e-6:
         return 1.0
 
-    return max(0.45, min(1.65, irrad_west / irrad_goodwe))
+    return max(0.45, min(2.40, irrad_fronius / irrad_goodwe))
 
 
 def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[str, Any]:
-    """Auto-calibrate overnight baseload and Fronius DC scale factor from quiet switchboard samples."""
+    """Auto-calibrate overnight baseload and Fronius DC scale factor from unshaded midday exports."""
     tilt_deg = cfg["fronius_roof_tilt_deg"]
+    e_share = cfg["fronius_east_share"]
+    w_share = cfg["fronius_west_share"]
+    n_share = cfg["fronius_north_share"]
     night_loads: list[float] = []
 
     for ts, gen_w, grid_w, *_rest in all_rows:
@@ -129,22 +153,30 @@ def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[s
         baseload_w = int(round(cfg["house_baseload_w"]))
         baseload_src = "default (.env)"
 
-    # Quiet daytime moments sit at the upper envelope of (export + baseload - goodwe) / (goodwe * geo_ratio)
-    scale_samples: list[float] = []
+    # Prefer unshaded late-morning/noon samples (09:00-12:45, GoodWe 1.5-4.95 kW) to avoid morning/afternoon string shade
+    midday_samples: list[float] = []
+    broad_samples: list[float] = []
     for ts, gen_w, grid_w, *_rest in all_rows:
         g = gen_w or 0
         gr = grid_w or 0
-        if 600 <= g <= 4600 and gr > 0:
-            geo_r = _fronius_geo_ratio(ts, tilt_deg)
+        if 600 <= g <= 4950 and gr > 0:
+            dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
+            geo_r = _fronius_geo_ratio(ts, tilt_deg, e_share, w_share, n_share)
             implied_fronius = (gr + baseload_w) - g
             if implied_fronius > 0:
                 sample_scale = implied_fronius / (g * geo_r)
-                if 0.35 <= sample_scale <= 2.20:
-                    scale_samples.append(sample_scale)
+                if 0.35 <= sample_scale <= 1.45:
+                    broad_samples.append(sample_scale)
+                    hr_f = dt.hour + dt.minute / 60.0
+                    if 9.0 <= hr_f <= 12.75 and g >= 1500:
+                        midday_samples.append(sample_scale)
 
-    if len(scale_samples) >= 15:
-        scale_factor = round(max(0.50, min(1.80, _percentile(scale_samples, 90.0))), 3)
-        cal_src = f"auto ({len(scale_samples)} quiet samples)"
+    if len(midday_samples) >= 15:
+        scale_factor = round(max(0.65, min(1.25, _percentile(midday_samples, 85.0))), 3)
+        cal_src = f"auto ({len(midday_samples)} midday samples)"
+    elif len(broad_samples) >= 15:
+        scale_factor = round(max(0.65, min(1.25, _percentile(broad_samples, 85.0))), 3)
+        cal_src = f"auto ({len(broad_samples)} quiet samples)"
     else:
         scale_factor = round(cfg["fronius_scale_factor"], 3)
         cal_src = "default (.env)"
@@ -152,6 +184,7 @@ def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[s
     return {
         "fronius_max_ac_w": int(round(cfg["fronius_max_ac_w"])),
         "roof_tilt_deg": round(tilt_deg, 1),
+        "fronius_orientation": f"E {int(round(e_share * 100))}% / W {int(round(w_share * 100))}% / N {int(round(n_share * 100))}%",
         "baseload_w": baseload_w,
         "baseload_source": baseload_src,
         "scale_factor": scale_factor,
@@ -167,7 +200,13 @@ def _estimate_point(
     cfg: dict[str, float],
 ) -> dict[str, Any]:
     max_w = cfg["fronius_max_ac_w"]
-    geo_r = _fronius_geo_ratio(ts, cfg["fronius_roof_tilt_deg"])
+    geo_r = _fronius_geo_ratio(
+        ts,
+        cfg["fronius_roof_tilt_deg"],
+        cfg["fronius_east_share"],
+        cfg["fronius_west_share"],
+        cfg["fronius_north_share"],
+    )
     fronius_min_w = max(0, grid_w - gen_w)
 
     if gen_w < 25 and fronius_min_w == 0:
