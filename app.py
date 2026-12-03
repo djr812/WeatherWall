@@ -5422,14 +5422,15 @@ def get_home_solar_data(
             today_stats = _safe_one(
                 cur,
                 """
-                SELECT MAX(ac_w) AS peak_ac_w,
+                SELECT COUNT(*) AS today_rows,
+                       MAX(ac_w) AS peak_ac_w,
                        MAX(vgrid_v) AS max_vgrid,
                        MAX(temp_c) AS max_temp_c,
-                       MAX(e_day_kwh) AS max_e_day
+                       MAX(CASE WHEN dateTime >= %s THEN e_day_kwh END) AS max_e_day
                 FROM solar_archive
                 WHERE dateTime >= %s
                 """,
-                (midnight_epoch,),
+                (midnight_epoch + 16200, midnight_epoch),
             ) or {}
 
             cap_row = _safe_one(
@@ -5565,11 +5566,14 @@ def get_home_solar_data(
         if today_stats.get("peak_ac_w") is not None
         else None
     )
-    e_day_kwh = (
-        round(float(today_stats["max_e_day"]), 1)
-        if today_stats.get("max_e_day") is not None
-        else (round(float(latest["e_day_kwh"]), 1) if latest.get("e_day_kwh") is not None else None)
-    )
+    if today_stats.get("max_e_day") is not None:
+        e_day_kwh = round(float(today_stats["max_e_day"]), 1)
+    elif (today_stats.get("today_rows") or 0) > 0:
+        e_day_kwh = 0.0
+    elif latest.get("e_day_kwh") is not None:
+        e_day_kwh = round(float(latest["e_day_kwh"]), 1)
+    else:
+        e_day_kwh = None
 
     ac_w_now = latest.get("ac_w")
     yield_ratio = None
