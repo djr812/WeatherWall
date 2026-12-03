@@ -25,6 +25,8 @@ from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
+import admin_health
+import hk1000_watchdog
 import home_auth
 
 home_auth.init_db()
@@ -5352,6 +5354,79 @@ async def post_home_admin_unlock_ip(
         )
     return JSONResponse(
         content={"ok": True, "ip_address": ip_address},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+@app.get("/api/home/admin/health", include_in_schema=False)
+def get_home_admin_health(
+    unit: str = Query("all"),
+    since: str = Query("24h"),
+    limit: int = Query(25, ge=5, le=100),
+    _admin: str = Depends(require_home_admin),
+):
+    snapshot = admin_health.get_stack_health_snapshot(
+        unit_filter=unit,
+        since_key=since,
+        log_limit=limit,
+    )
+    return JSONResponse(
+        content=snapshot,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/home/admin/watchdog/snooze", include_in_schema=False)
+async def post_home_admin_watchdog_snooze(
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid JSON payload",
+        )
+
+    action = str(payload.get("action") or "snooze").strip().lower()
+    reason = str(payload.get("reason") or "").strip()
+
+    if action == "clear":
+        snooze = hk1000_watchdog.clear_deficit_snooze()
+    elif action == "today":
+        snooze = hk1000_watchdog.set_deficit_snooze(
+            until_midnight=True,
+            set_by=admin_user,
+            reason=reason,
+        )
+    elif action == "snooze":
+        try:
+            minutes = int(payload.get("minutes", 60))
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="minutes must be an integer between 5 and 1440",
+            )
+        snooze = hk1000_watchdog.set_deficit_snooze(
+            duration_minutes=minutes,
+            set_by=admin_user,
+            reason=reason,
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="action must be 'snooze', 'today', or 'clear'",
+        )
+
+    return JSONResponse(
+        content={
+            "ok": True,
+            "snooze": snooze,
+            "watchdog": hk1000_watchdog.get_watchdog_snapshot(),
+        },
         headers={"Cache-Control": "no-store, private"},
     )
 

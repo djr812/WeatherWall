@@ -6,3 +6,4 @@ __pycache__/
 .hk1000_watchdog_state.json
 *.bak.*
 home_auth.db*
+.hk1000_watchdog_snooze.json

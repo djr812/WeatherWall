@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>Admin &amp; Session Audit — WeatherWall Home</title>
+  <title>Admin &amp; Stack Health — WeatherWall Home</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/home.css" />
@@ -14,6 +14,224 @@
     }
     .admin-kpi-val.warn { color: var(--warn); }
     .admin-kpi-val.crit { color: var(--crit); }
+
+    .admin-subtabs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .admin-subtab {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.52rem 0.92rem;
+      border-radius: 11px;
+      border: 1px solid var(--card-border);
+      background: var(--card);
+      color: var(--muted);
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .admin-subtab:hover {
+      color: var(--text);
+      border-color: rgba(148, 163, 184, 0.32);
+    }
+    .admin-subtab.active {
+      color: #e0f2fe;
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    .admin-pane {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .admin-pane[hidden] { display: none; }
+
+    .admin-two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    /* Watchdog & Snooze Panel */
+    .wd-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.7rem;
+      margin-bottom: 0.9rem;
+    }
+    .wd-tile {
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 0.78rem 0.88rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.22rem;
+    }
+    .wd-lbl {
+      font-size: 0.69rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    .wd-val {
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+    .wd-val.ok { color: var(--ok); }
+    .wd-val.accent { color: var(--accent); }
+    .wd-val.warn { color: var(--warn); }
+    .wd-val.crit { color: var(--crit); }
+    .wd-sub {
+      font-size: 0.75rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    .wd-snooze-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.7rem 1rem;
+      padding: 0.78rem 0.92rem;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--card-border);
+    }
+    .wd-snooze-bar.is-snoozed {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: rgba(245, 158, 11, 0.1);
+    }
+    .wd-snooze-info {
+      display: flex;
+      flex-direction: column;
+      gap: 0.18rem;
+      font-size: 0.82rem;
+      color: var(--text);
+    }
+    .wd-snooze-sub {
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+    .wd-snooze-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .btn-snooze {
+      appearance: none;
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      background: rgba(56, 189, 248, 0.13);
+      color: #bae6fd;
+      padding: 0.38rem 0.72rem;
+      border-radius: 9px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-snooze:hover { background: rgba(56, 189, 248, 0.24); color: #f0f9ff; }
+    .btn-snooze:disabled { opacity: 0.5; cursor: wait; }
+
+    .btn-snooze-clear {
+      appearance: none;
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      padding: 0.38rem 0.72rem;
+      border-radius: 9px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-snooze-clear:hover { background: rgba(16, 185, 129, 0.26); }
+    .btn-snooze-clear:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Disk List */
+    .disk-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+    .disk-item {
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid var(--card-border);
+      border-radius: 11px;
+      padding: 0.68rem 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+    .disk-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    .disk-mount {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .disk-meta {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      font-size: 0.74rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Journal Controls & Table */
+    .log-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .admin-select {
+      background: #0b1120;
+      color: var(--text);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 9px;
+      padding: 0.35rem 0.65rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .admin-select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .admin-table td.log-msg {
+      white-space: normal;
+      min-width: 280px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.75rem;
+      line-height: 1.4;
+      word-break: break-word;
+      color: #cbd5e1;
+    }
+    .admin-table td.mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.77rem;
+    }
+
     .btn-unlock {
       appearance: none;
       border: 1px solid rgba(52, 211, 153, 0.42);
@@ -27,11 +245,15 @@
     }
     .btn-unlock:hover { background: rgba(16, 185, 129, 0.26); }
     .btn-unlock:disabled { opacity: 0.55; cursor: wait; }
+
     @media (max-width: 860px) {
       .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .wd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .admin-two-col { grid-template-columns: 1fr; }
     }
     @media (max-width: 680px) {
       .admin-kpis { grid-template-columns: 1fr; }
+      .wd-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -40,9 +262,9 @@
     <header>
       <div class="header-top">
         <div class="title-group">
-          <h1>Admin &amp; Session Audit</h1>
+          <h1>Admin, Stack Health &amp; Audit</h1>
           <div class="meta">
-            <span id="updated-at">Loading session telemetry...</span>
+            <span id="updated-at">Loading admin telemetry...</span>
             <span class="pill" id="freshness-pill">--</span>
           </div>
         </div>
@@ -60,100 +282,311 @@
       </nav>
     </header>
 
-    <section class="admin-kpis" aria-label="Session and security summary">
-      <div class="admin-kpi">
-        <span class="admin-kpi-lbl">Currently Logged In</span>
-        <span class="admin-kpi-val accent" id="kpi-active">--</span>
-        <span class="admin-kpi-sub" id="kpi-active-sub">Active sessions</span>
-      </div>
-      <div class="admin-kpi">
-        <span class="admin-kpi-lbl">Failed Logins (24h)</span>
-        <span class="admin-kpi-val ok" id="kpi-failed">--</span>
-        <span class="admin-kpi-sub" id="kpi-rate-rule">Rate limit: --</span>
-      </div>
-      <div class="admin-kpi">
-        <span class="admin-kpi-lbl">Locked IPs</span>
-        <span class="admin-kpi-val ok" id="kpi-locked">--</span>
-        <span class="admin-kpi-sub" id="kpi-lockout-sub">Temporary lockouts</span>
-      </div>
-      <div class="admin-kpi">
-        <span class="admin-kpi-lbl">Idle Timeout</span>
-        <span class="admin-kpi-val" id="kpi-idle">--</span>
-        <span class="admin-kpi-sub" id="kpi-max-age">Max session age: --</span>
-      </div>
-    </section>
+    <div class="admin-subtabs" role="tablist" aria-label="Admin views">
+      <button
+        class="admin-subtab active"
+        id="tab-btn-health"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="pane-health"
+        data-tab="health"
+      >
+        <span>Stack Health &amp; Watchdog</span>
+        <span class="pill" id="tab-pill-health">--</span>
+      </button>
+      <button
+        class="admin-subtab"
+        id="tab-btn-sessions"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="pane-sessions"
+        data-tab="sessions"
+      >
+        <span>Sessions &amp; Security</span>
+        <span class="pill" id="tab-pill-sessions">--</span>
+      </button>
+    </div>
 
-    <section class="card" aria-labelledby="active-sessions-heading">
-      <div class="card-header">
-        <span class="card-title" id="active-sessions-heading">Currently Logged In</span>
-        <span class="admin-meta-line" id="active-meta">Auto-refreshes every 30s</span>
-      </div>
-      <div class="admin-table-wrap">
-        <table class="admin-table">
-          <thead>
-            <tr>
-              <th>User</th>
-              <th>Logged In (AEST)</th>
-              <th>Session Length</th>
-              <th>Last Activity</th>
-              <th>Client IP</th>
-              <th class="num">Action</th>
-            </tr>
-          </thead>
-          <tbody id="active-tbody">
-            <tr><td colspan="6" class="admin-empty">Loading active sessions...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <!-- PANE 1: STACK HEALTH & WATCHDOG -->
+    <div class="admin-pane" id="pane-health" role="tabpanel" aria-labelledby="tab-btn-health">
+      <section class="admin-kpis" aria-label="Stack health summary">
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Overall Stack</span>
+          <span class="admin-kpi-val" id="hkpi-overall">--</span>
+          <span class="admin-kpi-sub" id="hkpi-overall-sub">Checking units &amp; DB...</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Services &amp; Timers</span>
+          <span class="admin-kpi-val accent" id="hkpi-units">--</span>
+          <span class="admin-kpi-sub" id="hkpi-units-sub">Core daemons &amp; pollers</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">HK1000 Watchdog</span>
+          <span class="admin-kpi-val ok" id="hkpi-watchdog">--</span>
+          <span class="admin-kpi-sub" id="hkpi-watchdog-sub">Channels: --</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Journal Warnings</span>
+          <span class="admin-kpi-val ok" id="hkpi-journal">--</span>
+          <span class="admin-kpi-sub" id="hkpi-journal-sub">warning..emerg (24h)</span>
+        </div>
+      </section>
 
-    <section class="card" id="lockouts-card" aria-labelledby="lockouts-heading">
-      <div class="card-header">
-        <span class="card-title" id="lockouts-heading">Active IP Lockouts</span>
-        <span class="admin-meta-line" id="lockouts-meta">Per-IP brute-force protection</span>
-      </div>
-      <div class="admin-table-wrap">
-        <table class="admin-table">
-          <thead>
-            <tr>
-              <th>Client IP</th>
-              <th>Failed Tries</th>
-              <th>Last Attempted User</th>
-              <th>Last Failure (AEST)</th>
-              <th>Unlocks In</th>
-              <th class="num">Action</th>
-            </tr>
-          </thead>
-          <tbody id="lockouts-tbody">
-            <tr><td colspan="6" class="admin-empty">Checking rate-limit state...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <section class="card" aria-labelledby="watchdog-heading">
+        <div class="card-header">
+          <span class="card-title" id="watchdog-heading">HK1000 Watchdog &amp; Alert Snooze</span>
+          <span class="pill" id="wd-status-pill">--</span>
+        </div>
 
-    <section class="card" aria-labelledby="recent-events-heading">
-      <div class="card-header">
-        <span class="card-title" id="recent-events-heading">Last 20 Auth Events</span>
-        <span class="admin-meta-line" id="events-meta">Logins, logouts, failures &amp; lockouts (AEST)</span>
+        <div class="wd-grid">
+          <div class="wd-tile">
+            <span class="wd-lbl">Live Grid / GoodWe PV</span>
+            <span class="wd-val" id="wd-grid-pv">--</span>
+            <span class="wd-sub" id="wd-solar-sub">Waiting for telemetry...</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl">Effective Thresholds</span>
+            <span class="wd-val" id="wd-thresholds">--</span>
+            <span class="wd-sub" id="wd-hws-sub">HWS window: --</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl">Deficit &amp; Recovery</span>
+            <span class="wd-val" id="wd-streaks">--</span>
+            <span class="wd-sub" id="wd-alert-sub">Saved alert: --</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl">Stale Telemetry Guard</span>
+            <span class="wd-val ok" id="wd-stale-val">--</span>
+            <span class="wd-sub" id="wd-stale-sub">Never snoozed</span>
+          </div>
+        </div>
+
+        <div class="wd-snooze-bar" id="wd-snooze-bar">
+          <div class="wd-snooze-info">
+            <strong id="wd-snooze-headline">Daytime deficit alerts active</strong>
+            <span class="wd-snooze-sub" id="wd-snooze-sub">
+              Snoozing silences daytime solar-deficit alerts only; stale-meter hardware alerts stay on.
+            </span>
+          </div>
+          <div class="wd-snooze-actions">
+            <button class="btn-snooze" id="btn-snooze-1h" type="button" data-action="snooze" data-minutes="60">Snooze 1h</button>
+            <button class="btn-snooze" id="btn-snooze-4h" type="button" data-action="snooze" data-minutes="240">Snooze 4h</button>
+            <button class="btn-snooze" id="btn-snooze-today" type="button" data-action="today">Rest of Today</button>
+            <button class="btn-snooze-clear" id="btn-snooze-clear" type="button" data-action="clear" disabled>Clear Snooze</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="services-heading">
+        <div class="card-header">
+          <span class="card-title" id="services-heading">Core Services &amp; Poller Timers</span>
+          <span class="admin-meta-line" id="services-meta">systemd live status</span>
+        </div>
+        <div class="admin-table-wrap" style="margin-bottom: 0.85rem;">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Core Service</th>
+                <th>Status</th>
+                <th>State</th>
+                <th>PID</th>
+                <th>Active Since</th>
+              </tr>
+            </thead>
+            <tbody id="services-tbody">
+              <tr><td colspan="5" class="admin-empty">Loading services...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Scheduled Timer</th>
+                <th>Status</th>
+                <th>Last Trigger</th>
+                <th>Next Trigger</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="timers-tbody">
+              <tr><td colspan="5" class="admin-empty">Loading timers...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="admin-two-col">
+        <section class="card" aria-labelledby="mysql-heading">
+          <div class="card-header">
+            <span class="card-title" id="mysql-heading">MySQL Table Freshness</span>
+            <span class="admin-meta-line">weewx database</span>
+          </div>
+          <div class="admin-table-wrap">
+            <table class="admin-table" style="min-width: 420px;">
+              <thead>
+                <tr>
+                  <th>Table</th>
+                  <th>Status</th>
+                  <th>Age</th>
+                  <th class="num">Rows</th>
+                  <th>Latest (AEST)</th>
+                </tr>
+              </thead>
+              <tbody id="mysql-tbody">
+                <tr><td colspan="5" class="admin-empty">Checking MySQL freshness...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="disk-heading">
+          <div class="card-header">
+            <span class="card-title" id="disk-heading">Local Disk Space</span>
+            <span class="admin-meta-line">warn &ge; 80% &middot; fail &ge; 90%</span>
+          </div>
+          <div class="disk-list" id="disk-list">
+            <div class="admin-empty">Checking local filesystems...</div>
+          </div>
+        </section>
       </div>
-      <div class="admin-table-wrap">
-        <table class="admin-table">
-          <thead>
-            <tr>
-              <th>Timestamp (AEST)</th>
-              <th>User</th>
-              <th>Event</th>
-              <th>Duration</th>
-              <th>Client IP</th>
-              <th>Detail</th>
-            </tr>
-          </thead>
-          <tbody id="events-tbody">
-            <tr><td colspan="6" class="admin-empty">Loading audit history...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+
+      <section class="card" aria-labelledby="journal-heading">
+        <div class="card-header">
+          <span class="card-title" id="journal-heading">Systemd Warnings &amp; Errors</span>
+          <div class="log-controls">
+            <select class="admin-select" id="log-unit-filter" aria-label="Filter logs by systemd unit">
+              <option value="all">All Units</option>
+              <option value="weatherwall">weatherwall</option>
+              <option value="weewx">weewx</option>
+              <option value="goodwe-poller">goodwe-poller</option>
+              <option value="weatherwall-hk1000">weatherwall-hk1000</option>
+              <option value="weatherwall-hk1000-watchdog">weatherwall-hk1000-watchdog</option>
+            </select>
+            <select class="admin-select" id="log-since-filter" aria-label="Filter logs by time window">
+              <option value="6h">Last 6 hours</option>
+              <option value="24h" selected>Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+            </select>
+          </div>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Timestamp (AEST)</th>
+                <th>Unit</th>
+                <th>Level</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody id="journal-tbody">
+              <tr><td colspan="4" class="admin-empty">Loading journald warnings...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- PANE 2: SESSIONS & SECURITY -->
+    <div class="admin-pane" id="pane-sessions" role="tabpanel" aria-labelledby="tab-btn-sessions" hidden>
+      <section class="admin-kpis" aria-label="Session and security summary">
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Currently Logged In</span>
+          <span class="admin-kpi-val accent" id="kpi-active">--</span>
+          <span class="admin-kpi-sub" id="kpi-active-sub">Active sessions</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Failed Logins (24h)</span>
+          <span class="admin-kpi-val ok" id="kpi-failed">--</span>
+          <span class="admin-kpi-sub" id="kpi-rate-rule">Rate limit: --</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Locked IPs</span>
+          <span class="admin-kpi-val ok" id="kpi-locked">--</span>
+          <span class="admin-kpi-sub" id="kpi-lockout-sub">Temporary lockouts</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Idle Timeout</span>
+          <span class="admin-kpi-val" id="kpi-idle">--</span>
+          <span class="admin-kpi-sub" id="kpi-max-age">Max session age: --</span>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="active-sessions-heading">
+        <div class="card-header">
+          <span class="card-title" id="active-sessions-heading">Currently Logged In</span>
+          <span class="admin-meta-line" id="active-meta">Auto-refreshes every 30s</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Logged In (AEST)</th>
+                <th>Session Length</th>
+                <th>Last Activity</th>
+                <th>Client IP</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="active-tbody">
+              <tr><td colspan="6" class="admin-empty">Loading active sessions...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" id="lockouts-card" aria-labelledby="lockouts-heading">
+        <div class="card-header">
+          <span class="card-title" id="lockouts-heading">Active IP Lockouts</span>
+          <span class="admin-meta-line" id="lockouts-meta">Scoped per-IP brute-force protection</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Client IP</th>
+                <th>Scope &amp; Tries</th>
+                <th>Last Attempted User</th>
+                <th>Last Failure (AEST)</th>
+                <th>Unlocks In</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="lockouts-tbody">
+              <tr><td colspan="6" class="admin-empty">Checking rate-limit state...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="recent-events-heading">
+        <div class="card-header">
+          <span class="card-title" id="recent-events-heading">Last 20 Auth Events</span>
+          <span class="admin-meta-line" id="events-meta">Logins, logouts, failures &amp; lockouts (AEST)</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Timestamp (AEST)</th>
+                <th>User</th>
+                <th>Event</th>
+                <th>Duration</th>
+                <th>Client IP</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="events-tbody">
+              <tr><td colspan="6" class="admin-empty">Loading audit history...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script>
@@ -161,6 +594,48 @@
       const btnRefresh = document.getElementById("btn-refresh");
       const updatedAtEl = document.getElementById("updated-at");
       const pillEl = document.getElementById("freshness-pill");
+
+      // Tabs
+      const tabButtons = document.querySelectorAll(".admin-subtab");
+      const paneHealth = document.getElementById("pane-health");
+      const paneSessions = document.getElementById("pane-sessions");
+      const tabPillHealth = document.getElementById("tab-pill-health");
+      const tabPillSessions = document.getElementById("tab-pill-sessions");
+
+      // Health & Watchdog elements
+      const hkpiOverall = document.getElementById("hkpi-overall");
+      const hkpiOverallSub = document.getElementById("hkpi-overall-sub");
+      const hkpiUnits = document.getElementById("hkpi-units");
+      const hkpiUnitsSub = document.getElementById("hkpi-units-sub");
+      const hkpiWatchdog = document.getElementById("hkpi-watchdog");
+      const hkpiWatchdogSub = document.getElementById("hkpi-watchdog-sub");
+      const hkpiJournal = document.getElementById("hkpi-journal");
+      const hkpiJournalSub = document.getElementById("hkpi-journal-sub");
+
+      const wdStatusPill = document.getElementById("wd-status-pill");
+      const wdGridPv = document.getElementById("wd-grid-pv");
+      const wdSolarSub = document.getElementById("wd-solar-sub");
+      const wdThresholds = document.getElementById("wd-thresholds");
+      const wdHwsSub = document.getElementById("wd-hws-sub");
+      const wdStreaks = document.getElementById("wd-streaks");
+      const wdAlertSub = document.getElementById("wd-alert-sub");
+      const wdStaleVal = document.getElementById("wd-stale-val");
+      const wdStaleSub = document.getElementById("wd-stale-sub");
+      const wdSnoozeBar = document.getElementById("wd-snooze-bar");
+      const wdSnoozeHeadline = document.getElementById("wd-snooze-headline");
+      const wdSnoozeSub = document.getElementById("wd-snooze-sub");
+      const snoozeButtons = document.querySelectorAll(".wd-snooze-actions button");
+      const btnSnoozeClear = document.getElementById("btn-snooze-clear");
+
+      const servicesTbody = document.getElementById("services-tbody");
+      const timersTbody = document.getElementById("timers-tbody");
+      const mysqlTbody = document.getElementById("mysql-tbody");
+      const diskList = document.getElementById("disk-list");
+      const journalTbody = document.getElementById("journal-tbody");
+      const logUnitFilter = document.getElementById("log-unit-filter");
+      const logSinceFilter = document.getElementById("log-since-filter");
+
+      // Sessions & Security elements
       const kpiActive = document.getElementById("kpi-active");
       const kpiActiveSub = document.getElementById("kpi-active-sub");
       const kpiFailed = document.getElementById("kpi-failed");
@@ -174,6 +649,27 @@
       const eventsTbody = document.getElementById("events-tbody");
 
       let serverOffsetSec = 0;
+
+      function setActiveTab(tabName, updateHash = true) {
+        const target = tabName === "sessions" ? "sessions" : "health";
+        tabButtons.forEach((btn) => {
+          const isMatch = btn.dataset.tab === target;
+          btn.classList.toggle("active", isMatch);
+          btn.setAttribute("aria-selected", String(isMatch));
+        });
+        paneHealth.hidden = target !== "health";
+        paneSessions.hidden = target !== "sessions";
+        if (updateHash && window.location.hash !== `#${target}`) {
+          window.history.replaceState(null, "", `#${target}`);
+        }
+      }
+
+      tabButtons.forEach((btn) => {
+        btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
+      });
+      if (window.location.hash === "#sessions") {
+        setActiveTab("sessions", false);
+      }
 
       function formatDuration(seconds) {
         if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return "--";
@@ -195,6 +691,12 @@
         span.className = `pill ${cls || ""}`.trim();
         span.textContent = text;
         return span;
+      }
+
+      function statusToPill(statusKey) {
+        if (statusKey === "ok") return makePill("OK", "ok");
+        if (statusKey === "warn") return makePill("WARN", "warn");
+        return makePill("FAIL", "crit");
       }
 
       function updateLiveTimers() {
@@ -219,7 +721,348 @@
             el.textContent = left > 0 ? formatDuration(left) : "Expiring...";
           }
         });
+        const snoozeUntil = Number.parseInt(wdSnoozeBar.dataset.snoozeUntilTs || "", 10);
+        if (!Number.isNaN(snoozeUntil) && snoozeUntil > 0) {
+          const left = snoozeUntil - nowSec;
+          const countdownEl = document.getElementById("wd-snooze-countdown");
+          if (countdownEl) {
+            countdownEl.textContent = left > 0 ? `${formatDuration(left)} left` : "Expiring...";
+          }
+        }
       }
+
+      /* ---------- Stack Health & Watchdog Renderers ---------- */
+
+      function renderWatchdog(wd) {
+        if (!wd) return;
+        const state = wd.overall_state || "ok";
+        const label = wd.overall_label || "Normal";
+        const channels = Array.isArray(wd.channels) && wd.channels.length > 0
+          ? wd.channels.join(", ")
+          : "none";
+
+        let pillCls = "ok";
+        let valCls = "ok";
+        if (state === "stale") {
+          pillCls = "crit";
+          valCls = "crit";
+        } else if (state === "deficit_active" || state === "snoozed" || state === "watching") {
+          pillCls = "warn";
+          valCls = "warn";
+        }
+
+        wdStatusPill.className = `pill ${pillCls}`;
+        wdStatusPill.textContent = label;
+
+        hkpiWatchdog.className = `admin-kpi-val ${valCls}`;
+        hkpiWatchdog.textContent =
+          state === "snoozed" ? "Snoozed" :
+          state === "stale" ? "Stale" :
+          state === "deficit_active" ? "Deficit" :
+          state === "watching" ? "Watching" : "Normal";
+        hkpiWatchdogSub.textContent = `Channels: ${channels}`;
+
+        const live = wd.live || {};
+        const thr = wd.thresholds || {};
+        const dState = wd.deficit_state || {};
+        const stale = wd.stale || {};
+        const snooze = wd.snooze || {};
+
+        if (live.has_data) {
+          const gridNum = Number(live.latest_grid_kw || 0);
+          const gridSign = gridNum >= 0 ? "+" : "";
+          const pvNum = Number(live.goodwe_kw || 0);
+          wdGridPv.textContent = `${gridSign}${gridNum.toFixed(2)} kW / ${pvNum.toFixed(2)} kW`;
+          wdGridPv.className = `wd-val ${gridNum >= 0 ? "ok" : "warn"}`;
+          wdSolarSub.textContent = `${live.solar_active ? "Solar active" : "Low/no solar"} · Sample ${live.latest_time || "--"}`;
+
+          wdThresholds.textContent = `${Math.round(live.eff_push_w || thr.base_push_w || 0)} W / ${Math.round(live.eff_clear_w || thr.base_clear_w || 0)} W`;
+          wdThresholds.className = `wd-val ${live.hws_window_active ? "accent" : ""}`.trim();
+          wdHwsSub.textContent = live.hws_window_active
+            ? `HWS window ACTIVE (${thr.hws_start}-${thr.hws_end}, +${thr.hws_offset_w} W)`
+            : `HWS window ${thr.hws_start || "--"}-${thr.hws_end || "--"} (+${thr.hws_offset_w || 0} W)`;
+
+          wdStreaks.textContent = `Deficit ${live.streak_min || 0}/${thr.push_min || 0}m · Clear ${live.clear_streak_min || 0}/${thr.clear_min || 0}m`;
+          wdStreaks.className = `wd-val ${dState.active ? "warn" : (live.streak_min > 0 ? "accent" : "")}`.trim();
+        } else {
+          wdGridPv.textContent = "No recent rows";
+          wdGridPv.className = "wd-val warn";
+          wdSolarSub.textContent = wd.error ? `Query error: ${wd.error}` : "meter_archive empty in lookback window";
+          wdThresholds.textContent = `${thr.base_push_w || "--"} W / ${thr.base_clear_w || "--"} W`;
+          wdHwsSub.textContent = `HWS window ${thr.hws_start || "--"}-${thr.hws_end || "--"} (+${thr.hws_offset_w || 0} W)`;
+          wdStreaks.textContent = "--";
+        }
+
+        if (dState.active) {
+          wdAlertSub.textContent = `Active since ${dState.first_alert_time || "--"} (peak -${Number(dState.peak_import_kw || 0).toFixed(2)} kW)`;
+        } else {
+          wdAlertSub.textContent = "No active deficit alert";
+        }
+
+        if (stale.is_stale) {
+          wdStaleVal.textContent = "STALE";
+          wdStaleVal.className = "wd-val crit";
+          wdStaleSub.textContent = `${stale.last_reason || "stale"} since ${stale.first_stale_time || "--"}`;
+        } else {
+          wdStaleVal.textContent = "Online";
+          wdStaleVal.className = "wd-val ok";
+          wdStaleSub.textContent = "Telemetry fresh (never snoozed)";
+        }
+
+        // Snooze bar
+        if (snooze.active) {
+          wdSnoozeBar.classList.add("is-snoozed");
+          wdSnoozeBar.dataset.snoozeUntilTs = String(snooze.until_ts || "");
+          wdSnoozeHeadline.replaceChildren(
+            document.createTextNode("Daytime deficit alerts SNOOZED — "),
+            (() => {
+              const s = document.createElement("span");
+              s.id = "wd-snooze-countdown";
+              s.textContent = `${snooze.remaining_text || "--"} left`;
+              return s;
+            })()
+          );
+          wdSnoozeSub.textContent = `Until ${snooze.until_time || "--"} · Set by ${snooze.set_by || "admin"} (${snooze.reason || "Manual snooze"}) · Stale alerts remain active.`;
+          btnSnoozeClear.disabled = false;
+        } else {
+          wdSnoozeBar.classList.remove("is-snoozed");
+          wdSnoozeBar.dataset.snoozeUntilTs = "";
+          wdSnoozeHeadline.textContent = "Daytime deficit alerts active";
+          wdSnoozeSub.textContent = "Snoozing silences daytime solar-deficit alerts only; stale-meter hardware alerts stay on.";
+          btnSnoozeClear.disabled = true;
+        }
+      }
+
+      function renderServicesAndTimers(services, timers) {
+        servicesTbody.replaceChildren();
+        for (const s of services || []) {
+          const tr = document.createElement("tr");
+          const tdUnit = document.createElement("td");
+          const strong = document.createElement("strong");
+          strong.textContent = s.unit;
+          tdUnit.append(strong);
+
+          const tdStatus = document.createElement("td");
+          tdStatus.append(statusToPill(s.status));
+
+          const tdState = document.createElement("td");
+          tdState.textContent = s.state || "--";
+
+          const tdPid = document.createElement("td");
+          tdPid.className = "mono";
+          tdPid.textContent = s.pid ? String(s.pid) : "--";
+
+          const tdSince = document.createElement("td");
+          tdSince.className = "admin-sub";
+          tdSince.textContent = s.since || "--";
+
+          tr.append(tdUnit, tdStatus, tdState, tdPid, tdSince);
+          servicesTbody.append(tr);
+        }
+
+        timersTbody.replaceChildren();
+        for (const t of timers || []) {
+          const tr = document.createElement("tr");
+          const tdTimer = document.createElement("td");
+          const strong = document.createElement("strong");
+          strong.textContent = t.timer;
+          tdTimer.append(strong);
+
+          const tdStatus = document.createElement("td");
+          tdStatus.append(statusToPill(t.status));
+
+          const tdLast = document.createElement("td");
+          tdLast.className = "admin-sub";
+          tdLast.textContent = t.last_trigger || "--";
+
+          const tdNext = document.createElement("td");
+          tdNext.className = "admin-sub";
+          tdNext.textContent = t.next_trigger || "--";
+
+          const tdDetail = document.createElement("td");
+          tdDetail.className = "admin-sub";
+          tdDetail.textContent = t.detail || "--";
+
+          tr.append(tdTimer, tdStatus, tdLast, tdNext, tdDetail);
+          timersTbody.append(tr);
+        }
+      }
+
+      function renderMysql(rows) {
+        mysqlTbody.replaceChildren();
+        if (!rows || rows.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 5;
+          td.className = "admin-empty";
+          td.textContent = "No MySQL tables returned.";
+          tr.append(td);
+          mysqlTbody.append(tr);
+          return;
+        }
+        for (const m of rows) {
+          const tr = document.createElement("tr");
+          const tdTbl = document.createElement("td");
+          const strong = document.createElement("strong");
+          strong.textContent = m.table;
+          tdTbl.append(strong);
+
+          const tdStatus = document.createElement("td");
+          tdStatus.append(statusToPill(m.status));
+
+          const tdAge = document.createElement("td");
+          tdAge.textContent = m.age_min !== null && m.age_min !== undefined
+            ? `${Number(m.age_min).toFixed(1)}m / ${Math.round(m.max_age_min)}m`
+            : (m.error || "--");
+
+          const tdRows = document.createElement("td");
+          tdRows.className = "num";
+          tdRows.textContent = m.rows !== null && m.rows !== undefined
+            ? Number(m.rows).toLocaleString("en-AU")
+            : "--";
+
+          const tdLatest = document.createElement("td");
+          tdLatest.className = "admin-sub";
+          tdLatest.textContent = m.latest_time || "--";
+
+          tr.append(tdTbl, tdStatus, tdAge, tdRows, tdLatest);
+          mysqlTbody.append(tr);
+        }
+      }
+
+      function renderDisks(disks) {
+        diskList.replaceChildren();
+        if (!disks || disks.length === 0) {
+          const div = document.createElement("div");
+          div.className = "admin-empty";
+          div.textContent = "No local filesystems returned by df.";
+          diskList.append(div);
+          return;
+        }
+        for (const d of disks) {
+          const item = document.createElement("div");
+          item.className = "disk-item";
+
+          const head = document.createElement("div");
+          head.className = "disk-head";
+          const mnt = document.createElement("span");
+          mnt.className = "disk-mount";
+          mnt.textContent = d.mount;
+          const right = document.createElement("div");
+          right.style.display = "inline-flex";
+          right.style.alignItems = "center";
+          right.style.gap = "0.45rem";
+          const pctEl = document.createElement("strong");
+          pctEl.style.fontSize = "0.84rem";
+          pctEl.textContent = `${d.pct}%`;
+          right.append(pctEl, statusToPill(d.status));
+          head.append(mnt, right);
+
+          const track = document.createElement("div");
+          track.className = "bar-track";
+          const fill = document.createElement("div");
+          const barCls = d.status === "fail" ? "crit" : d.status === "warn" ? "warn" : "ok";
+          fill.className = `bar-fill ${barCls}`;
+          fill.style.width = `${Math.min(100, Math.max(0, Number(d.pct || 0)))}%`;
+          track.append(fill);
+
+          const meta = document.createElement("div");
+          meta.className = "disk-meta";
+          const fsSpan = document.createElement("span");
+          fsSpan.textContent = d.filesystem;
+          const capSpan = document.createElement("span");
+          capSpan.textContent = `${d.used} / ${d.size} (${d.avail} free)`;
+          meta.append(fsSpan, capSpan);
+
+          item.append(head, track, meta);
+          diskList.append(item);
+        }
+      }
+
+      function renderJournal(journal) {
+        journalTbody.replaceChildren();
+        if (!journal) return;
+        if (journal.error) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 4;
+          td.className = "admin-empty";
+          td.textContent = `Could not read journald: ${journal.error}`;
+          tr.append(td);
+          journalTbody.append(tr);
+          return;
+        }
+        const entries = journal.entries || [];
+        if (entries.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 4;
+          td.className = "admin-empty";
+          td.textContent = `No warnings or errors found (${journal.unit_filter || "all"}, ${journal.since || "24h"}).`;
+          tr.append(td);
+          journalTbody.append(tr);
+          return;
+        }
+        for (const e of entries) {
+          const tr = document.createElement("tr");
+          const tdTime = document.createElement("td");
+          tdTime.textContent = e.time || "--";
+
+          const tdUnit = document.createElement("td");
+          tdUnit.className = "mono";
+          tdUnit.textContent = e.unit || "--";
+
+          const tdLevel = document.createElement("td");
+          tdLevel.append(makePill(e.level || "WARN", e.pill_cls || "warn"));
+
+          const tdMsg = document.createElement("td");
+          tdMsg.className = "log-msg";
+          tdMsg.textContent = e.message || "";
+
+          tr.append(tdTime, tdUnit, tdLevel, tdMsg);
+          journalTbody.append(tr);
+        }
+      }
+
+      async function handleSnoozeAction(btn) {
+        const action = btn.dataset.action;
+        const payload = { action };
+        if (action === "snooze") {
+          payload.minutes = Number.parseInt(btn.dataset.minutes || "60", 10);
+        }
+        snoozeButtons.forEach((b) => { b.disabled = true; });
+        try {
+          const res = await fetch("/api/home/admin/watchdog/snooze", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (data.watchdog) {
+            renderWatchdog(data.watchdog);
+          }
+          await loadHealthData();
+        } catch (err) {
+          window.alert(`Could not update watchdog snooze: ${err.message}`);
+        } finally {
+          snoozeButtons.forEach((b) => {
+            if (b === btnSnoozeClear) {
+              b.disabled = !wdSnoozeBar.classList.contains("is-snoozed");
+            } else {
+              b.disabled = false;
+            }
+          });
+        }
+      }
+
+      snoozeButtons.forEach((btn) => {
+        btn.addEventListener("click", () => handleSnoozeAction(btn));
+      });
+
+      /* ---------- Sessions & Security Renderers ---------- */
 
       async function revokeSession(sessionId, username, btn) {
         if (!window.confirm(`Force sign out "${username}" (session ${sessionId})?`)) return;
@@ -231,10 +1074,8 @@
             credentials: "same-origin",
             cache: "no-store",
           });
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-          }
-          await loadAdminData();
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          await loadSessionsData();
         } catch (err) {
           btn.disabled = false;
           btn.textContent = "Revoke";
@@ -254,10 +1095,8 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ ip_address: ipAddress }),
           });
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-          }
-          await loadAdminData();
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          await loadSessionsData();
         } catch (err) {
           btn.disabled = false;
           btn.textContent = "Unlock";
@@ -361,7 +1200,13 @@
           tdIp.append(ipStrong);
 
           const tdTries = document.createElement("td");
-          tdTries.append(makePill(`${item.fail_count} failed`, "crit"));
+          const wrap = document.createElement("div");
+          wrap.className = "admin-user-cell";
+          if (item.scope) {
+            wrap.append(makePill(item.scope === "admin" ? "Admin" : "User", item.scope === "admin" ? "warn" : "dc"));
+          }
+          wrap.append(makePill(`${item.fail_count} failed`, "crit"));
+          tdTries.append(wrap);
 
           const tdUser = document.createElement("td");
           tdUser.textContent = item.last_username || "--";
@@ -453,68 +1298,162 @@
         }
       }
 
-      async function loadAdminData() {
-        btnRefresh.disabled = true;
-        try {
-          const res = await fetch("/api/home/admin", {
-            credentials: "same-origin",
-            cache: "no-store",
-          });
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-          }
-          const data = await res.json();
-          if (typeof data.generated_ts === "number") {
-            serverOffsetSec = data.generated_ts - Math.floor(Date.now() / 1000);
-          }
+      /* ---------- Data Loaders ---------- */
 
-          const cfg = data.config || {};
-          const activeCount = data.active_count || 0;
-          const uniqueUsers = new Set((data.active_sessions || []).map((s) => s.username)).size;
-          kpiActive.textContent = String(activeCount);
-          kpiActiveSub.textContent = `${uniqueUsers} unique ${uniqueUsers === 1 ? "user" : "users"}`;
+      async function loadHealthData() {
+        const unit = encodeURIComponent(logUnitFilter.value || "all");
+        const since = encodeURIComponent(logSinceFilter.value || "24h");
+        const res = await fetch(`/api/home/admin/health?unit=${unit}&since=${since}&limit=25`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`Health HTTP ${res.status}`);
+        const data = await res.json();
 
-          const failed24h = data.failed_24h || 0;
-          kpiFailed.textContent = String(failed24h);
-          kpiFailed.className = `admin-kpi-val ${failed24h >= (cfg.login_max_attempts || 5) ? "crit" : failed24h > 0 ? "warn" : "ok"}`;
-          kpiRateRule.textContent =
-            cfg.login_max_attempts && cfg.login_window_min
-              ? `Lock after ${cfg.login_max_attempts} fails / ${cfg.login_window_min}m`
-              : "Per-IP rate limiting";
-
-          const lockedCount = data.locked_count || 0;
-          kpiLocked.textContent = String(lockedCount);
-          kpiLocked.className = `admin-kpi-val ${lockedCount > 0 ? "crit" : "ok"}`;
-          kpiLockoutSub.textContent = cfg.login_lockout_min
-            ? `${cfg.login_lockout_min}m temporary lockout`
-            : "Temporary lockouts";
-
-          kpiIdle.textContent = cfg.idle_timeout_min ? `${cfg.idle_timeout_min}m` : "--";
-          kpiMaxAge.textContent = cfg.max_session_hours
-            ? `Max session age: ${cfg.max_session_hours}h`
-            : "Max session age: --";
-
-          renderActiveSessions(data.active_sessions);
-          renderLockedIps(data.locked_ips);
-          renderEvents(data.recent_events);
-          updateLiveTimers();
-
-          updatedAtEl.textContent = `Updated ${data.generated_time || "just now"}`;
-          pillEl.className = "pill ok";
-          pillEl.textContent = "Live";
-        } catch (err) {
-          updatedAtEl.textContent = `Failed to load audit data (${err.message})`;
-          pillEl.className = "pill crit";
-          pillEl.textContent = "Error";
-        } finally {
-          btnRefresh.disabled = false;
+        if (typeof data.generated_ts === "number") {
+          serverOffsetSec = data.generated_ts - Math.floor(Date.now() / 1000);
         }
+
+        const overall = data.overall || "ok";
+        const fails = Number(data.fail_count || 0);
+        const warns = Number(data.warn_count || 0);
+
+        if (overall === "fail") {
+          hkpiOverall.textContent = "Issues";
+          hkpiOverall.className = "admin-kpi-val crit";
+          tabPillHealth.className = "pill crit";
+          tabPillHealth.textContent = `${fails} Fail`;
+        } else if (overall === "warn") {
+          hkpiOverall.textContent = "Warnings";
+          hkpiOverall.className = "admin-kpi-val warn";
+          tabPillHealth.className = "pill warn";
+          tabPillHealth.textContent = `${warns} Warn`;
+        } else {
+          hkpiOverall.textContent = "Healthy";
+          hkpiOverall.className = "admin-kpi-val ok";
+          tabPillHealth.className = "pill ok";
+          tabPillHealth.textContent = "OK";
+        }
+        hkpiOverallSub.textContent = `${fails} failed · ${warns} ${warns === 1 ? "warning" : "warnings"}`;
+
+        const svcs = data.services || [];
+        const tmrs = data.timers || [];
+        const totalUnits = svcs.length + tmrs.length;
+        const okUnits = [...svcs, ...tmrs].filter((u) => u.status === "ok").length;
+        hkpiUnits.textContent = `${okUnits}/${totalUnits} OK`;
+        hkpiUnits.className = `admin-kpi-val ${okUnits === totalUnits ? "ok" : "crit"}`;
+        hkpiUnitsSub.textContent = `${svcs.length} services · ${tmrs.length} timers`;
+
+        const j = data.journal || {};
+        const jCount = Number(j.count || 0);
+        hkpiJournal.textContent = j.error ? "Err" : String(jCount);
+        hkpiJournal.className = `admin-kpi-val ${j.error ? "crit" : jCount > 0 ? "warn" : "ok"}`;
+        hkpiJournalSub.textContent = `warning..emerg (${j.since || "24h"}, ${j.unit_filter || "all"})`;
+
+        renderWatchdog(data.watchdog);
+        renderServicesAndTimers(svcs, tmrs);
+        renderMysql(data.mysql);
+        renderDisks(data.disks);
+        renderJournal(j);
+        return data.generated_time;
       }
 
-      btnRefresh.addEventListener("click", loadAdminData);
-      loadAdminData();
+      async function loadSessionsData() {
+        const res = await fetch("/api/home/admin", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`Audit HTTP ${res.status}`);
+        const data = await res.json();
+
+        if (typeof data.generated_ts === "number") {
+          serverOffsetSec = data.generated_ts - Math.floor(Date.now() / 1000);
+        }
+
+        const cfg = data.config || {};
+        const activeCount = data.active_count || 0;
+        const uniqueUsers = new Set((data.active_sessions || []).map((s) => s.username)).size;
+        kpiActive.textContent = String(activeCount);
+        kpiActiveSub.textContent = `${uniqueUsers} unique ${uniqueUsers === 1 ? "user" : "users"}`;
+
+        const failed24h = data.failed_24h || 0;
+        kpiFailed.textContent = String(failed24h);
+        kpiFailed.className = `admin-kpi-val ${failed24h >= (cfg.login_max_attempts || 5) ? "crit" : failed24h > 0 ? "warn" : "ok"}`;
+        kpiRateRule.textContent =
+          cfg.login_max_attempts && cfg.login_window_min
+            ? `Lock after ${cfg.login_max_attempts} fails / ${cfg.login_window_min}m`
+            : "Per-IP rate limiting";
+
+        const lockedCount = data.locked_count || 0;
+        kpiLocked.textContent = String(lockedCount);
+        kpiLocked.className = `admin-kpi-val ${lockedCount > 0 ? "crit" : "ok"}`;
+        kpiLockoutSub.textContent = cfg.login_lockout_min
+          ? `${cfg.login_lockout_min}m temporary lockout`
+          : "Temporary lockouts";
+
+        kpiIdle.textContent = cfg.idle_timeout_min ? `${cfg.idle_timeout_min}m` : "--";
+        kpiMaxAge.textContent = cfg.max_session_hours
+          ? `Max session age: ${cfg.max_session_hours}h`
+          : "Max session age: --";
+
+        if (lockedCount > 0) {
+          tabPillSessions.className = "pill crit";
+          tabPillSessions.textContent = `${lockedCount} Locked`;
+        } else {
+          tabPillSessions.className = "pill ok";
+          tabPillSessions.textContent = `${activeCount} Active`;
+        }
+
+        renderActiveSessions(data.active_sessions);
+        renderLockedIps(data.locked_ips);
+        renderEvents(data.recent_events);
+        return data.generated_time;
+      }
+
+      async function loadAll() {
+        btnRefresh.disabled = true;
+        const [healthRes, sessRes] = await Promise.allSettled([
+          loadHealthData(),
+          loadSessionsData(),
+        ]);
+
+        const errs = [];
+        let tsStr = null;
+        if (healthRes.status === "fulfilled") tsStr = healthRes.value || tsStr;
+        else errs.push(healthRes.reason?.message || "health error");
+
+        if (sessRes.status === "fulfilled") tsStr = sessRes.value || tsStr;
+        else errs.push(sessRes.reason?.message || "sessions error");
+
+        updateLiveTimers();
+
+        if (errs.length === 0) {
+          updatedAtEl.textContent = `Updated ${tsStr || "just now"}`;
+          pillEl.className = "pill ok";
+          pillEl.textContent = "Live";
+        } else {
+          updatedAtEl.textContent = `Partial load error (${errs.join("; ")})`;
+          pillEl.className = "pill crit";
+          pillEl.textContent = "Error";
+        }
+        btnRefresh.disabled = false;
+      }
+
+      btnRefresh.addEventListener("click", loadAll);
+      logUnitFilter.addEventListener("change", () => {
+        loadHealthData().catch((err) => {
+          updatedAtEl.textContent = `Log filter error (${err.message})`;
+        });
+      });
+      logSinceFilter.addEventListener("change", () => {
+        loadHealthData().catch((err) => {
+          updatedAtEl.textContent = `Log filter error (${err.message})`;
+        });
+      });
+
+      loadAll();
       window.setInterval(updateLiveTimers, 1000);
-      window.setInterval(loadAdminData, 30000);
+      window.setInterval(loadAll, 30000);
     })();
   </script>
 </body>
