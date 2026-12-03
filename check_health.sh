@@ -9,6 +9,10 @@ SINCE="${1:-24 hours ago}"
 DISK_WARN_PCT=80
 DISK_FAIL_PCT=90
 
+HTTP_URL="http://127.0.0.1:8050/"
+HTTP_MAX_ATTEMPTS="${HTTP_MAX_ATTEMPTS:-8}"
+HTTP_RETRY_DELAY="${HTTP_RETRY_DELAY:-1}"
+
 PYTHON_BIN="$SCRIPT_DIR/venv/bin/python3"
 if [[ ! -x "$PYTHON_BIN" ]]; then
   PYTHON_BIN="$(command -v python3)"
@@ -62,11 +66,46 @@ for svc in "${CORE_SERVICES[@]}"; do
   fi
 done
 
-HTTP_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8050/ || echo "000")"
+HTTP_CODE="000"
+ATTEMPTS_USED=0
+for ((i = 1; i <= HTTP_MAX_ATTEMPTS; i++)); do
+  ATTEMPTS_USED=$i
+  HTTP_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$HTTP_URL" || true)"
+  HTTP_CODE="${HTTP_CODE:-000}"
+
+  # Break immediately on success or any real HTTP error response (e.g. 500)
+  if [[ "$HTTP_CODE" != "000" ]]; then
+    break
+  fi
+
+  # Skip remaining retries if the service is stopped or failed
+  WW_STATE="$(systemctl is-active weatherwall.service 2>/dev/null || true)"
+  if [[ "$WW_STATE" != "active" && "$WW_STATE" != "activating" ]]; then
+    break
+  fi
+
+  if (( i < HTTP_MAX_ATTEMPTS )); then
+    sleep "$HTTP_RETRY_DELAY"
+  fi
+done
+
 if [[ "$HTTP_CODE" == "200" ]]; then
-  ok "Local HTTP GET http://127.0.0.1:8050/ returned 200"
+  if (( ATTEMPTS_USED == 1 )); then
+    ok "Local HTTP GET $HTTP_URL returned 200"
+  else
+    RETRIES=$((ATTEMPTS_USED - 1))
+    RETRY_WORD="retries"
+    (( RETRIES == 1 )) && RETRY_WORD="retry"
+    ok "Local HTTP GET $HTTP_URL returned 200 (after $RETRIES $RETRY_WORD)"
+  fi
+elif [[ "$HTTP_CODE" == "000" ]]; then
+  if (( ATTEMPTS_USED == 1 )); then
+    fail "Local HTTP GET $HTTP_URL failed to connect (HTTP 000)"
+  else
+    fail "Local HTTP GET $HTTP_URL failed to connect (HTTP 000 after $ATTEMPTS_USED attempts)"
+  fi
 else
-  fail "Local HTTP GET http://127.0.0.1:8050/ returned $HTTP_CODE"
+  fail "Local HTTP GET $HTTP_URL returned $HTTP_CODE"
 fi
 echo
 
