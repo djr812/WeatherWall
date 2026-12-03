@@ -16,7 +16,8 @@ import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, Depends, Response, status
-from fastapi.responses import FileResponse, JSONResponse, Response
+import html
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from astral import LocationInfo, moon
@@ -4935,36 +4936,90 @@ def get_favicon():
 
 PRIVATE_DIR = Path(__file__).resolve().parent / "private"
 
+def _format_home_display_name(username: str) -> str:
+    clean = (username or "").strip()
+    if not clean:
+        return ""
+    if clean.islower() or clean.isupper():
+        parts = clean.replace("_", " ").replace(".", " ").replace("-", " ").split()
+        return " ".join(part.capitalize() for part in parts)
+    return clean
 
-def _serve_private_page(filename: str) -> FileResponse:
+
+def _build_home_greeting_html(username: str) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    brisbane_now = datetime.now(timezone(timedelta(hours=10)))
+    hour24 = brisbane_now.hour
+    if hour24 < 12:
+        prefix = "Good Morning"
+    elif hour24 < 18:
+        prefix = "Good Afternoon"
+    else:
+        prefix = "Good Evening"
+
+    hour12 = hour24 % 12 or 12
+    period = "AM" if hour24 < 12 else "PM"
+    time_str = f"{hour12}:{brisbane_now.minute:02d} {period}"
+
+    display_name = _format_home_display_name(username)
+    safe_user = html.escape(display_name, quote=True)
+    name_part = f", <strong>{safe_user}</strong>" if safe_user else ""
+
+    return (
+        f'<div class="home-greeting" id="home-greeting" data-user="{safe_user}" aria-live="polite">\n'
+        '        <span class="home-greeting-dot" aria-hidden="true"></span>\n'
+        f'        <span id="home-greeting-text">{prefix}{name_part}. '
+        f'It is currently <strong>{time_str}</strong> in Ferny Grove, Brisbane.</span>\n'
+        '      </div>'
+    )
+
+
+def _serve_private_page(filename: str, user: str | None = None) -> Response:
     page_path = PRIVATE_DIR / filename
     if not page_path.is_file():
         raise HTTPException(status_code=404, detail=f"Private page {filename} not found")
-    return FileResponse(
-        page_path,
-        media_type="text/html",
+    if user is None:
+        return FileResponse(
+            page_path,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store, private"},
+        )
+
+    page_html = page_path.read_text(encoding="utf-8")
+    greeting_html = _build_home_greeting_html(user)
+    if "<header>" in page_html and 'id="home-greeting"' not in page_html:
+        page_html = page_html.replace("<header>", f"<header>\n      {greeting_html}", 1)
+    if "/static/home_greeting.js" not in page_html and "</body>" in page_html:
+        page_html = page_html.replace(
+            "</body>",
+            '  <script src="/static/home_greeting.js" defer></script>\n</body>',
+            1,
+        )
+    return HTMLResponse(
+        content=page_html,
         headers={"Cache-Control": "no-store, private"},
     )
 
 
 @app.get("/home", include_in_schema=False)
-def get_home_status_page(_user: str = Depends(require_home_auth)):
-    return _serve_private_page("home_overview.html")
+def get_home_status_page(user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_overview.html", user=user)
 
 
 @app.get("/home/climate", include_in_schema=False)
-def get_home_climate_page(_user: str = Depends(require_home_auth)):
-    return _serve_private_page("home_climate.html")
+def get_home_climate_page(user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_climate.html", user=user)
 
 
 @app.get("/home/energy", include_in_schema=False)
-def get_home_energy_page(_user: str = Depends(require_home_auth)):
-    return _serve_private_page("home_energy.html")
+def get_home_energy_page(user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_energy.html", user=user)
 
 
 @app.get("/home/solar", include_in_schema=False)
-def get_home_solar_page(_user: str = Depends(require_home_auth)):
-    return _serve_private_page("home_solar.html")
+def get_home_solar_page(user: str = Depends(require_home_auth)):
+    return _serve_private_page("home_solar.html", user=user)
 
 
 @app.get("/api/home", include_in_schema=False)

@@ -41,6 +41,31 @@ header {
   border-radius: 16px;
 }
 
+.home-greeting {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding-bottom: 0.72rem;
+  border-bottom: 1px solid var(--card-border);
+  font-size: 0.86rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.home-greeting-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+  flex-shrink: 0;
+}
+
+.home-greeting strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
 .header-top {
   display: flex;
   flex-wrap: wrap;
@@ -929,6 +954,8 @@ header {
 
 @media (max-width: 680px) {
   body { padding: 0.85rem; }
+  .home-greeting { font-size: 0.82rem; align-items: flex-start; }
+  .home-greeting-dot { margin-top: 0.35rem; }
   .climate-grid { grid-template-columns: 1fr; }
   .big-temp { font-size: 2.25rem; }
   .chart-wrap { height: 220px; }
