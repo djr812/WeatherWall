@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
+import admin_diagnostics
 import admin_health
 import hk1000_watchdog
 import home_auth
@@ -5426,6 +5427,56 @@ async def post_home_admin_watchdog_snooze(
             "ok": True,
             "snooze": snooze,
             "watchdog": hk1000_watchdog.get_watchdog_snapshot(),
+        },
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+@app.get("/api/home/admin/diagnostics", include_in_schema=False)
+def get_home_admin_diagnostics(
+    _admin: str = Depends(require_home_admin),
+):
+    snapshot = admin_diagnostics.get_diagnostics_snapshot()
+    return JSONResponse(
+        content=snapshot,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/home/admin/caches/flush", include_in_schema=False)
+async def post_home_admin_flush_cache(
+    request: Request,
+    _admin: str = Depends(require_home_admin),
+):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid JSON payload",
+        )
+
+    cache_key = str(payload.get("key") or "").strip().lower()
+    if not cache_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="key is required (specific cache key or 'all')",
+        )
+
+    result = admin_diagnostics.flush_cache(cache_key)
+    if result is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown cache key: {cache_key}",
+        )
+
+    return JSONResponse(
+        content={
+            "ok": True,
+            "flush": result,
+            "diagnostics": admin_diagnostics.get_diagnostics_snapshot(),
         },
         headers={"Cache-Control": "no-store, private"},
     )

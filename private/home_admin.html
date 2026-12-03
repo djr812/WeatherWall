@@ -196,7 +196,7 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* Journal Controls & Table */
+    /* Controls & Tables */
     .log-controls {
       display: flex;
       flex-wrap: wrap;
@@ -231,6 +231,13 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 0.77rem;
     }
+    .admin-table td.cfg-val {
+      white-space: normal;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      color: #e2e8f0;
+    }
 
     .btn-unlock {
       appearance: none;
@@ -245,6 +252,95 @@
     }
     .btn-unlock:hover { background: rgba(16, 185, 129, 0.26); }
     .btn-unlock:disabled { opacity: 0.55; cursor: wait; }
+
+    /* Diagnostics & Config */
+    .btn-flush {
+      appearance: none;
+      border: 1px solid rgba(251, 191, 36, 0.4);
+      background: rgba(245, 158, 11, 0.14);
+      color: #fde68a;
+      padding: 0.28rem 0.65rem;
+      border-radius: 8px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-flush:hover { background: rgba(245, 158, 11, 0.26); }
+    .btn-flush:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .btn-flush-all {
+      appearance: none;
+      border: 1px solid rgba(248, 113, 113, 0.44);
+      background: rgba(239, 68, 68, 0.16);
+      color: #fecaca;
+      padding: 0.36rem 0.75rem;
+      border-radius: 9px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-flush-all:hover { background: rgba(239, 68, 68, 0.28); }
+    .btn-flush-all:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .cache-name-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 0.12rem;
+    }
+    .cache-pattern {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.71rem;
+      color: var(--muted);
+    }
+    .flush-banner {
+      margin-bottom: 0.85rem;
+      padding: 0.6rem 0.85rem;
+      border-radius: 10px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      color: #a7f3d0;
+    }
+    .flush-banner.is-err {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #fecaca;
+    }
+    .flush-banner[hidden] { display: none; }
+
+    .cfg-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+    .cfg-group {
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: rgba(15, 23, 42, 0.55);
+    }
+    .cfg-group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.55rem 0.85rem;
+      background: rgba(15, 23, 42, 0.9);
+      border-bottom: 1px solid var(--card-border);
+    }
+    .cfg-group-title {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 700;
+      color: #cbd5e1;
+    }
+    .cfg-group .admin-table-wrap {
+      border: none;
+      border-radius: 0;
+      background: transparent;
+    }
 
     @media (max-width: 860px) {
       .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -306,6 +402,18 @@
       >
         <span>Sessions &amp; Security</span>
         <span class="pill" id="tab-pill-sessions">--</span>
+      </button>
+      <button
+        class="admin-subtab"
+        id="tab-btn-diagnostics"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="pane-diagnostics"
+        data-tab="diagnostics"
+      >
+        <span>Diagnostics &amp; Config</span>
+        <span class="pill" id="tab-pill-diagnostics">--</span>
       </button>
     </div>
 
@@ -587,6 +695,85 @@
         </div>
       </section>
     </div>
+
+    <!-- PANE 3: DIAGNOSTICS & CONFIG -->
+    <div class="admin-pane" id="pane-diagnostics" role="tabpanel" aria-labelledby="tab-btn-diagnostics" hidden>
+      <section class="admin-kpis" aria-label="Cache and config summary">
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Cached Targets</span>
+          <span class="admin-kpi-val accent" id="dkpi-present">--</span>
+          <span class="admin-kpi-sub" id="dkpi-files">0 files in /tmp</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Fresh Caches</span>
+          <span class="admin-kpi-val ok" id="dkpi-fresh">--</span>
+          <span class="admin-kpi-sub" id="dkpi-expired">0 expired &middot; 0 missing</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Cache Footprint</span>
+          <span class="admin-kpi-val" id="dkpi-size">--</span>
+          <span class="admin-kpi-sub">/tmp/weatherwall_*</span>
+        </div>
+        <div class="admin-kpi">
+          <span class="admin-kpi-lbl">Sanitized Config</span>
+          <span class="admin-kpi-val" id="dkpi-cfg-keys">--</span>
+          <span class="admin-kpi-sub" id="dkpi-cfg-sub">Active tuning keys</span>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="caches-heading">
+        <div class="card-header">
+          <span class="card-title" id="caches-heading">Cache Inspector &amp; Flush Controls</span>
+          <div class="log-controls">
+            <select class="admin-select" id="cache-group-filter" aria-label="Filter caches by category">
+              <option value="all">All Categories</option>
+              <option value="Public Weather">Public Weather</option>
+              <option value="Hazards & Local">Hazards &amp; Local</option>
+              <option value="Home Energy & Solar">Home Energy &amp; Solar</option>
+            </select>
+            <button class="btn-flush-all" id="btn-flush-all" type="button" disabled>Flush All Caches</button>
+          </div>
+        </div>
+
+        <div class="flush-banner" id="cache-flush-banner" role="status" hidden></div>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Cache</th>
+                <th>Category</th>
+                <th>Status</th>
+                <th>Age / TTL</th>
+                <th>Remaining</th>
+                <th class="num">Size</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="caches-tbody">
+              <tr><td colspan="7" class="admin-empty">Inspecting /tmp caches...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="config-heading">
+        <div class="card-header">
+          <span class="card-title" id="config-heading">Sanitized Active Config (Read-Only)</span>
+          <div class="log-controls">
+            <span class="admin-meta-line">Secrets &amp; URLs strictly excluded</span>
+            <select class="admin-select" id="cfg-source-filter" aria-label="Filter config by source">
+              <option value="all">All Sources</option>
+              <option value="env">.env Overrides Only</option>
+              <option value="default">Defaults Only</option>
+            </select>
+          </div>
+        </div>
+        <div class="cfg-groups" id="cfg-groups">
+          <div class="admin-empty">Loading active configuration...</div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script>
@@ -597,10 +784,14 @@
 
       // Tabs
       const tabButtons = document.querySelectorAll(".admin-subtab");
-      const paneHealth = document.getElementById("pane-health");
-      const paneSessions = document.getElementById("pane-sessions");
+      const panes = {
+        health: document.getElementById("pane-health"),
+        sessions: document.getElementById("pane-sessions"),
+        diagnostics: document.getElementById("pane-diagnostics"),
+      };
       const tabPillHealth = document.getElementById("tab-pill-health");
       const tabPillSessions = document.getElementById("tab-pill-sessions");
+      const tabPillDiagnostics = document.getElementById("tab-pill-diagnostics");
 
       // Health & Watchdog elements
       const hkpiOverall = document.getElementById("hkpi-overall");
@@ -648,17 +839,34 @@
       const lockoutsTbody = document.getElementById("lockouts-tbody");
       const eventsTbody = document.getElementById("events-tbody");
 
+      // Diagnostics & Config elements
+      const dkpiPresent = document.getElementById("dkpi-present");
+      const dkpiFiles = document.getElementById("dkpi-files");
+      const dkpiFresh = document.getElementById("dkpi-fresh");
+      const dkpiExpired = document.getElementById("dkpi-expired");
+      const dkpiSize = document.getElementById("dkpi-size");
+      const dkpiCfgKeys = document.getElementById("dkpi-cfg-keys");
+      const dkpiCfgSub = document.getElementById("dkpi-cfg-sub");
+      const cacheGroupFilter = document.getElementById("cache-group-filter");
+      const btnFlushAll = document.getElementById("btn-flush-all");
+      const cacheFlushBanner = document.getElementById("cache-flush-banner");
+      const cachesTbody = document.getElementById("caches-tbody");
+      const cfgSourceFilter = document.getElementById("cfg-source-filter");
+      const cfgGroupsEl = document.getElementById("cfg-groups");
+
       let serverOffsetSec = 0;
+      let lastDiagnosticsData = null;
 
       function setActiveTab(tabName, updateHash = true) {
-        const target = tabName === "sessions" ? "sessions" : "health";
+        const target = Object.prototype.hasOwnProperty.call(panes, tabName) ? tabName : "health";
         tabButtons.forEach((btn) => {
           const isMatch = btn.dataset.tab === target;
           btn.classList.toggle("active", isMatch);
           btn.setAttribute("aria-selected", String(isMatch));
         });
-        paneHealth.hidden = target !== "health";
-        paneSessions.hidden = target !== "sessions";
+        Object.entries(panes).forEach(([name, el]) => {
+          el.hidden = name !== target;
+        });
         if (updateHash && window.location.hash !== `#${target}`) {
           window.history.replaceState(null, "", `#${target}`);
         }
@@ -667,8 +875,9 @@
       tabButtons.forEach((btn) => {
         btn.addEventListener("click", () => setActiveTab(btn.dataset.tab));
       });
-      if (window.location.hash === "#sessions") {
-        setActiveTab("sessions", false);
+      const initialHash = (window.location.hash || "").replace(/^#/, "");
+      if (Object.prototype.hasOwnProperty.call(panes, initialHash)) {
+        setActiveTab(initialHash, false);
       }
 
       function formatDuration(seconds) {
@@ -729,6 +938,19 @@
             countdownEl.textContent = left > 0 ? `${formatDuration(left)} left` : "Expiring...";
           }
         }
+        document.querySelectorAll(".admin-live-cache-age").forEach((el) => {
+          const updatedTs = Number.parseInt(el.dataset.updatedTs || "", 10);
+          if (!Number.isNaN(updatedTs)) {
+            el.textContent = formatDuration(nowSec - updatedTs);
+          }
+        });
+        document.querySelectorAll(".admin-live-cache-rem").forEach((el) => {
+          const expiresTs = Number.parseInt(el.dataset.expiresTs || "", 10);
+          if (!Number.isNaN(expiresTs)) {
+            const left = expiresTs - nowSec;
+            el.textContent = left > 0 ? formatDuration(left) : "Expired";
+          }
+        });
       }
 
       /* ---------- Stack Health & Watchdog Renderers ---------- */
@@ -809,7 +1031,6 @@
           wdStaleSub.textContent = "Telemetry fresh (never snoozed)";
         }
 
-        // Snooze bar
         if (snooze.active) {
           wdSnoozeBar.classList.add("is-snoozed");
           wdSnoozeBar.dataset.snoozeUntilTs = String(snooze.until_ts || "");
@@ -1298,6 +1519,314 @@
         }
       }
 
+      /* ---------- Diagnostics & Config Renderers ---------- */
+
+      function showFlushBanner(text, isError = false) {
+        cacheFlushBanner.textContent = text;
+        cacheFlushBanner.classList.toggle("is-err", isError);
+        cacheFlushBanner.hidden = false;
+      }
+
+      async function flushCacheKey(cacheKey, label, btn) {
+        const isAll = cacheKey === "all";
+        const confirmMsg = isAll
+          ? "Flush ALL allowlisted /tmp/weatherwall_* cache files? Upstream data will be re-fetched on the next page request."
+          : `Flush "${label}" cache? It will be rebuilt on the next request.`;
+        if (!window.confirm(confirmMsg)) return;
+
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Flushing...";
+        if (isAll) btnFlushAll.disabled = true;
+
+        try {
+          const res = await fetch("/api/home/admin/caches/flush", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key: cacheKey }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const flushInfo = data.flush || {};
+          const removed = Number(flushInfo.removed_count || 0);
+          const errs = flushInfo.errors || [];
+          if (errs.length > 0) {
+            showFlushBanner(`Flushed ${removed} file(s) with errors: ${errs.join("; ")}`, true);
+          } else if (removed > 0) {
+            const targetName = isAll ? "all caches" : label;
+            showFlushBanner(`Flushed ${removed} ${removed === 1 ? "file" : "files"} from ${targetName}.`);
+          } else {
+            showFlushBanner(`No cache files on disk to remove for ${isAll ? "all caches" : label}.`);
+          }
+          if (data.diagnostics) {
+            applyDiagnosticsData(data.diagnostics);
+            updateLiveTimers();
+          } else {
+            await loadDiagnosticsData();
+          }
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = origText;
+          showFlushBanner(`Cache flush failed: ${err.message}`, true);
+        }
+      }
+
+      function renderCachesTable(caches, generatedTs) {
+        cachesTbody.replaceChildren();
+        const selectedGroup = cacheGroupFilter.value || "all";
+        const items = (caches && caches.items ? caches.items : []).filter(
+          (item) => selectedGroup === "all" || item.group === selectedGroup
+        );
+
+        if (items.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "admin-empty";
+          td.textContent = "No caches match this category.";
+          tr.append(td);
+          cachesTbody.append(tr);
+          return;
+        }
+
+        for (const item of items) {
+          const tr = document.createElement("tr");
+
+          // Name + pattern
+          const tdName = document.createElement("td");
+          const nameBox = document.createElement("div");
+          nameBox.className = "cache-name-cell";
+          const titleEl = document.createElement("strong");
+          titleEl.textContent = item.label || item.key;
+          const patEl = document.createElement("span");
+          patEl.className = "cache-pattern";
+          patEl.textContent = item.file_count > 1
+            ? `${item.pattern} (${item.file_count} files)`
+            : item.pattern;
+          if (item.files && item.files.length > 0) {
+            patEl.title = item.files.join("\n");
+          }
+          nameBox.append(titleEl, patEl);
+          tdName.append(nameBox);
+
+          // Category
+          const tdGroup = document.createElement("td");
+          tdGroup.className = "admin-sub";
+          tdGroup.textContent = item.group || "--";
+
+          // Status
+          const tdStatus = document.createElement("td");
+          if (item.status === "fresh") {
+            tdStatus.append(makePill("Fresh", "ok"));
+          } else if (item.status === "expired") {
+            tdStatus.append(makePill("Expired", "warn"));
+          } else {
+            tdStatus.append(makePill("Missing", ""));
+          }
+
+          // Age / TTL
+          const tdAge = document.createElement("td");
+          if (item.exists && item.updated_ts) {
+            const ageSpan = document.createElement("span");
+            ageSpan.className = "admin-live-cache-age";
+            ageSpan.dataset.updatedTs = String(item.updated_ts);
+            ageSpan.textContent = item.age_text || "--";
+            const ttlSpan = document.createElement("span");
+            ttlSpan.className = "admin-sub";
+            ttlSpan.textContent = ` / ${item.ttl_text || "--"}`;
+            tdAge.append(ageSpan, ttlSpan);
+            if (item.updated_time) tdAge.title = `Updated ${item.updated_time} AEST`;
+          } else {
+            const sub = document.createElement("span");
+            sub.className = "admin-sub";
+            sub.textContent = `-- / ${item.ttl_text || "--"}`;
+            tdAge.append(sub);
+          }
+
+          // Remaining
+          const tdRem = document.createElement("td");
+          if (item.exists && item.status === "fresh" && typeof item.remaining_sec === "number" && typeof generatedTs === "number") {
+            const remSpan = document.createElement("span");
+            remSpan.className = "admin-live-cache-rem";
+            remSpan.dataset.expiresTs = String(generatedTs + item.remaining_sec);
+            remSpan.textContent = item.remaining_text || "--";
+            tdRem.append(remSpan);
+          } else {
+            const remSub = document.createElement("span");
+            remSub.className = "admin-sub";
+            remSub.textContent = item.remaining_text || "--";
+            tdRem.append(remSub);
+          }
+
+          // Size
+          const tdSize = document.createElement("td");
+          tdSize.className = "num mono";
+          tdSize.textContent = item.size_text || "0 B";
+
+          // Action
+          const tdAct = document.createElement("td");
+          tdAct.className = "num";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-flush";
+          if (item.exists) {
+            btn.textContent = "Flush";
+            btn.addEventListener("click", () => flushCacheKey(item.key, item.label || item.key, btn));
+          } else {
+            btn.textContent = "Empty";
+            btn.disabled = true;
+          }
+          tdAct.append(btn);
+
+          tr.append(tdName, tdGroup, tdStatus, tdAge, tdRem, tdSize, tdAct);
+          cachesTbody.append(tr);
+        }
+      }
+
+      function renderSanitizedConfig(config) {
+        cfgGroupsEl.replaceChildren();
+        const sourceFilter = cfgSourceFilter.value || "all";
+        const groups = (config && config.groups) ? config.groups : [];
+        let renderedGroups = 0;
+
+        for (const grp of groups) {
+          const filtered = (grp.items || []).filter(
+            (item) => sourceFilter === "all" || item.source === sourceFilter
+          );
+          if (filtered.length === 0) continue;
+          renderedGroups += 1;
+
+          const box = document.createElement("div");
+          box.className = "cfg-group";
+
+          const head = document.createElement("div");
+          head.className = "cfg-group-head";
+          const title = document.createElement("span");
+          title.className = "cfg-group-title";
+          title.textContent = grp.title || "Configuration";
+          const cnt = document.createElement("span");
+          cnt.className = "admin-sub";
+          cnt.textContent = `${filtered.length} ${filtered.length === 1 ? "setting" : "settings"}`;
+          head.append(title, cnt);
+
+          const tableWrap = document.createElement("div");
+          tableWrap.className = "admin-table-wrap";
+          const table = document.createElement("table");
+          table.className = "admin-table";
+          table.innerHTML = `
+            <thead>
+              <tr>
+                <th>Setting</th>
+                <th>Env Key</th>
+                <th>Active Value</th>
+                <th class="num">Source</th>
+              </tr>
+            </thead>
+          `;
+          const tbody = document.createElement("tbody");
+          for (const item of filtered) {
+            const tr = document.createElement("tr");
+
+            const tdLabel = document.createElement("td");
+            const strong = document.createElement("strong");
+            strong.textContent = item.label || item.key;
+            tdLabel.append(strong);
+
+            const tdKey = document.createElement("td");
+            tdKey.className = "mono admin-sub";
+            tdKey.textContent = item.key || "--";
+
+            const tdVal = document.createElement("td");
+            tdVal.className = "cfg-val";
+            tdVal.textContent = item.value ?? "--";
+
+            const tdSrc = document.createElement("td");
+            tdSrc.className = "num";
+            tdSrc.append(
+              item.source === "env"
+                ? makePill(".env", "dc")
+                : makePill("default", "")
+            );
+
+            tr.append(tdLabel, tdKey, tdVal, tdSrc);
+            tbody.append(tr);
+          }
+
+          table.append(tbody);
+          tableWrap.append(table);
+          box.append(head, tableWrap);
+          cfgGroupsEl.append(box);
+        }
+
+        if (renderedGroups === 0) {
+          const empty = document.createElement("div");
+          empty.className = "admin-empty";
+          empty.textContent = "No config entries match this source filter.";
+          cfgGroupsEl.append(empty);
+        }
+      }
+
+      function applyDiagnosticsData(data) {
+        lastDiagnosticsData = data;
+        if (typeof data.generated_ts === "number") {
+          serverOffsetSec = data.generated_ts - Math.floor(Date.now() / 1000);
+        }
+
+        const c = data.caches || {};
+        const cfg = data.config || {};
+
+        const present = Number(c.present_count || 0);
+        const totalSpecs = Number(c.total_specs || 0);
+        const fresh = Number(c.fresh_count || 0);
+        const expired = Number(c.expired_count || 0);
+        const missing = Number(c.missing_count || 0);
+        const totalFiles = Number(c.total_files || 0);
+
+        dkpiPresent.textContent = `${present}/${totalSpecs}`;
+        dkpiFiles.textContent = `${totalFiles} ${totalFiles === 1 ? "file" : "files"} on disk`;
+
+        dkpiFresh.textContent = String(fresh);
+        dkpiFresh.className = `admin-kpi-val ${fresh > 0 ? "ok" : "warn"}`;
+        dkpiExpired.textContent = `${expired} expired · ${missing} missing`;
+
+        dkpiSize.textContent = c.total_size_text || "0 B";
+
+        let envCount = 0;
+        let defCount = 0;
+        for (const grp of cfg.groups || []) {
+          for (const item of grp.items || []) {
+            if (item.source === "env") envCount += 1;
+            else defCount += 1;
+          }
+        }
+        dkpiCfgKeys.textContent = String(cfg.total_keys || (envCount + defCount));
+        dkpiCfgSub.textContent = `${envCount} from .env · ${defCount} defaults`;
+
+        tabPillDiagnostics.className = `pill ${present > 0 ? "dc" : ""}`.trim();
+        tabPillDiagnostics.textContent = `${present}/${totalSpecs}`;
+
+        btnFlushAll.disabled = totalFiles === 0;
+        btnFlushAll.textContent = totalFiles > 0 ? `Flush All (${totalFiles})` : "Flush All Caches";
+
+        renderCachesTable(c, data.generated_ts);
+        renderSanitizedConfig(cfg);
+      }
+
+      btnFlushAll.addEventListener("click", () => flushCacheKey("all", "All Caches", btnFlushAll));
+      cacheGroupFilter.addEventListener("change", () => {
+        if (lastDiagnosticsData) {
+          renderCachesTable(lastDiagnosticsData.caches, lastDiagnosticsData.generated_ts);
+          updateLiveTimers();
+        }
+      });
+      cfgSourceFilter.addEventListener("change", () => {
+        if (lastDiagnosticsData) {
+          renderSanitizedConfig(lastDiagnosticsData.config);
+        }
+      });
+
       /* ---------- Data Loaders ---------- */
 
       async function loadHealthData() {
@@ -1410,11 +1939,23 @@
         return data.generated_time;
       }
 
+      async function loadDiagnosticsData() {
+        const res = await fetch("/api/home/admin/diagnostics", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`Diagnostics HTTP ${res.status}`);
+        const data = await res.json();
+        applyDiagnosticsData(data);
+        return data.generated_time;
+      }
+
       async function loadAll() {
         btnRefresh.disabled = true;
-        const [healthRes, sessRes] = await Promise.allSettled([
+        const [healthRes, sessRes, diagRes] = await Promise.allSettled([
           loadHealthData(),
           loadSessionsData(),
+          loadDiagnosticsData(),
         ]);
 
         const errs = [];
@@ -1424,6 +1965,9 @@
 
         if (sessRes.status === "fulfilled") tsStr = sessRes.value || tsStr;
         else errs.push(sessRes.reason?.message || "sessions error");
+
+        if (diagRes.status === "fulfilled") tsStr = diagRes.value || tsStr;
+        else errs.push(diagRes.reason?.message || "diagnostics error");
 
         updateLiveTimers();
 
