@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Admin &amp; Session Audit — WeatherWall Home</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/home.css" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/home.css" />
 </head>
 <body>
-  <div class="wrap">
+  <main class="wrap">
     <header>
       <div class="header-top">
         <div class="title-group">
@@ -99,7 +99,7 @@
         </table>
       </div>
     </section>
-  </div>
+  </main>
 
   <script>
     (() => {
@@ -192,7 +192,6 @@
         for (const s of sessions) {
           const tr = document.createElement("tr");
 
-          // User cell
           const tdUser = document.createElement("td");
           const userWrap = document.createElement("div");
           userWrap.className = "admin-user-cell";
@@ -209,11 +208,9 @@
           if (s.is_current) userWrap.append(makePill("This Session", "ok"));
           tdUser.append(userWrap);
 
-          // Logged in time
           const tdLogin = document.createElement("td");
           tdLogin.textContent = s.login_time || "--";
 
-          // Live duration
           const tdDur = document.createElement("td");
           const durSpan = document.createElement("span");
           durSpan.className = "admin-live-dur";
@@ -221,7 +218,6 @@
           durSpan.textContent = s.duration_text || "--";
           tdDur.append(durSpan);
 
-          // Last activity
           const tdSeen = document.createElement("td");
           const idleSpan = document.createElement("span");
           idleSpan.className = "admin-live-idle";
@@ -229,12 +225,10 @@
           idleSpan.textContent = s.idle_sec < 15 ? "Active now" : `${s.idle_text} ago`;
           tdSeen.append(idleSpan);
 
-          // IP address
           const tdIp = document.createElement("td");
           tdIp.textContent = s.ip_address || "--";
           if (s.user_agent) tdIp.title = s.user_agent;
 
-          // Action
           const tdAct = document.createElement("td");
           tdAct.className = "num";
           if (s.is_current) {

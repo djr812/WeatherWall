@@ -5087,10 +5087,10 @@ def _serve_private_page(filename: str, user: str | None = None) -> Response:
             1,
         )
 
-    if "/static/home_greeting.js" not in page_html and "</body>" in page_html:
+    if "/home_greeting.js" not in page_html and "</body>" in page_html:
         page_html = page_html.replace(
             "</body>",
-            '  <script src="/static/home_greeting.js" defer></script>\n</body>',
+            '  <script src="/home_greeting.js" defer></script>\n</body>',
             1,
         )
 
@@ -5098,7 +5098,6 @@ def _serve_private_page(filename: str, user: str | None = None) -> Response:
         content=page_html,
         headers={"Cache-Control": "no-store, private"},
     )
-
 
 @app.get("/home/login", include_in_schema=False)
 def get_home_login_page(
