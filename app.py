@@ -2035,21 +2035,27 @@ def get_station_records(
                 LIMIT 1
             """, params)
 
+            baro_min_valid = 900.0 / 33.8638867 if units == 1 else 900.0
+            baro_max_valid = 1060.0 / 33.8638867 if units == 1 else 1060.0
+            baro_params = (baro_min_valid, baro_max_valid) + params
+
             low_baro = _safe_one(cur, f"""
                 SELECT min AS val, mintime AS ts
                 FROM archive_day_barometer
-                WHERE min IS NOT NULL AND min > 0 {date_clause}
+                WHERE min IS NOT NULL
+                  AND min >= %s AND min <= %s {date_clause}
                 ORDER BY min ASC, mintime DESC
                 LIMIT 1
-            """, params)
+            """, baro_params)
 
             high_baro = _safe_one(cur, f"""
                 SELECT max AS val, maxtime AS ts
                 FROM archive_day_barometer
-                WHERE max IS NOT NULL {date_clause}
+                WHERE max IS NOT NULL
+                  AND max >= %s AND max <= %s {date_clause}
                 ORDER BY max DESC, maxtime DESC
                 LIMIT 1
-            """, params)
+            """, baro_params)
 
             high_uv = _safe_one(cur, f"""
                 SELECT max AS val, maxtime AS ts
