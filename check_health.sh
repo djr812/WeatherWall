@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# WeatherWall stack health check: service, timers, HTTP, journald warnings, and MySQL freshness.
+# WeatherWall stack health check: service, timers, HTTP, journald warnings, MySQL freshness, and disk space.
 # Usage: ./check_health.sh ["24 hours ago"]
 
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 SINCE="${1:-24 hours ago}"
+DISK_WARN_PCT=80
+DISK_FAIL_PCT=90
+
 PYTHON_BIN="$SCRIPT_DIR/venv/bin/python3"
 if [[ ! -x "$PYTHON_BIN" ]]; then
   PYTHON_BIN="$(command -v python3)"
@@ -99,7 +102,7 @@ else
 fi
 echo
 
-# 4. MySQL Telemetry Freshness
+# 4. MySQL Telemetry Freshness (WeeWX + Energy + Solar)
 printf "%s4. MySQL Table Freshness%s\n" "$BOLD" "$RESET"
 cd "$SCRIPT_DIR"
 if ! "$PYTHON_BIN" - <<'PY'
@@ -111,9 +114,15 @@ from poll_hk1000 import connect_db
 
 # (table_name, max_acceptable_age_minutes)
 CHECKS = [
+    ("archive", 10.0),
     ("meter_archive", 3.0),
     ("solar_archive", 10.0),
 ]
+
+use_color = sys.stdout.isatty()
+GREEN = "\033[0;32m" if use_color else ""
+RED = "\033[0;31m" if use_color else ""
+RESET = "\033[0m" if use_color else ""
 
 now = time.time()
 stale = 0
@@ -121,18 +130,23 @@ conn = connect_db()
 cur = conn.cursor()
 try:
     for tbl, max_age in CHECKS:
-        cur.execute(f"SELECT MAX(dateTime), COUNT(*) FROM {tbl}")
-        ts, cnt = cur.fetchone()
+        try:
+            cur.execute(f"SELECT MAX(dateTime), COUNT(*) FROM {tbl}")
+            ts, cnt = cur.fetchone()
+        except Exception as exc:
+            print(f"  {RED}[FAIL]{RESET} {tbl:14s} | query error: {exc}")
+            stale += 1
+            continue
         if not ts:
-            print(f"  [FAIL] {tbl:14s} | no rows found")
+            print(f"  {RED}[FAIL]{RESET} {tbl:14s} | no rows found")
             stale += 1
             continue
         age_min = (now - ts) / 60.0
         dt = datetime.fromtimestamp(ts, BRISBANE_TZ).strftime("%Y-%m-%d %H:%M:%S")
         if age_min <= max_age:
-            print(f"  [OK]   {tbl:14s} | latest: {dt} ({age_min:4.1f} min ago) | rows: {cnt}")
+            print(f"  {GREEN}[OK]{RESET}   {tbl:14s} | latest: {dt} ({age_min:4.1f} min ago) | rows: {cnt:,}")
         else:
-            print(f"  [FAIL] {tbl:14s} | STALE: {dt} ({age_min:4.1f} min ago > {max_age:.0f}m) | rows: {cnt}")
+            print(f"  {RED}[FAIL]{RESET} {tbl:14s} | STALE: {dt} ({age_min:4.1f} min ago > {max_age:.0f}m) | rows: {cnt:,}")
             stale += 1
 finally:
     cur.close()
@@ -142,6 +156,28 @@ sys.exit(1 if stale else 0)
 PY
 then
   ISSUES=$((ISSUES + 1))
+fi
+echo
+
+# 5. Local Disk Space Usage
+printf "%s5. Local Disk Space Usage (warn >= %d%%, fail >= %d%%)%s\n" "$BOLD" "$DISK_WARN_PCT" "$DISK_FAIL_PCT" "$RESET"
+FOUND_FS=0
+while read -r fs size used avail pct mnt; do
+  pct_num="${pct%%%}"
+  [[ "$pct_num" =~ ^[0-9]+$ ]] || continue
+  FOUND_FS=$((FOUND_FS + 1))
+  msg="$mnt ($fs): ${pct} used ($used / $size, $avail free)"
+  if (( pct_num >= DISK_FAIL_PCT )); then
+    fail "$msg"
+  elif (( pct_num >= DISK_WARN_PCT )); then
+    warn "$msg"
+  else
+    ok "$msg"
+  fi
+done < <(df -Ph -l -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs 2>/dev/null | tail -n +2)
+
+if (( FOUND_FS == 0 )); then
+  warn "No local filesystems returned by df"
 fi
 echo
 
