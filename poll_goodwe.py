@@ -118,6 +118,18 @@ def main() -> int:
         ac_w = _num(data, "active_power", int)
     if ac_w is None:
         ac_w = _num(data, "pgrid", int)
+    ac_w_clean = max(0, ac_w) if ac_w is not None else None
+
+    bucket_local = datetime.fromtimestamp(bucket_epoch, tz=TIMEZONE)
+    e_day_kwh = _num(data, "e_day", float)
+    # Zero out stale previous-day e_day carryover before 04:30 local time while AC output is 0 W
+    if (
+        e_day_kwh is not None
+        and e_day_kwh > 0.0
+        and (ac_w_clean or 0) == 0
+        and (bucket_local.hour * 60 + bucket_local.minute) < 270
+    ):
+        e_day_kwh = 0.0
 
     row = {
         "dateTime": bucket_epoch,
@@ -128,11 +140,11 @@ def main() -> int:
         "vpv2_v": _num(data, "vpv2", float),
         "ipv2_a": _num(data, "ipv2", float),
         "ppv_w": _num(data, "ppv", int),
-        "ac_w": max(0, ac_w) if ac_w is not None else None,
+        "ac_w": ac_w_clean,
         "vgrid_v": _num(data, "vgrid", float),
         "igrid_a": _num(data, "igrid", float),
         "fgrid_hz": _num(data, "fgrid", float),
-        "e_day_kwh": _num(data, "e_day", float),
+        "e_day_kwh": e_day_kwh,
         "e_total_kwh": _num(data, "e_total", float),
         "temp_c": _num(data, "temperature", float),
         "temp_air_c": _num(data, "temperature_air", float),
