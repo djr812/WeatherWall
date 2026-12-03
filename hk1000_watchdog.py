@@ -39,6 +39,42 @@ def _fmt_duration(seconds: int) -> str:
     return f"{hrs}h {rem}m" if rem else f"{hrs}h"
 
 
+def _parse_hhmm(raw: str) -> int | None:
+    text = raw.strip()
+    if not text or ":" not in text:
+        return None
+    try:
+        hh_s, mm_s = text.split(":", 1)
+        hh, mm = int(hh_s), int(mm_s)
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            return hh * 60 + mm
+    except ValueError:
+        pass
+    return None
+
+
+def _in_schedule_window(ts: int, start_min: int | None, end_min: int | None) -> bool:
+    if start_min is None or end_min is None or start_min == end_min:
+        return False
+    dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
+    cur_min = dt.hour * 60 + dt.minute
+    if start_min < end_min:
+        return start_min <= cur_min < end_min
+    return cur_min >= start_min or cur_min < end_min
+
+
+def _effective_threshold(
+    ts: int,
+    base_w: float,
+    hws_offset_w: float,
+    hws_start: int | None,
+    hws_end: int | None,
+) -> tuple[float, bool]:
+    if hws_offset_w > 0 and _in_schedule_window(ts, hws_start, hws_end):
+        return base_w + hws_offset_w, True
+    return base_w, False
+
+
 def _default_state() -> dict:
     return {
         "is_stale": False,
@@ -176,11 +212,16 @@ def dispatch(title: str, body: str, severity: str = "alert", tag: str | None = N
 
 def _check_sustained_deficit(
     push_w: float,
+    clear_w: float,
     min_solar_w: float,
     min_minutes: int,
+    clear_minutes: int,
+    hws_offset_w: float,
+    hws_start: int | None,
+    hws_end: int | None,
 ) -> dict:
-    """Inspect recent meter_archive rows for a sustained daytime solar deficit."""
-    lookback_sec = max(900, (min_minutes + 5) * 60)
+    """Inspect recent meter_archive rows for sustained deficit and recovery."""
+    lookback_sec = max(900, (max(min_minutes, clear_minutes) + 5) * 60)
     since_ts = int(time.time()) - lookback_sec
 
     conn = connect_db()
@@ -208,12 +249,21 @@ def _check_sustained_deficit(
     latest_grid_w = latest_grid or 0
     solar_active = latest_gen_w >= min_solar_w
 
+    eff_push_w, hws_active = _effective_threshold(
+        latest_ts, push_w, hws_offset_w, hws_start, hws_end
+    )
+    eff_clear_w, _ = _effective_threshold(
+        latest_ts, clear_w, hws_offset_w, hws_start, hws_end
+    )
+
+    # 1) Measure consecutive sustained deficit streak (evaluated per-row against HWS schedule)
     streak: list[tuple[int, int, int]] = []
     prev_ts: int | None = None
     for ts, gen_w, grid_w in reversed(rows):
         g = gen_w or 0
         gr = grid_w or 0
-        if g >= min_solar_w and gr <= -push_w:
+        row_push_w, _ = _effective_threshold(ts, push_w, hws_offset_w, hws_start, hws_end)
+        if g >= min_solar_w and gr <= -row_push_w:
             if prev_ts is None or (prev_ts - ts) <= 180:
                 streak.append((ts, g, gr))
                 prev_ts = ts
@@ -236,12 +286,30 @@ def _check_sustained_deficit(
     min_samples = 2 if min_minutes >= 2 else 1
     sustained = len(streak) >= min_samples and streak_min >= min_minutes
 
-    # Require 2 consecutive non-deficit samples (or sunset) before clearing to prevent flapping
-    last_two = rows[-2:] if len(rows) >= 2 else rows
-    both_clear = all(
-        ((r[1] or 0) < min_solar_w or (r[2] or 0) > -push_w) for r in last_two
-    )
-    cleared_confirmed = (not solar_active) or both_clear
+    # 2) Measure consecutive recovery streak below clear_w (or low solar) to absorb A/C cycling
+    clear_streak: list[tuple[int, int, int]] = []
+    prev_ts = None
+    for ts, gen_w, grid_w in reversed(rows):
+        g = gen_w or 0
+        gr = grid_w or 0
+        row_clear_w, _ = _effective_threshold(ts, clear_w, hws_offset_w, hws_start, hws_end)
+        if g < min_solar_w or gr > -row_clear_w:
+            if prev_ts is None or (prev_ts - ts) <= 300:
+                clear_streak.append((ts, g, gr))
+                prev_ts = ts
+            else:
+                break
+        else:
+            break
+
+    if clear_streak:
+        clear_span_min = int(round((clear_streak[0][0] - clear_streak[-1][0]) / 60.0)) + 1
+        clear_streak_min = max(1, clear_span_min)
+    else:
+        clear_streak_min = 0
+
+    min_clear_samples = 2 if clear_minutes >= 2 else 1
+    cleared_confirmed = len(clear_streak) >= min_clear_samples and clear_streak_min >= clear_minutes
 
     return {
         "has_data": True,
@@ -254,7 +322,12 @@ def _check_sustained_deficit(
         "goodwe_kw": round(latest_gen_w / 1000.0, 2),
         "latest_grid_kw": round(latest_grid_w / 1000.0, 2),
         "solar_active": solar_active,
+        "clear_streak_min": clear_streak_min,
+        "clear_samples": len(clear_streak),
         "cleared_confirmed": cleared_confirmed,
+        "eff_push_w": eff_push_w,
+        "eff_clear_w": eff_clear_w,
+        "hws_window_active": hws_active,
     }
 
 
@@ -265,6 +338,11 @@ def main() -> int:
         "--test-deficit",
         action="store_true",
         help="Send a simulated daytime A/C solar-deficit alert without modifying state",
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Print current deficit/HWS threshold state without alerting or writing state",
     )
     args = parser.parse_args()
 
@@ -301,12 +379,49 @@ def main() -> int:
 
     now_ts = int(time.time())
     stale_remind_min = int(os.getenv("HK1000_ALERT_REMIND_MIN", "60"))
-    deficit_push_w = float(os.getenv("AGL_DEFICIT_PUSH_W", os.getenv("AGL_DEFICIT_ALERT_W", "300")))
+    deficit_push_w = float(os.getenv("AGL_DEFICIT_PUSH_W", os.getenv("AGL_DEFICIT_ALERT_W", "500")))
+    default_clear_w = min(deficit_push_w, max(100.0, deficit_push_w * 0.5))
+    deficit_clear_w = min(
+        deficit_push_w,
+        float(os.getenv("AGL_DEFICIT_CLEAR_W", str(int(default_clear_w)))),
+    )
     deficit_push_min = int(os.getenv("AGL_DEFICIT_PUSH_MIN", "5"))
+    deficit_clear_min = max(1, int(os.getenv("AGL_DEFICIT_CLEAR_MIN", "20")))
     deficit_min_solar_w = float(os.getenv("AGL_DEFICIT_MIN_SOLAR_W", "200"))
     deficit_remind_min = int(os.getenv("AGL_DEFICIT_REMIND_MIN", "30"))
+    hws_offset_w = max(0.0, float(os.getenv("AGL_DEFICIT_HWS_OFFSET_W", "3600")))
+    hws_start_str = os.getenv("AGL_DEFICIT_HWS_START", "09:30").strip()
+    hws_end_str = os.getenv("AGL_DEFICIT_HWS_END", "12:00").strip()
+    hws_start = _parse_hhmm(hws_start_str)
+    hws_end = _parse_hhmm(hws_end_str)
 
     state = _load_state()
+
+    if args.status:
+        check = _check_sustained_deficit(
+            deficit_push_w,
+            deficit_clear_w,
+            deficit_min_solar_w,
+            deficit_push_min,
+            deficit_clear_min,
+            hws_offset_w,
+            hws_start,
+            hws_end,
+        )
+        print(f"Time:            {_now_str()}")
+        print(f"Base Trigger:    {int(deficit_push_w)} W for {deficit_push_min}m")
+        print(f"Base Clear:      {int(deficit_clear_w)} W for {deficit_clear_min}m")
+        print(f"HWS Schedule:    {hws_start_str}-{hws_end_str} (+{int(hws_offset_w)} W)")
+        print(f"Saved Active:    {bool(state['deficit'].get('active'))}")
+        if check.get("has_data"):
+            print(f"HWS Active Now:  {check['hws_window_active']} (eff trigger={int(check['eff_push_w'])} W, clear={int(check['eff_clear_w'])} W)")
+            print(f"Grid / GoodWe:   {check['latest_grid_kw']:+.2f} kW / {check['goodwe_kw']:.2f} kW (solar_active={check['solar_active']})")
+            print(f"Deficit Streak:  {check['streak_min']}/{deficit_push_min}m (sustained={check['sustained']})")
+            print(f"Recovery Streak: {check['clear_streak_min']}/{deficit_clear_min}m (cleared={check['cleared_confirmed']})")
+        else:
+            print("No recent meter_archive rows found.")
+        return 0
+
     state_dirty = False
 
     # 1) Check HK1000 telemetry health (stale / frozen stream)
@@ -383,10 +498,28 @@ def main() -> int:
 
     # 2) Check sustained daytime A/C / heavy-load solar deficit
     d_state = state["deficit"]
-    check = _check_sustained_deficit(deficit_push_w, deficit_min_solar_w, deficit_push_min)
+    check = _check_sustained_deficit(
+        deficit_push_w,
+        deficit_clear_w,
+        deficit_min_solar_w,
+        deficit_push_min,
+        deficit_clear_min,
+        hws_offset_w,
+        hws_start,
+        hws_end,
+    )
     deficit_log = "deficit=ok"
 
     if check.get("has_data"):
+        eff_push_w = check["eff_push_w"]
+        eff_clear_w = check["eff_clear_w"]
+        hws_note = (
+            f" (includes +{int(hws_offset_w)} W HWS window {hws_start_str}-{hws_end_str})"
+            if check["hws_window_active"]
+            else ""
+        )
+        hws_log_tag = f" [HWS +{int(hws_offset_w)}W]" if check["hws_window_active"] else ""
+
         if check["sustained"]:
             cur_kw = check["current_import_kw"]
             avg_kw = check["avg_import_kw"]
@@ -396,7 +529,7 @@ def main() -> int:
             if not d_state.get("active"):
                 title = f"ALERT: Daytime Solar Exceeded (-{cur_kw:.2f} kW)"
                 body = (
-                    f"Grid import stayed over {int(deficit_push_w)} W for {check['streak_min']}m while solar is active.\n"
+                    f"Grid import stayed over {int(eff_push_w)} W{hws_note} for {check['streak_min']}m while solar is active.\n"
                     f"Now Importing: -{cur_kw:.2f} kW (Avg -{avg_kw:.2f} kW · Peak -{peak_kw:.2f} kW)\n"
                     f"GoodWe PV: {check['goodwe_kw']:.2f} kW\n"
                     f"Live Cost Rate: ${cost_hr:.2f}/hr (T11 @ {usage_rate_c:.2f} c/kWh)\n"
@@ -409,7 +542,7 @@ def main() -> int:
                 d_state["last_alert_ts"] = now_ts
                 d_state["peak_import_kw"] = round(peak_kw, 2)
                 state_dirty = True
-                deficit_log = f"DEFICIT ALERT (-{cur_kw:.2f} kW for {check['streak_min']}m, sent via {sent or ['none']})"
+                deficit_log = f"DEFICIT ALERT (-{cur_kw:.2f} kW for {check['streak_min']}m, sent via {sent or ['none']}){hws_log_tag}"
             else:
                 if round(peak_kw, 2) > float(d_state.get("peak_import_kw") or 0.0):
                     d_state["peak_import_kw"] = round(peak_kw, 2)
@@ -420,7 +553,7 @@ def main() -> int:
                     dur = _fmt_duration(now_ts - int(d_state.get("first_alert_ts") or now_ts))
                     title = f"REMINDER: Solar Still Exceeded (-{cur_kw:.2f} kW · {dur})"
                     body = (
-                        f"Daytime grid import still exceeds {int(deficit_push_w)} W ({dur} since first alert).\n"
+                        f"Daytime grid import still exceeds {int(eff_push_w)} W{hws_note} ({dur} since first alert).\n"
                         f"Now Importing: -{cur_kw:.2f} kW (Peak -{peak_kw:.2f} kW · GoodWe {check['goodwe_kw']:.2f} kW)\n"
                         f"Live Cost Rate: ${cost_hr:.2f}/hr (T11 @ {usage_rate_c:.2f} c/kWh)\n"
                         f"Checked: {_now_str()}\n"
@@ -429,22 +562,31 @@ def main() -> int:
                     sent = dispatch(title, body, severity="alert", tag="zap,warning")
                     d_state["last_alert_ts"] = now_ts
                     state_dirty = True
-                    deficit_log = f"DEFICIT REMINDER (-{cur_kw:.2f} kW after {dur}, sent via {sent or ['none']})"
+                    deficit_log = f"DEFICIT REMINDER (-{cur_kw:.2f} kW after {dur}, sent via {sent or ['none']}){hws_log_tag}"
                 else:
-                    deficit_log = f"deficit=active (-{cur_kw:.2f} kW, cooldown)"
+                    deficit_log = f"deficit=active (-{cur_kw:.2f} kW, cooldown){hws_log_tag}"
         elif d_state.get("active") and check["cleared_confirmed"]:
             dur = _fmt_duration(now_ts - int(d_state.get("first_alert_ts") or now_ts))
             peak_kw = float(d_state.get("peak_import_kw") or 0.0)
             grid_kw = check["latest_grid_kw"]
             if check["solar_active"] and grid_kw >= 0:
                 title = f"CLEARED: Back to Solar Surplus (+{grid_kw:.2f} kW)"
-                status_line = f"Net grid returned to +{grid_kw:.2f} kW export (GoodWe {check['goodwe_kw']:.2f} kW)."
+                status_line = (
+                    f"Net grid returned to +{grid_kw:.2f} kW export and stayed clear "
+                    f"for {deficit_clear_min}m (GoodWe {check['goodwe_kw']:.2f} kW)."
+                )
             elif check["solar_active"]:
                 title = f"CLEARED: Solar Deficit Ended ({grid_kw:+.2f} kW)"
-                status_line = f"Grid import dropped below {int(deficit_push_w)} W (now {grid_kw:+.2f} kW)."
+                status_line = (
+                    f"Grid import stayed below {int(eff_clear_w)} W{hws_note} "
+                    f"for {deficit_clear_min}m (now {grid_kw:+.2f} kW)."
+                )
             else:
                 title = "CLEARED: Daytime Deficit Window Ended"
-                status_line = f"Solar output dropped below {int(deficit_min_solar_w)} W (evening transition; grid {grid_kw:+.2f} kW)."
+                status_line = (
+                    f"Solar output stayed below {int(deficit_min_solar_w)} W for "
+                    f"{deficit_clear_min}m (evening transition; grid {grid_kw:+.2f} kW)."
+                )
 
             body = (
                 f"{status_line}\n"
@@ -458,9 +600,22 @@ def main() -> int:
             d_state["last_alert_ts"] = None
             d_state["peak_import_kw"] = 0.0
             state_dirty = True
-            deficit_log = f"DEFICIT CLEARED after {dur} (sent via {sent or ['none']})"
+            deficit_log = f"DEFICIT CLEARED after {dur} ({deficit_clear_min}m recovery, sent via {sent or ['none']}){hws_log_tag}"
+        elif d_state.get("active"):
+            if check["clear_streak_min"] > 0:
+                deficit_log = (
+                    f"deficit=recovering ({check['clear_streak_min']}/{deficit_clear_min}m clear, "
+                    f"now {check['latest_grid_kw']:+.2f} kW){hws_log_tag}"
+                )
+            else:
+                deficit_log = f"deficit=active (holding at {check['latest_grid_kw']:+.2f} kW){hws_log_tag}"
         elif check["streak_min"] > 0:
-            deficit_log = f"deficit=watching ({check['streak_min']}/{deficit_push_min}m at -{check['current_import_kw']:.2f} kW)"
+            deficit_log = (
+                f"deficit=watching ({check['streak_min']}/{deficit_push_min}m at "
+                f"-{check['current_import_kw']:.2f} kW){hws_log_tag}"
+            )
+        elif check["hws_window_active"]:
+            deficit_log = f"deficit=ok{hws_log_tag}"
 
     if state_dirty:
         _save_state(state)
