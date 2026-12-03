@@ -5106,14 +5106,36 @@ def get_home_login_page(
     reason: str = "",
 ):
     safe_next = _sanitize_next_url(next)
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
     raw_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
     if raw_token:
-        client_ip = home_auth.extract_client_ip(
-            request.headers,
-            request.client.host if request.client else None,
-        )
         if home_auth.validate_session(raw_token, ip_address=client_ip, touch=False):
             return RedirectResponse(url=safe_next, status_code=status.HTTP_303_SEE_OTHER)
+
+    user_lock = home_auth.check_rate_limit(client_ip, scope="user")
+    admin_lock = home_auth.check_rate_limit(client_ip, scope="admin")
+    if user_lock and admin_lock:
+        retry_sec = min(user_lock["retry_after_sec"], admin_lock["retry_after_sec"])
+        resp = _render_login_page(
+            next_url=safe_next,
+            error_msg=f"Too many failed login attempts. Try again in {home_auth.format_duration(retry_sec)}.",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+        resp.headers["Retry-After"] = str(retry_sec)
+        return resp
+
+    if user_lock:
+        return _render_login_page(
+            next_url=safe_next,
+            error_msg=(
+                f"Standard logins from this IP are temporarily locked for {user_lock['retry_after_text']}. "
+                "Administrators can still sign in below."
+            ),
+            status_code=status.HTTP_200_OK,
+        )
 
     info_msg = None
     if reason == "logged_out":
@@ -5132,19 +5154,78 @@ async def post_home_login(request: Request):
     password = form.get("password", [""])[0] or ""
     safe_next = _sanitize_next_url(form.get("next", ["/home"])[0])
 
-    matched_user = _verify_home_credentials(username, password)
-    if not matched_user:
-        return _render_login_page(
-            next_url=safe_next,
-            error_msg="Invalid username or password.",
-            last_username=username,
-            status_code=status.HTTP_401_UNAUTHORIZED,
-        )
-
     client_ip = home_auth.extract_client_ip(
         request.headers,
         request.client.host if request.client else None,
     )
+    scope = home_auth.rate_limit_scope(username)
+
+    lockout = home_auth.check_rate_limit(client_ip, scope=scope)
+    if lockout:
+        home_auth.record_locked_attempt(
+            username=username,
+            ip_address=client_ip,
+            retry_after_sec=lockout["retry_after_sec"],
+        )
+        if scope == "user":
+            err_msg = (
+                f"Standard logins from this IP are locked. Try again in {lockout['retry_after_text']} "
+                "(administrators can still sign in)."
+            )
+        else:
+            err_msg = f"Too many failed admin login attempts. Try again in {lockout['retry_after_text']}."
+        resp = _render_login_page(
+            next_url=safe_next,
+            error_msg=err_msg,
+            last_username=username,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+        resp.headers["Retry-After"] = str(lockout["retry_after_sec"])
+        return resp
+
+    matched_user = _verify_home_credentials(username, password)
+    if not matched_user:
+        fail_info = home_auth.record_failed_login(
+            username=username,
+            ip_address=client_ip,
+            user_agent=request.headers.get("user-agent", ""),
+        )
+        if fail_info.get("exempt"):
+            return _render_login_page(
+                next_url=safe_next,
+                error_msg="Invalid username or password.",
+                last_username=username,
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
+        if fail_info["locked"]:
+            if scope == "user":
+                err_msg = (
+                    f"Too many failed login attempts. Standard logins from this IP are locked for "
+                    f"{home_auth.HOME_LOGIN_LOCKOUT_MIN} minutes (administrators can still sign in)."
+                )
+            else:
+                err_msg = (
+                    f"Too many failed admin login attempts. Admin logins from this IP are locked for "
+                    f"{home_auth.HOME_LOGIN_LOCKOUT_MIN} minutes."
+                )
+            resp = _render_login_page(
+                next_url=safe_next,
+                error_msg=err_msg,
+                last_username=username,
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+            resp.headers["Retry-After"] = str(fail_info["retry_after_sec"])
+            return resp
+
+        rem = fail_info["remaining"]
+        attempt_word = "attempt" if rem == 1 else "attempts"
+        return _render_login_page(
+            next_url=safe_next,
+            error_msg=f"Invalid username or password ({rem} {attempt_word} remaining).",
+            last_username=username,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+
     existing_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
     if existing_token:
         home_auth.logout_session(existing_token, ip_address=client_ip)
@@ -5166,7 +5247,6 @@ async def post_home_login(request: Request):
         path="/",
     )
     return resp
-
 
 @app.post("/home/logout", include_in_schema=False)
 def post_home_logout(request: Request):
@@ -5246,6 +5326,32 @@ def post_home_admin_revoke_session(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     return JSONResponse(
         content={"ok": True, "revoked": revoked},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+@app.post("/api/home/admin/unlock-ip", include_in_schema=False)
+async def post_home_admin_unlock_ip(
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    ip_address = str((payload or {}).get("ip_address") or "").strip()
+    if not ip_address:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ip_address is required",
+        )
+    cleared = home_auth.unlock_ip(ip_address, acted_by=admin_user)
+    if not cleared:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="IP is not currently locked",
+        )
+    return JSONResponse(
+        content={"ok": True, "ip_address": ip_address},
         headers={"Cache-Control": "no-store, private"},
     )
 

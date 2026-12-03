@@ -8,6 +8,32 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/home.css" />
+  <style>
+    .admin-kpis {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .admin-kpi-val.warn { color: var(--warn); }
+    .admin-kpi-val.crit { color: var(--crit); }
+    .btn-unlock {
+      appearance: none;
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      padding: 0.28rem 0.65rem;
+      border-radius: 8px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-unlock:hover { background: rgba(16, 185, 129, 0.26); }
+    .btn-unlock:disabled { opacity: 0.55; cursor: wait; }
+    @media (max-width: 860px) {
+      .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 680px) {
+      .admin-kpis { grid-template-columns: 1fr; }
+    }
+  </style>
 </head>
 <body>
   <main class="wrap">
@@ -34,20 +60,25 @@
       </nav>
     </header>
 
-    <section class="admin-kpis" aria-label="Session summary">
+    <section class="admin-kpis" aria-label="Session and security summary">
       <div class="admin-kpi">
         <span class="admin-kpi-lbl">Currently Logged In</span>
         <span class="admin-kpi-val accent" id="kpi-active">--</span>
         <span class="admin-kpi-sub" id="kpi-active-sub">Active sessions</span>
       </div>
       <div class="admin-kpi">
-        <span class="admin-kpi-lbl">Recent Events Shown</span>
-        <span class="admin-kpi-val" id="kpi-events">--</span>
-        <span class="admin-kpi-sub">Last 20 logins &amp; logouts</span>
+        <span class="admin-kpi-lbl">Failed Logins (24h)</span>
+        <span class="admin-kpi-val ok" id="kpi-failed">--</span>
+        <span class="admin-kpi-sub" id="kpi-rate-rule">Rate limit: --</span>
+      </div>
+      <div class="admin-kpi">
+        <span class="admin-kpi-lbl">Locked IPs</span>
+        <span class="admin-kpi-val ok" id="kpi-locked">--</span>
+        <span class="admin-kpi-sub" id="kpi-lockout-sub">Temporary lockouts</span>
       </div>
       <div class="admin-kpi">
         <span class="admin-kpi-lbl">Idle Timeout</span>
-        <span class="admin-kpi-val ok" id="kpi-idle">--</span>
+        <span class="admin-kpi-val" id="kpi-idle">--</span>
         <span class="admin-kpi-sub" id="kpi-max-age">Max session age: --</span>
       </div>
     </section>
@@ -76,10 +107,34 @@
       </div>
     </section>
 
+    <section class="card" id="lockouts-card" aria-labelledby="lockouts-heading">
+      <div class="card-header">
+        <span class="card-title" id="lockouts-heading">Active IP Lockouts</span>
+        <span class="admin-meta-line" id="lockouts-meta">Per-IP brute-force protection</span>
+      </div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>Client IP</th>
+              <th>Failed Tries</th>
+              <th>Last Attempted User</th>
+              <th>Last Failure (AEST)</th>
+              <th>Unlocks In</th>
+              <th class="num">Action</th>
+            </tr>
+          </thead>
+          <tbody id="lockouts-tbody">
+            <tr><td colspan="6" class="admin-empty">Checking rate-limit state...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="card" aria-labelledby="recent-events-heading">
       <div class="card-header">
-        <span class="card-title" id="recent-events-heading">Last 20 Logins &amp; Logouts</span>
-        <span class="admin-meta-line" id="events-meta">Newest first (Brisbane AEST)</span>
+        <span class="card-title" id="recent-events-heading">Last 20 Auth Events</span>
+        <span class="admin-meta-line" id="events-meta">Logins, logouts, failures &amp; lockouts (AEST)</span>
       </div>
       <div class="admin-table-wrap">
         <table class="admin-table">
@@ -108,10 +163,14 @@
       const pillEl = document.getElementById("freshness-pill");
       const kpiActive = document.getElementById("kpi-active");
       const kpiActiveSub = document.getElementById("kpi-active-sub");
-      const kpiEvents = document.getElementById("kpi-events");
+      const kpiFailed = document.getElementById("kpi-failed");
+      const kpiRateRule = document.getElementById("kpi-rate-rule");
+      const kpiLocked = document.getElementById("kpi-locked");
+      const kpiLockoutSub = document.getElementById("kpi-lockout-sub");
       const kpiIdle = document.getElementById("kpi-idle");
       const kpiMaxAge = document.getElementById("kpi-max-age");
       const activeTbody = document.getElementById("active-tbody");
+      const lockoutsTbody = document.getElementById("lockouts-tbody");
       const eventsTbody = document.getElementById("events-tbody");
 
       let serverOffsetSec = 0;
@@ -153,6 +212,13 @@
             el.textContent = idle < 15 ? "Active now" : `${formatDuration(idle)} ago`;
           }
         });
+        document.querySelectorAll(".admin-live-unlock").forEach((el) => {
+          const untilTs = Number.parseInt(el.dataset.lockedUntilTs || "", 10);
+          if (!Number.isNaN(untilTs)) {
+            const left = untilTs - nowSec;
+            el.textContent = left > 0 ? formatDuration(left) : "Expiring...";
+          }
+        });
       }
 
       async function revokeSession(sessionId, username, btn) {
@@ -173,6 +239,29 @@
           btn.disabled = false;
           btn.textContent = "Revoke";
           window.alert(`Could not revoke session: ${err.message}`);
+        }
+      }
+
+      async function unlockIp(ipAddress, btn) {
+        if (!window.confirm(`Clear rate-limit lockout for ${ipAddress}?`)) return;
+        btn.disabled = true;
+        btn.textContent = "Unlocking...";
+        try {
+          const res = await fetch("/api/home/admin/unlock-ip", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ip_address: ipAddress }),
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          await loadAdminData();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Unlock";
+          window.alert(`Could not unlock IP: ${err.message}`);
         }
       }
 
@@ -250,6 +339,57 @@
         }
       }
 
+      function renderLockedIps(lockedIps) {
+        lockoutsTbody.replaceChildren();
+        if (!lockedIps || lockedIps.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "admin-empty";
+          td.textContent = "No IPs are currently locked out.";
+          tr.append(td);
+          lockoutsTbody.append(tr);
+          return;
+        }
+
+        for (const item of lockedIps) {
+          const tr = document.createElement("tr");
+
+          const tdIp = document.createElement("td");
+          const ipStrong = document.createElement("strong");
+          ipStrong.textContent = item.ip_address || "--";
+          tdIp.append(ipStrong);
+
+          const tdTries = document.createElement("td");
+          tdTries.append(makePill(`${item.fail_count} failed`, "crit"));
+
+          const tdUser = document.createElement("td");
+          tdUser.textContent = item.last_username || "--";
+
+          const tdLast = document.createElement("td");
+          tdLast.textContent = item.last_fail_time || "--";
+
+          const tdLeft = document.createElement("td");
+          const leftSpan = document.createElement("span");
+          leftSpan.className = "admin-live-unlock";
+          leftSpan.dataset.lockedUntilTs = String(item.locked_until_ts || "");
+          leftSpan.textContent = item.retry_after_text || "--";
+          tdLeft.append(leftSpan);
+
+          const tdAct = document.createElement("td");
+          tdAct.className = "num";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-unlock";
+          btn.textContent = "Unlock";
+          btn.addEventListener("click", () => unlockIp(item.ip_address, btn));
+          tdAct.append(btn);
+
+          tr.append(tdIp, tdTries, tdUser, tdLast, tdLeft, tdAct);
+          lockoutsTbody.append(tr);
+        }
+      }
+
       function renderEvents(events) {
         eventsTbody.replaceChildren();
         if (!events || events.length === 0) {
@@ -257,7 +397,7 @@
           const td = document.createElement("td");
           td.colSpan = 6;
           td.className = "admin-empty";
-          td.textContent = "No login/logout events recorded yet.";
+          td.textContent = "No auth events recorded yet.";
           tr.append(td);
           eventsTbody.append(tr);
           return;
@@ -288,6 +428,12 @@
             tdType.append(makePill("Logout", "dc"));
           } else if (typeKey === "timeout") {
             tdType.append(makePill("Timeout", "warn"));
+          } else if (typeKey === "failed_login") {
+            tdType.append(makePill("Failed", "crit"));
+          } else if (typeKey === "lockout") {
+            tdType.append(makePill("Locked", "crit"));
+          } else if (typeKey === "unlock") {
+            tdType.append(makePill("Unlocked", "ok"));
           } else {
             tdType.append(makePill(ev.event_type || "--", ""));
           }
@@ -322,19 +468,34 @@
             serverOffsetSec = data.generated_ts - Math.floor(Date.now() / 1000);
           }
 
+          const cfg = data.config || {};
           const activeCount = data.active_count || 0;
           const uniqueUsers = new Set((data.active_sessions || []).map((s) => s.username)).size;
           kpiActive.textContent = String(activeCount);
           kpiActiveSub.textContent = `${uniqueUsers} unique ${uniqueUsers === 1 ? "user" : "users"}`;
 
-          kpiEvents.textContent = String((data.recent_events || []).length);
-          const cfg = data.config || {};
+          const failed24h = data.failed_24h || 0;
+          kpiFailed.textContent = String(failed24h);
+          kpiFailed.className = `admin-kpi-val ${failed24h >= (cfg.login_max_attempts || 5) ? "crit" : failed24h > 0 ? "warn" : "ok"}`;
+          kpiRateRule.textContent =
+            cfg.login_max_attempts && cfg.login_window_min
+              ? `Lock after ${cfg.login_max_attempts} fails / ${cfg.login_window_min}m`
+              : "Per-IP rate limiting";
+
+          const lockedCount = data.locked_count || 0;
+          kpiLocked.textContent = String(lockedCount);
+          kpiLocked.className = `admin-kpi-val ${lockedCount > 0 ? "crit" : "ok"}`;
+          kpiLockoutSub.textContent = cfg.login_lockout_min
+            ? `${cfg.login_lockout_min}m temporary lockout`
+            : "Temporary lockouts";
+
           kpiIdle.textContent = cfg.idle_timeout_min ? `${cfg.idle_timeout_min}m` : "--";
           kpiMaxAge.textContent = cfg.max_session_hours
             ? `Max session age: ${cfg.max_session_hours}h`
             : "Max session age: --";
 
           renderActiveSessions(data.active_sessions);
+          renderLockedIps(data.locked_ips);
           renderEvents(data.recent_events);
           updateLiveTimers();
 

@@ -1,8 +1,10 @@
-"""SQLite-backed cookie session store and login/logout audit log for /home."""
+"""SQLite-backed cookie session store, per-IP scoped rate limiting, and audit log for /home."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
+import ipaddress
 import os
 import secrets
 import sqlite3
@@ -25,7 +27,32 @@ HOME_SESSION_IDLE_MIN = max(5, int(os.getenv("HOME_SESSION_IDLE_MIN", "30")))
 HOME_SESSION_MAX_HOURS = max(1, int(os.getenv("HOME_SESSION_MAX_HOURS", "168")))
 HOME_AUDIT_RETENTION = max(20, int(os.getenv("HOME_AUDIT_RETENTION", "200")))
 
+HOME_LOGIN_MAX_ATTEMPTS = max(1, int(os.getenv("HOME_LOGIN_MAX_ATTEMPTS", "5")))
+HOME_LOGIN_WINDOW_MIN = max(1, int(os.getenv("HOME_LOGIN_WINDOW_MIN", "15")))
+HOME_LOGIN_LOCKOUT_MIN = max(1, int(os.getenv("HOME_LOGIN_LOCKOUT_MIN", "10")))
+HOME_ADMIN_EXEMPT_CIDRS = os.getenv(
+    "HOME_ADMIN_EXEMPT_CIDRS",
+    "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+)
+
 _TOUCH_INTERVAL_SEC = 15
+_LOCKOUT_LOG_COOLDOWN_SEC = 60
+
+
+def _parse_cidrs(raw: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for part in (raw or "").split(","):
+        item = part.strip()
+        if not item:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+_ADMIN_EXEMPT_NETWORKS = _parse_cidrs(HOME_ADMIN_EXEMPT_CIDRS)
 
 
 def _connect() -> sqlite3.Connection:
@@ -65,11 +92,61 @@ def init_db() -> None:
             )
             """
         )
+
+        rl_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(ip_rate_limits)").fetchall()
+        }
+        if rl_cols and "scope" not in rl_cols:
+            conn.execute("ALTER TABLE ip_rate_limits RENAME TO ip_rate_limits_old")
+            conn.execute(
+                """
+                CREATE TABLE ip_rate_limits (
+                    ip_address    TEXT NOT NULL,
+                    scope         TEXT NOT NULL DEFAULT 'user',
+                    fail_count    INTEGER NOT NULL DEFAULT 0,
+                    first_fail_ts INTEGER NOT NULL DEFAULT 0,
+                    last_fail_ts  INTEGER NOT NULL DEFAULT 0,
+                    locked_until  INTEGER NOT NULL DEFAULT 0,
+                    last_username TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (ip_address, scope)
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO ip_rate_limits (
+                    ip_address, scope, fail_count, first_fail_ts, last_fail_ts, locked_until, last_username
+                )
+                SELECT ip_address, 'user', fail_count, first_fail_ts, last_fail_ts, locked_until, last_username
+                FROM ip_rate_limits_old
+                """
+            )
+            conn.execute("DROP TABLE ip_rate_limits_old")
+        else:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ip_rate_limits (
+                    ip_address    TEXT NOT NULL,
+                    scope         TEXT NOT NULL DEFAULT 'user',
+                    fail_count    INTEGER NOT NULL DEFAULT 0,
+                    first_fail_ts INTEGER NOT NULL DEFAULT 0,
+                    last_fail_ts  INTEGER NOT NULL DEFAULT 0,
+                    locked_until  INTEGER NOT NULL DEFAULT 0,
+                    last_username TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (ip_address, scope)
+                )
+                """
+            )
+
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen_ts)"
         )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_auth_events_ts ON auth_events(event_ts DESC, id DESC)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ip_rate_limits_locked ON ip_rate_limits(locked_until)"
         )
 
 
@@ -77,10 +154,25 @@ def _hash_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+def _normalize_ip(ip_address: str | None) -> str:
+    return (ip_address or "unknown").strip()[:64] or "unknown"
+
+
+def _normalize_scope(scope: str | None) -> str:
+    return "admin" if (scope or "").strip().lower() == "admin" else "user"
+
+
+def _normalize_attempted_user(username: str | None) -> str:
+    clean = (username or "").strip()[:64]
+    return clean if clean else "(blank)"
+
+
 def format_display_name(username: str) -> str:
     clean = (username or "").strip()
     if not clean:
         return ""
+    if clean.startswith("(") and clean.endswith(")"):
+        return clean
     if clean.islower() or clean.isupper():
         parts = clean.replace("_", " ").replace(".", " ").replace("-", " ").split()
         return " ".join(part.capitalize() for part in parts)
@@ -125,13 +217,26 @@ def extract_client_ip(headers: Mapping[str, str], client_host: str | None = None
     real_ip = (lowered.get("x-real-ip") or "").strip()
     if real_ip:
         return real_ip
-    return (client_host or "unknown").strip() or "unknown"
+    return _normalize_ip(client_host)
 
 
 def is_admin_user(username: str | None) -> bool:
     if not username:
         return False
     return secrets.compare_digest(username.strip().lower(), HOME_ADMIN_USER.lower())
+
+
+def rate_limit_scope(username: str | None) -> str:
+    return "admin" if is_admin_user(username) else "user"
+
+
+def is_admin_exempt_ip(ip_address: str | None) -> bool:
+    clean = _normalize_ip(ip_address)
+    try:
+        addr = ipaddress.ip_address(clean)
+    except ValueError:
+        return False
+    return any(addr in net for net in _ADMIN_EXEMPT_NETWORKS)
 
 
 def _trim_audit_log(conn: sqlite3.Connection) -> None:
@@ -145,6 +250,18 @@ def _trim_audit_log(conn: sqlite3.Connection) -> None:
         )
         """,
         (HOME_AUDIT_RETENTION,),
+    )
+
+
+def _prune_stale_rate_limits_in_conn(conn: sqlite3.Connection, now_ts: int) -> None:
+    window_cutoff = now_ts - (HOME_LOGIN_WINDOW_MIN * 60)
+    conn.execute(
+        """
+        DELETE FROM ip_rate_limits
+        WHERE (locked_until > 0 AND locked_until <= ?)
+           OR (locked_until = 0 AND first_fail_ts < ?)
+        """,
+        (now_ts, window_cutoff),
     )
 
 
@@ -194,7 +311,239 @@ def prune_expired_sessions() -> int:
     init_db()
     now_ts = int(time.time())
     with _connect() as conn:
+        _prune_stale_rate_limits_in_conn(conn, now_ts)
         return _prune_expired_in_conn(conn, now_ts)
+
+
+def check_rate_limit(ip_address: str, scope: str = "user") -> dict | None:
+    """Return lockout details if (ip_address, scope) is currently locked out, else None."""
+    init_db()
+    now_ts = int(time.time())
+    clean_ip = _normalize_ip(ip_address)
+    clean_scope = _normalize_scope(scope)
+
+    if clean_scope == "admin" and is_admin_exempt_ip(clean_ip):
+        return None
+
+    with _connect() as conn:
+        _prune_stale_rate_limits_in_conn(conn, now_ts)
+        row = conn.execute(
+            """
+            SELECT ip_address, scope, fail_count, first_fail_ts, last_fail_ts, locked_until, last_username
+            FROM ip_rate_limits
+            WHERE ip_address = ? AND scope = ?
+            """,
+            (clean_ip, clean_scope),
+        ).fetchone()
+        if not row or row["locked_until"] <= now_ts:
+            return None
+
+        retry_after = max(1, row["locked_until"] - now_ts)
+        return {
+            "locked": True,
+            "scope": row["scope"],
+            "ip_address": row["ip_address"],
+            "fail_count": row["fail_count"],
+            "last_username": row["last_username"],
+            "locked_until_ts": row["locked_until"],
+            "locked_until_time": format_brisbane_ts(row["locked_until"]),
+            "retry_after_sec": retry_after,
+            "retry_after_text": format_duration(retry_after),
+        }
+
+
+def record_failed_login(
+    username: str,
+    ip_address: str = "unknown",
+    user_agent: str = "",
+) -> dict:
+    """Record a failed login attempt under its scope ('user' or 'admin') and lock at threshold."""
+    init_db()
+    now_ts = int(time.time())
+    clean_ip = _normalize_ip(ip_address)
+    clean_user = _normalize_attempted_user(username)
+    scope = rate_limit_scope(username)
+    window_sec = HOME_LOGIN_WINDOW_MIN * 60
+    lockout_sec = HOME_LOGIN_LOCKOUT_MIN * 60
+
+    if scope == "admin" and is_admin_exempt_ip(clean_ip):
+        with _connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+                VALUES (?, ?, 'failed_login', NULL, ?, ?)
+                """,
+                (now_ts, clean_user, clean_ip, "Invalid credentials (admin LAN exempt)"),
+            )
+            _trim_audit_log(conn)
+        return {
+            "locked": False,
+            "exempt": True,
+            "scope": scope,
+            "fail_count": 0,
+            "max_attempts": HOME_LOGIN_MAX_ATTEMPTS,
+            "remaining": HOME_LOGIN_MAX_ATTEMPTS,
+            "locked_until_ts": 0,
+            "locked_until_time": None,
+            "retry_after_sec": 0,
+            "retry_after_text": None,
+        }
+
+    with _connect() as conn:
+        _prune_stale_rate_limits_in_conn(conn, now_ts)
+        row = conn.execute(
+            """
+            SELECT fail_count, first_fail_ts, locked_until
+            FROM ip_rate_limits
+            WHERE ip_address = ? AND scope = ?
+            """,
+            (clean_ip, scope),
+        ).fetchone()
+
+        if not row or (now_ts - row["first_fail_ts"] >= window_sec):
+            fail_count = 1
+            first_fail_ts = now_ts
+        else:
+            fail_count = int(row["fail_count"]) + 1
+            first_fail_ts = int(row["first_fail_ts"])
+
+        locked_until = 0
+        if fail_count >= HOME_LOGIN_MAX_ATTEMPTS:
+            locked_until = now_ts + lockout_sec
+
+        conn.execute(
+            """
+            INSERT INTO ip_rate_limits (
+                ip_address, scope, fail_count, first_fail_ts, last_fail_ts, locked_until, last_username
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(ip_address, scope) DO UPDATE SET
+                fail_count    = excluded.fail_count,
+                first_fail_ts = excluded.first_fail_ts,
+                last_fail_ts  = excluded.last_fail_ts,
+                locked_until  = excluded.locked_until,
+                last_username = excluded.last_username
+            """,
+            (clean_ip, scope, fail_count, first_fail_ts, now_ts, locked_until, clean_user),
+        )
+
+        scope_tag = "admin " if scope == "admin" else ""
+        if locked_until > 0:
+            detail = (
+                f"Invalid credentials ({fail_count}/{HOME_LOGIN_MAX_ATTEMPTS}) "
+                f"— {scope_tag}IP locked for {HOME_LOGIN_LOCKOUT_MIN}m"
+            )
+        else:
+            detail = f"Invalid credentials ({fail_count}/{HOME_LOGIN_MAX_ATTEMPTS})"
+
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'failed_login', NULL, ?, ?)
+            """,
+            (now_ts, clean_user, clean_ip, detail),
+        )
+        _trim_audit_log(conn)
+
+    remaining = max(0, HOME_LOGIN_MAX_ATTEMPTS - fail_count)
+    retry_after = max(0, locked_until - now_ts) if locked_until > 0 else 0
+    return {
+        "locked": locked_until > 0,
+        "exempt": False,
+        "scope": scope,
+        "fail_count": fail_count,
+        "max_attempts": HOME_LOGIN_MAX_ATTEMPTS,
+        "remaining": remaining,
+        "locked_until_ts": locked_until,
+        "locked_until_time": format_brisbane_ts(locked_until) if locked_until else None,
+        "retry_after_sec": retry_after,
+        "retry_after_text": format_duration(retry_after) if retry_after else None,
+    }
+
+
+def record_locked_attempt(
+    username: str,
+    ip_address: str = "unknown",
+    retry_after_sec: int | None = None,
+) -> bool:
+    """Log a blocked attempt while locked out, throttled to once per 60s per IP."""
+    init_db()
+    now_ts = int(time.time())
+    clean_ip = _normalize_ip(ip_address)
+    clean_user = _normalize_attempted_user(username)
+
+    with _connect() as conn:
+        last_row = conn.execute(
+            """
+            SELECT MAX(event_ts) AS last_ts
+            FROM auth_events
+            WHERE ip_address = ? AND event_type = 'lockout'
+            """,
+            (clean_ip,),
+        ).fetchone()
+        last_ts = int(last_row["last_ts"]) if last_row and last_row["last_ts"] else 0
+        if now_ts - last_ts < _LOCKOUT_LOG_COOLDOWN_SEC:
+            return False
+
+        rem_txt = f" ({format_duration(retry_after_sec)} left)" if retry_after_sec else ""
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'lockout', NULL, ?, ?)
+            """,
+            (now_ts, clean_user, clean_ip, f"Blocked by IP rate limit{rem_txt}"),
+        )
+        _trim_audit_log(conn)
+    return True
+
+
+def unlock_ip(ip_address: str, acted_by: str = "admin") -> bool:
+    """Manually clear all rate-limit / lockout entries for ip_address."""
+    init_db()
+    now_ts = int(time.time())
+    clean_ip = _normalize_ip(ip_address)
+
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT ip_address FROM ip_rate_limits WHERE ip_address = ?",
+            (clean_ip,),
+        ).fetchall()
+        if not rows:
+            return False
+
+        conn.execute("DELETE FROM ip_rate_limits WHERE ip_address = ?", (clean_ip,))
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'unlock', NULL, ?, ?)
+            """,
+            (now_ts, acted_by, clean_ip, f"Lockout cleared by {acted_by}"),
+        )
+        _trim_audit_log(conn)
+    return True
+
+
+def unlock_all(acted_by: str = "cli") -> int:
+    """Clear all active rate-limit / lockout entries."""
+    init_db()
+    now_ts = int(time.time())
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT ip_address FROM ip_rate_limits"
+        ).fetchall()
+        if not rows:
+            return 0
+        conn.execute("DELETE FROM ip_rate_limits")
+        for row in rows:
+            conn.execute(
+                """
+                INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+                VALUES (?, ?, 'unlock', NULL, ?, ?)
+                """,
+                (now_ts, acted_by, row["ip_address"], f"Lockout cleared by {acted_by}"),
+            )
+        _trim_audit_log(conn)
+    return len(rows)
 
 
 def create_session(
@@ -208,10 +557,17 @@ def create_session(
     token_hash = _hash_token(raw_token)
     session_id = secrets.token_hex(6)
     clean_ua = (user_agent or "").strip()[:240]
-    clean_ip = (ip_address or "unknown").strip()[:64]
+    clean_ip = _normalize_ip(ip_address)
+    scope = rate_limit_scope(username)
 
     with _connect() as conn:
         _prune_expired_in_conn(conn, now_ts)
+        _prune_stale_rate_limits_in_conn(conn, now_ts)
+        # Clear only this login's own scope so admin can still inspect & unlock a locked 'user' IP
+        conn.execute(
+            "DELETE FROM ip_rate_limits WHERE ip_address = ? AND scope = ?",
+            (clean_ip, scope),
+        )
         conn.execute(
             """
             INSERT INTO sessions (token_hash, session_id, username, login_ts, last_seen_ts, ip_address, user_agent)
@@ -258,7 +614,7 @@ def validate_session(
         last_seen_ts = row["last_seen_ts"]
         current_ip = row["ip_address"]
         if touch and (now_ts - last_seen_ts >= _TOUCH_INTERVAL_SEC):
-            new_ip = (ip_address or current_ip or "unknown").strip()[:64]
+            new_ip = _normalize_ip(ip_address or current_ip)
             conn.execute(
                 """
                 UPDATE sessions
@@ -303,7 +659,7 @@ def logout_session(raw_token: str | None, ip_address: str = "unknown") -> dict |
             return None
 
         duration = max(0, now_ts - row["login_ts"])
-        clean_ip = (ip_address or row["ip_address"] or "unknown").strip()[:64]
+        clean_ip = _normalize_ip(ip_address or row["ip_address"])
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
         conn.execute(
             """
@@ -369,6 +725,7 @@ def get_admin_snapshot(
 
     with _connect() as conn:
         _prune_expired_in_conn(conn, now_ts)
+        _prune_stale_rate_limits_in_conn(conn, now_ts)
         session_rows = conn.execute(
             """
             SELECT token_hash, session_id, username, login_ts, last_seen_ts, ip_address, user_agent
@@ -385,6 +742,23 @@ def get_admin_snapshot(
             """,
             (max(1, min(100, int(event_limit))),),
         ).fetchall()
+        locked_rows = conn.execute(
+            """
+            SELECT ip_address, scope, fail_count, first_fail_ts, last_fail_ts, locked_until, last_username
+            FROM ip_rate_limits
+            WHERE locked_until > ?
+            ORDER BY locked_until DESC
+            """,
+            (now_ts,),
+        ).fetchall()
+        failed_24h_row = conn.execute(
+            """
+            SELECT COUNT(*) AS cnt
+            FROM auth_events
+            WHERE event_type = 'failed_login' AND event_ts >= ?
+            """,
+            (now_ts - 86400,),
+        ).fetchone()
 
     active_sessions = []
     for row in session_rows:
@@ -427,16 +801,75 @@ def get_admin_snapshot(
             }
         )
 
+    locked_ips = []
+    for row in locked_rows:
+        retry_after = max(1, row["locked_until"] - now_ts)
+        locked_ips.append(
+            {
+                "ip_address": row["ip_address"],
+                "scope": row["scope"],
+                "fail_count": row["fail_count"],
+                "last_username": row["last_username"],
+                "last_fail_ts": row["last_fail_ts"],
+                "last_fail_time": format_brisbane_ts(row["last_fail_ts"]),
+                "locked_until_ts": row["locked_until"],
+                "locked_until_time": format_brisbane_ts(row["locked_until"]),
+                "retry_after_sec": retry_after,
+                "retry_after_text": format_duration(retry_after),
+            }
+        )
+
     return {
         "generated_ts": now_ts,
         "generated_time": format_brisbane_ts(now_ts),
         "active_count": len(active_sessions),
         "active_sessions": active_sessions,
+        "locked_count": len(locked_ips),
+        "locked_ips": locked_ips,
+        "failed_24h": int(failed_24h_row["cnt"]) if failed_24h_row else 0,
         "recent_events": recent_events,
         "config": {
             "admin_user": HOME_ADMIN_USER,
             "idle_timeout_min": HOME_SESSION_IDLE_MIN,
             "max_session_hours": HOME_SESSION_MAX_HOURS,
             "event_limit": event_limit,
+            "login_max_attempts": HOME_LOGIN_MAX_ATTEMPTS,
+            "login_window_min": HOME_LOGIN_WINDOW_MIN,
+            "login_lockout_min": HOME_LOGIN_LOCKOUT_MIN,
         },
     }
+
+
+def _main() -> None:
+    parser = argparse.ArgumentParser(description="WeatherWall /home auth & lockout CLI")
+    parser.add_argument("--status", action="store_true", help="Show active sessions and locked IPs")
+    parser.add_argument("--unlock", metavar="IP", help="Unlock a specific IP address")
+    parser.add_argument("--unlock-all", action="store_true", help="Unlock all locked IP addresses")
+    args = parser.parse_args()
+
+    if args.unlock:
+        if unlock_ip(args.unlock, acted_by="cli"):
+            print(f"Unlocked {args.unlock}")
+        else:
+            print(f"No lockout entry found for {args.unlock}")
+        return
+
+    if args.unlock_all:
+        count = unlock_all(acted_by="cli")
+        print(f"Cleared {count} IP lockout(s)")
+        return
+
+    snap = get_admin_snapshot(event_limit=10)
+    print(f"Active sessions: {snap['active_count']}")
+    for s in snap["active_sessions"]:
+        print(f"  - {s['username']} ({s['ip_address']}) since {s['login_time']} [{s['duration_text']}]")
+    print(f"Locked IPs: {snap['locked_count']}")
+    for item in snap["locked_ips"]:
+        print(
+            f"  - {item['ip_address']} [{item['scope']}] "
+            f"{item['fail_count']} fails (last: {item['last_username']}, {item['retry_after_text']} left)"
+        )
+
+
+if __name__ == "__main__":
+    _main()
