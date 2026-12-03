@@ -2,6 +2,23 @@
   const TZ = "Australia/Brisbane";
   const LOCATION = "Ferny Grove, Brisbane";
 
+  // Redirect cleanly to /home/login if any background /api/home poll returns 401
+  if (typeof window.fetch === "function" && !window.__homeAuthFetchWrapped) {
+    window.__homeAuthFetchWrapped = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const res = await origFetch(...args);
+      if (res.status === 401) {
+        const reqUrl = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+        if (reqUrl.includes("/api/home")) {
+          const nextPath = `${window.location.pathname}${window.location.search}`;
+          window.location.replace(`/home/login?next=${encodeURIComponent(nextPath)}&reason=expired`);
+        }
+      }
+      return res;
+    };
+  }
+
   const hour24Fmt = new Intl.DateTimeFormat("en-AU", {
     timeZone: TZ,
     hour: "2-digit",

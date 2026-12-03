@@ -5,3 +5,4 @@ __pycache__/
 .DS_Store
 .hk1000_watchdog_state.json
 *.bak.*
+home_auth.db*

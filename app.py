@@ -1,29 +1,33 @@
 import asyncio
 import calendar
+import html
 import json
+import math
 import os
+import secrets
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 from typing import Literal
+from urllib.parse import parse_qs, quote
+from zoneinfo import ZoneInfo
 
 import httpx
 import pymysql
-import math
-import secrets
-import xml.etree.ElementTree as ET
-from email.utils import parsedate_to_datetime
-from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, Depends, Response, status
-import html
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from astral import LocationInfo, moon
 from astral.sun import sun
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
+
+import home_auth
+
+home_auth.init_db()
 
 DB_HOST = os.getenv("DB_HOST", "127.0.0.1")
 DB_PORT = int(os.getenv("DB_PORT", "3306"))
@@ -323,9 +327,19 @@ COMPASS_16 = [
 CONDITION_CACHE_FILE = Path("/tmp/weatherwall_condition.json")
 CONDITION_CACHE_TTL = 600
 
-home_security = HTTPBasic()
-
 app = FastAPI(title="Weather Wall API")
+
+
+class _HomeLoginRequired(Exception):
+    def __init__(self, next_url: str = "/home"):
+        self.next_url = next_url
+
+
+@app.exception_handler(_HomeLoginRequired)
+async def _home_login_required_handler(_request: Request, exc: _HomeLoginRequired):
+    next_q = quote(exc.next_url, safe="/?=&")
+    return RedirectResponse(url=f"/home/login?next={next_q}", status_code=status.HTTP_303_SEE_OTHER)
+
 
 def _condition_code_to_emoji(code: int | None, is_day: bool) -> str:
     if code == 1000:
@@ -526,7 +540,23 @@ def _get_home_users() -> dict[str, str]:
     return users
 
 
-def require_home_auth(credentials: HTTPBasicCredentials = Depends(home_security)) -> str:
+def _sanitize_next_url(next_url: str | None) -> str:
+    raw = (next_url or "").strip()
+    if not raw or not raw.startswith("/home") or raw.startswith("//"):
+        return "/home"
+    if raw.startswith("/home/login") or raw.startswith("/home/logout"):
+        return "/home"
+    return raw
+
+
+def _is_https_request(request: Request) -> bool:
+    xfp = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if xfp:
+        return xfp == "https"
+    return request.url.scheme == "https"
+
+
+def _verify_home_credentials(username: str, password: str) -> str | None:
     users = _get_home_users()
     if not users:
         raise HTTPException(
@@ -534,23 +564,57 @@ def require_home_auth(credentials: HTTPBasicCredentials = Depends(home_security)
             detail="No /home logins configured in .env (set HOME_STATUS_PASS or HOME_STATUS_USERS)",
         )
 
-    given_user = credentials.username.encode("utf-8")
-    given_pass = credentials.password.encode("utf-8")
+    given_user = (username or "").strip().encode("utf-8")
+    given_pass = (password or "").encode("utf-8")
+    matched_user: str | None = None
 
-    authenticated = False
     for expected_user, expected_pass in users.items():
         user_ok = secrets.compare_digest(given_user, expected_user.encode("utf-8"))
         pass_ok = secrets.compare_digest(given_pass, expected_pass.encode("utf-8"))
         if user_ok and pass_ok:
-            authenticated = True
+            matched_user = expected_user
 
-    if not authenticated:
+    return matched_user
+
+
+def require_home_auth(request: Request) -> str:
+    users = _get_home_users()
+    if not users:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials",
-            headers={"WWW-Authenticate": 'Basic realm="Weather Wall Home Status"'},
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No /home logins configured in .env (set HOME_STATUS_PASS or HOME_STATUS_USERS)",
         )
-    return credentials.username
+
+    raw_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    session = home_auth.validate_session(raw_token, ip_address=client_ip, touch=True)
+
+    if session is None:
+        if request.url.path.startswith("/api/"):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required",
+            )
+        next_target = request.url.path
+        if request.url.query:
+            next_target = f"{next_target}?{request.url.query}"
+        raise _HomeLoginRequired(_sanitize_next_url(next_target))
+
+    request.state.home_session = session
+    request.state.home_raw_token = raw_token
+    return session["username"]
+
+
+def require_home_admin(user: str = Depends(require_home_auth)) -> str:
+    if not home_auth.is_admin_user(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+        )
+    return user
 
 
 def _calc_dewpoint_c(temp_c: float | None, rh: float | None) -> float | None:
@@ -4936,20 +5000,8 @@ def get_favicon():
 
 PRIVATE_DIR = Path(__file__).resolve().parent / "private"
 
-def _format_home_display_name(username: str) -> str:
-    clean = (username or "").strip()
-    if not clean:
-        return ""
-    if clean.islower() or clean.isupper():
-        parts = clean.replace("_", " ").replace(".", " ").replace("-", " ").split()
-        return " ".join(part.capitalize() for part in parts)
-    return clean
-
-
 def _build_home_greeting_html(username: str) -> str:
-    from datetime import datetime, timedelta, timezone
-
-    brisbane_now = datetime.now(timezone(timedelta(hours=10)))
+    brisbane_now = datetime.now(home_auth.BRISBANE_TZ)
     hour24 = brisbane_now.hour
     if hour24 < 12:
         prefix = "Good Morning"
@@ -4962,7 +5014,7 @@ def _build_home_greeting_html(username: str) -> str:
     period = "AM" if hour24 < 12 else "PM"
     time_str = f"{hour12}:{brisbane_now.minute:02d} {period}"
 
-    display_name = _format_home_display_name(username)
+    display_name = home_auth.format_display_name(username)
     safe_user = html.escape(display_name, quote=True)
     name_part = f", <strong>{safe_user}</strong>" if safe_user else ""
 
@@ -4972,6 +5024,34 @@ def _build_home_greeting_html(username: str) -> str:
         f'        <span id="home-greeting-text">{prefix}{name_part}. '
         f'It is currently <strong>{time_str}</strong> in Ferny Grove, Brisbane.</span>\n'
         '      </div>'
+    )
+
+
+def _render_login_page(
+    next_url: str = "/home",
+    error_msg: str | None = None,
+    info_msg: str | None = None,
+    last_username: str = "",
+    status_code: int = 200,
+) -> HTMLResponse:
+    page_path = PRIVATE_DIR / "home_login.html"
+    if not page_path.is_file():
+        raise HTTPException(status_code=404, detail="Private page home_login.html not found")
+
+    banner_html = ""
+    if error_msg:
+        banner_html = f'<div class="login-alert is-err" role="alert">{html.escape(error_msg)}</div>'
+    elif info_msg:
+        banner_html = f'<div class="login-alert is-info" role="status">{html.escape(info_msg)}</div>'
+
+    page_html = page_path.read_text(encoding="utf-8")
+    page_html = page_html.replace("{{LOGIN_BANNER}}", banner_html)
+    page_html = page_html.replace("{{NEXT_URL}}", html.escape(_sanitize_next_url(next_url), quote=True))
+    page_html = page_html.replace("{{LAST_USERNAME}}", html.escape((last_username or "").strip(), quote=True))
+    return HTMLResponse(
+        content=page_html,
+        status_code=status_code,
+        headers={"Cache-Control": "no-store, private"},
     )
 
 
@@ -4990,16 +5070,124 @@ def _serve_private_page(filename: str, user: str | None = None) -> Response:
     greeting_html = _build_home_greeting_html(user)
     if "<header>" in page_html and 'id="home-greeting"' not in page_html:
         page_html = page_html.replace("<header>", f"<header>\n      {greeting_html}", 1)
+
+    logout_anchor = '<a class="btn" href="/">Public Dashboard</a>'
+    if logout_anchor in page_html and 'action="/home/logout"' not in page_html:
+        logout_html = (
+            f"{logout_anchor}\n"
+            '          <form class="logout-form" method="post" action="/home/logout">'
+            '<button class="btn btn-logout" type="submit">Logout</button></form>'
+        )
+        page_html = page_html.replace(logout_anchor, logout_html, 1)
+
+    if home_auth.is_admin_user(user) and 'href="/home/admin"' not in page_html and "</nav>" in page_html:
+        page_html = page_html.replace(
+            "</nav>",
+            '        <a class="nav-link" href="/home/admin">Admin</a>\n      </nav>',
+            1,
+        )
+
     if "/static/home_greeting.js" not in page_html and "</body>" in page_html:
         page_html = page_html.replace(
             "</body>",
             '  <script src="/static/home_greeting.js" defer></script>\n</body>',
             1,
         )
+
     return HTMLResponse(
         content=page_html,
         headers={"Cache-Control": "no-store, private"},
     )
+
+
+@app.get("/home/login", include_in_schema=False)
+def get_home_login_page(
+    request: Request,
+    next: str = "/home",
+    reason: str = "",
+):
+    safe_next = _sanitize_next_url(next)
+    raw_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
+    if raw_token:
+        client_ip = home_auth.extract_client_ip(
+            request.headers,
+            request.client.host if request.client else None,
+        )
+        if home_auth.validate_session(raw_token, ip_address=client_ip, touch=False):
+            return RedirectResponse(url=safe_next, status_code=status.HTTP_303_SEE_OTHER)
+
+    info_msg = None
+    if reason == "logged_out":
+        info_msg = "You have been signed out."
+    elif reason == "expired":
+        info_msg = "Your session expired. Please sign in again."
+
+    return _render_login_page(next_url=safe_next, info_msg=info_msg)
+
+
+@app.post("/home/login", include_in_schema=False)
+async def post_home_login(request: Request):
+    raw_body = (await request.body()).decode("utf-8", errors="ignore")
+    form = parse_qs(raw_body, keep_blank_values=True)
+    username = (form.get("username", [""])[0] or "").strip()
+    password = form.get("password", [""])[0] or ""
+    safe_next = _sanitize_next_url(form.get("next", ["/home"])[0])
+
+    matched_user = _verify_home_credentials(username, password)
+    if not matched_user:
+        return _render_login_page(
+            next_url=safe_next,
+            error_msg="Invalid username or password.",
+            last_username=username,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    existing_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
+    if existing_token:
+        home_auth.logout_session(existing_token, ip_address=client_ip)
+
+    raw_token, _sid = home_auth.create_session(
+        username=matched_user,
+        ip_address=client_ip,
+        user_agent=request.headers.get("user-agent", ""),
+    )
+
+    resp = RedirectResponse(url=safe_next, status_code=status.HTTP_303_SEE_OTHER)
+    resp.set_cookie(
+        key=home_auth.HOME_SESSION_COOKIE_NAME,
+        value=raw_token,
+        max_age=home_auth.HOME_SESSION_MAX_HOURS * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        path="/",
+    )
+    return resp
+
+
+@app.post("/home/logout", include_in_schema=False)
+def post_home_logout(request: Request):
+    raw_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    if raw_token:
+        home_auth.logout_session(raw_token, ip_address=client_ip)
+
+    resp = RedirectResponse(
+        url="/home/login?reason=logged_out",
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+    resp.delete_cookie(
+        key=home_auth.HOME_SESSION_COOKIE_NAME,
+        path="/",
+    )
+    return resp
 
 
 @app.get("/home", include_in_schema=False)
@@ -5021,6 +5209,46 @@ def get_home_energy_page(user: str = Depends(require_home_auth)):
 def get_home_solar_page(user: str = Depends(require_home_auth)):
     return _serve_private_page("home_solar.html", user=user)
 
+
+@app.get("/home/admin", include_in_schema=False)
+def get_home_admin_page(user: str = Depends(require_home_admin)):
+    return _serve_private_page("home_admin.html", user=user)
+
+
+@app.get("/api/home/admin", include_in_schema=False)
+def get_home_admin_data(
+    request: Request,
+    _admin: str = Depends(require_home_admin),
+):
+    raw_token = getattr(request.state, "home_raw_token", None) or request.cookies.get(
+        home_auth.HOME_SESSION_COOKIE_NAME
+    )
+    snapshot = home_auth.get_admin_snapshot(current_raw_token=raw_token, event_limit=20)
+    return JSONResponse(
+        content=snapshot,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/home/admin/sessions/{session_id}/revoke", include_in_schema=False)
+def post_home_admin_revoke_session(
+    session_id: str,
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    current_session = getattr(request.state, "home_session", None) or {}
+    if current_session.get("session_id") == session_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Use Logout to end your current session",
+        )
+    revoked = home_auth.revoke_session_by_id(session_id, acted_by=admin_user)
+    if not revoked:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    return JSONResponse(
+        content={"ok": True, "revoked": revoked},
+        headers={"Cache-Control": "no-store, private"},
+    )
 
 @app.get("/api/home", include_in_schema=False)
 def get_home_status_data(

@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Admin &amp; Session Audit — WeatherWall Home</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/static/home.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="header-top">
+        <div class="title-group">
+          <h1>Admin &amp; Session Audit</h1>
+          <div class="meta">
+            <span id="updated-at">Loading session telemetry...</span>
+            <span class="pill" id="freshness-pill">--</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" id="btn-refresh" type="button">Refresh</button>
+          <a class="btn" href="/">Public Dashboard</a>
+        </div>
+      </div>
+      <nav class="home-nav" aria-label="Home sections">
+        <a class="nav-link" href="/home">Overview</a>
+        <a class="nav-link" href="/home/climate">Climate &amp; Sensors</a>
+        <a class="nav-link" href="/home/energy">Energy &amp; Grid</a>
+        <a class="nav-link" href="/home/solar">Solar &amp; Forecast</a>
+        <a class="nav-link active" href="/home/admin">Admin</a>
+      </nav>
+    </header>
+
+    <section class="admin-kpis" aria-label="Session summary">
+      <div class="admin-kpi">
+        <span class="admin-kpi-lbl">Currently Logged In</span>
+        <span class="admin-kpi-val accent" id="kpi-active">--</span>
+        <span class="admin-kpi-sub" id="kpi-active-sub">Active sessions</span>
+      </div>
+      <div class="admin-kpi">
+        <span class="admin-kpi-lbl">Recent Events Shown</span>
+        <span class="admin-kpi-val" id="kpi-events">--</span>
+        <span class="admin-kpi-sub">Last 20 logins &amp; logouts</span>
+      </div>
+      <div class="admin-kpi">
+        <span class="admin-kpi-lbl">Idle Timeout</span>
+        <span class="admin-kpi-val ok" id="kpi-idle">--</span>
+        <span class="admin-kpi-sub" id="kpi-max-age">Max session age: --</span>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="active-sessions-heading">
+      <div class="card-header">
+        <span class="card-title" id="active-sessions-heading">Currently Logged In</span>
+        <span class="admin-meta-line" id="active-meta">Auto-refreshes every 30s</span>
+      </div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Logged In (AEST)</th>
+              <th>Session Length</th>
+              <th>Last Activity</th>
+              <th>Client IP</th>
+              <th class="num">Action</th>
+            </tr>
+          </thead>
+          <tbody id="active-tbody">
+            <tr><td colspan="6" class="admin-empty">Loading active sessions...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="recent-events-heading">
+      <div class="card-header">
+        <span class="card-title" id="recent-events-heading">Last 20 Logins &amp; Logouts</span>
+        <span class="admin-meta-line" id="events-meta">Newest first (Brisbane AEST)</span>
+      </div>
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>Timestamp (AEST)</th>
+              <th>User</th>
+              <th>Event</th>
+              <th>Duration</th>
+              <th>Client IP</th>
+              <th>Detail</th>
+            </tr>
+          </thead>
+          <tbody id="events-tbody">
+            <tr><td colspan="6" class="admin-empty">Loading audit history...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const btnRefresh = document.getElementById("btn-refresh");
+      const updatedAtEl = document.getElementById("updated-at");
+      const pillEl = document.getElementById("freshness-pill");
+      const kpiActive = document.getElementById("kpi-active");
+      const kpiActiveSub = document.getElementById("kpi-active-sub");
+      const kpiEvents = document.getElementById("kpi-events");
+      const kpiIdle = document.getElementById("kpi-idle");
+      const kpiMaxAge = document.getElementById("kpi-max-age");
+      const activeTbody = document.getElementById("active-tbody");
+      const eventsTbody = document.getElementById("events-tbody");
+
+      let serverOffsetSec = 0;
+
+      function formatDuration(seconds) {
+        if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return "--";
+        let rem = Math.max(0, Math.floor(seconds));
+        const days = Math.floor(rem / 86400);
+        rem %= 86400;
+        const hours = Math.floor(rem / 3600);
+        rem %= 3600;
+        const minutes = Math.floor(rem / 60);
+        const secs = rem % 60;
+        if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+        if (hours > 0) return `${hours}h ${minutes}m`;
+        if (minutes > 0) return `${minutes}m ${secs}s`;
+        return `${secs}s`;
+      }
+
+      function makePill(text, cls) {
+        const span = document.createElement("span");
+        span.className = `pill ${cls || ""}`.trim();
+        span.textContent = text;
+        return span;
+      }
+
+      function updateLiveTimers() {
+        const nowSec = Math.floor(Date.now() / 1000) + serverOffsetSec;
+        document.querySelectorAll(".admin-live-dur").forEach((el) => {
+          const loginTs = Number.parseInt(el.dataset.loginTs || "", 10);
+          if (!Number.isNaN(loginTs)) {
+            el.textContent = formatDuration(nowSec - loginTs);
+          }
+        });
+        document.querySelectorAll(".admin-live-idle").forEach((el) => {
+          const seenTs = Number.parseInt(el.dataset.lastSeenTs || "", 10);
+          if (!Number.isNaN(seenTs)) {
+            const idle = Math.max(0, nowSec - seenTs);
+            el.textContent = idle < 15 ? "Active now" : `${formatDuration(idle)} ago`;
+          }
+        });
+      }
+
+      async function revokeSession(sessionId, username, btn) {
+        if (!window.confirm(`Force sign out "${username}" (session ${sessionId})?`)) return;
+        btn.disabled = true;
+        btn.textContent = "Revoking...";
+        try {
+          const res = await fetch(`/api/home/admin/sessions/${encodeURIComponent(sessionId)}/revoke`, {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          await loadAdminData();
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = "Revoke";
+          window.alert(`Could not revoke session: ${err.message}`);
+        }
+      }
+
+      function renderActiveSessions(sessions) {
+        activeTbody.replaceChildren();
+        if (!sessions || sessions.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "admin-empty";
+          td.textContent = "No active sessions.";
+          tr.append(td);
+          activeTbody.append(tr);
+          return;
+        }
+
+        for (const s of sessions) {
+          const tr = document.createElement("tr");
+
+          // User cell
+          const tdUser = document.createElement("td");
+          const userWrap = document.createElement("div");
+          userWrap.className = "admin-user-cell";
+          const nameEl = document.createElement("strong");
+          nameEl.textContent = s.display_name || s.username;
+          userWrap.append(nameEl);
+          if (s.username && s.username !== s.display_name) {
+            const rawEl = document.createElement("span");
+            rawEl.className = "admin-sub";
+            rawEl.textContent = `(${s.username})`;
+            userWrap.append(rawEl);
+          }
+          if (s.is_admin) userWrap.append(makePill("Admin", "dc"));
+          if (s.is_current) userWrap.append(makePill("This Session", "ok"));
+          tdUser.append(userWrap);
+
+          // Logged in time
+          const tdLogin = document.createElement("td");
+          tdLogin.textContent = s.login_time || "--";
+
+          // Live duration
+          const tdDur = document.createElement("td");
+          const durSpan = document.createElement("span");
+          durSpan.className = "admin-live-dur";
+          durSpan.dataset.loginTs = String(s.login_ts || "");
+          durSpan.textContent = s.duration_text || "--";
+          tdDur.append(durSpan);
+
+          // Last activity
+          const tdSeen = document.createElement("td");
+          const idleSpan = document.createElement("span");
+          idleSpan.className = "admin-live-idle";
+          idleSpan.dataset.lastSeenTs = String(s.last_seen_ts || "");
+          idleSpan.textContent = s.idle_sec < 15 ? "Active now" : `${s.idle_text} ago`;
+          tdSeen.append(idleSpan);
+
+          // IP address
+          const tdIp = document.createElement("td");
+          tdIp.textContent = s.ip_address || "--";
+          if (s.user_agent) tdIp.title = s.user_agent;
+
+          // Action
+          const tdAct = document.createElement("td");
+          tdAct.className = "num";
+          if (s.is_current) {
+            const currentNote = document.createElement("span");
+            currentNote.className = "admin-sub";
+            currentNote.textContent = "Current";
+            tdAct.append(currentNote);
+          } else {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-revoke";
+            btn.textContent = "Revoke";
+            btn.addEventListener("click", () => revokeSession(s.session_id, s.username, btn));
+            tdAct.append(btn);
+          }
+
+          tr.append(tdUser, tdLogin, tdDur, tdSeen, tdIp, tdAct);
+          activeTbody.append(tr);
+        }
+      }
+
+      function renderEvents(events) {
+        eventsTbody.replaceChildren();
+        if (!events || events.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "admin-empty";
+          td.textContent = "No login/logout events recorded yet.";
+          tr.append(td);
+          eventsTbody.append(tr);
+          return;
+        }
+
+        for (const ev of events) {
+          const tr = document.createElement("tr");
+
+          const tdTime = document.createElement("td");
+          tdTime.textContent = ev.event_time || "--";
+
+          const tdUser = document.createElement("td");
+          const strong = document.createElement("strong");
+          strong.textContent = ev.display_name || ev.username;
+          tdUser.append(strong);
+          if (ev.username && ev.username !== ev.display_name) {
+            const raw = document.createElement("span");
+            raw.className = "admin-sub";
+            raw.textContent = ` (${ev.username})`;
+            tdUser.append(raw);
+          }
+
+          const tdType = document.createElement("td");
+          const typeKey = (ev.event_type || "").toLowerCase();
+          if (typeKey === "login") {
+            tdType.append(makePill("Login", "ok"));
+          } else if (typeKey === "logout") {
+            tdType.append(makePill("Logout", "dc"));
+          } else if (typeKey === "timeout") {
+            tdType.append(makePill("Timeout", "warn"));
+          } else {
+            tdType.append(makePill(ev.event_type || "--", ""));
+          }
+
+          const tdDur = document.createElement("td");
+          tdDur.textContent = ev.duration_text || "--";
+
+          const tdIp = document.createElement("td");
+          tdIp.textContent = ev.ip_address || "--";
+
+          const tdDetail = document.createElement("td");
+          tdDetail.className = "admin-sub";
+          tdDetail.textContent = ev.detail || "--";
+
+          tr.append(tdTime, tdUser, tdType, tdDur, tdIp, tdDetail);
+          eventsTbody.append(tr);
+        }
+      }
+
+      async function loadAdminData() {
+        btnRefresh.disabled = true;
+        try {
+          const res = await fetch("/api/home/admin", {
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+          const data = await res.json();
+          if (typeof data.generated_ts === "number") {
+            serverOffsetSec = data.generated_ts - Math.floor(Date.now() / 1000);
+          }
+
+          const activeCount = data.active_count || 0;
+          const uniqueUsers = new Set((data.active_sessions || []).map((s) => s.username)).size;
+          kpiActive.textContent = String(activeCount);
+          kpiActiveSub.textContent = `${uniqueUsers} unique ${uniqueUsers === 1 ? "user" : "users"}`;
+
+          kpiEvents.textContent = String((data.recent_events || []).length);
+          const cfg = data.config || {};
+          kpiIdle.textContent = cfg.idle_timeout_min ? `${cfg.idle_timeout_min}m` : "--";
+          kpiMaxAge.textContent = cfg.max_session_hours
+            ? `Max session age: ${cfg.max_session_hours}h`
+            : "Max session age: --";
+
+          renderActiveSessions(data.active_sessions);
+          renderEvents(data.recent_events);
+          updateLiveTimers();
+
+          updatedAtEl.textContent = `Updated ${data.generated_time || "just now"}`;
+          pillEl.className = "pill ok";
+          pillEl.textContent = "Live";
+        } catch (err) {
+          updatedAtEl.textContent = `Failed to load audit data (${err.message})`;
+          pillEl.className = "pill crit";
+          pillEl.textContent = "Error";
+        } finally {
+          btnRefresh.disabled = false;
+        }
+      }
+
+      btnRefresh.addEventListener("click", loadAdminData);
+      loadAdminData();
+      window.setInterval(updateLiveTimers, 1000);
+      window.setInterval(loadAdminData, 30000);
+    })();
+  </script>
+</body>
+</html>
