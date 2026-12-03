@@ -647,6 +647,30 @@
         </div>
       </section>
 
+      <section class="card" aria-labelledby="configured-users-heading">
+        <div class="card-header">
+          <span class="card-title" id="configured-users-heading">Configured Users (.env)</span>
+          <span class="admin-meta-line" id="configured-users-meta">Read-only account overview (passwords excluded)</span>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Last Login (AEST)</th>
+                <th>Last IP</th>
+                <th class="num">Failed (24h)</th>
+              </tr>
+            </thead>
+            <tbody id="configured-users-tbody">
+              <tr><td colspan="6" class="admin-empty">Loading configured accounts...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="card" id="lockouts-card" aria-labelledby="lockouts-heading">
         <div class="card-header">
           <span class="card-title" id="lockouts-heading">Active IP Lockouts</span>
@@ -836,6 +860,8 @@
       const kpiIdle = document.getElementById("kpi-idle");
       const kpiMaxAge = document.getElementById("kpi-max-age");
       const activeTbody = document.getElementById("active-tbody");
+      const configuredUsersMeta = document.getElementById("configured-users-meta");
+      const configuredUsersTbody = document.getElementById("configured-users-tbody");
       const lockoutsTbody = document.getElementById("lockouts-tbody");
       const eventsTbody = document.getElementById("events-tbody");
 
@@ -1399,6 +1425,86 @@
         }
       }
 
+      function renderConfiguredUsers(users, maxAttempts) {
+        configuredUsersTbody.replaceChildren();
+        const list = Array.isArray(users) ? users : [];
+        const onlineCount = list.filter((u) => u.is_online).length;
+        configuredUsersMeta.textContent =
+          `${list.length} ${list.length === 1 ? "account" : "accounts"} loaded from .env · ${onlineCount} online`;
+
+        if (list.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "admin-empty";
+          td.textContent = "No configured accounts found.";
+          tr.append(td);
+          configuredUsersTbody.append(tr);
+          return;
+        }
+
+        const failCritThreshold = Number(maxAttempts || 5);
+        for (const u of list) {
+          const tr = document.createElement("tr");
+
+          const tdAccount = document.createElement("td");
+          const wrap = document.createElement("div");
+          wrap.className = "admin-user-cell";
+          const strong = document.createElement("strong");
+          strong.textContent = u.display_name || u.username;
+          wrap.append(strong);
+          if (u.username && u.username !== u.display_name) {
+            const raw = document.createElement("span");
+            raw.className = "admin-sub mono";
+            raw.textContent = `(${u.username})`;
+            wrap.append(raw);
+          }
+          tdAccount.append(wrap);
+
+          const tdRole = document.createElement("td");
+          tdRole.append(makePill(u.role || (u.is_admin ? "Admin" : "User"), u.is_admin ? "dc" : ""));
+
+          const tdStatus = document.createElement("td");
+          if (u.is_online) {
+            const sessCount = Number(u.active_sessions || 1);
+            const lbl = sessCount > 1 ? `Online (${sessCount})` : "Online";
+            tdStatus.append(makePill(lbl, "ok"));
+          } else {
+            tdStatus.append(makePill("Offline", ""));
+          }
+
+          const tdLastLogin = document.createElement("td");
+          if (u.last_login_ts) {
+            tdLastLogin.textContent = u.last_login_time || "--";
+          } else {
+            const never = document.createElement("span");
+            never.className = "admin-sub";
+            never.textContent = "Never";
+            tdLastLogin.append(never);
+          }
+
+          const tdIp = document.createElement("td");
+          tdIp.className = "mono admin-sub";
+          tdIp.textContent = u.last_login_ip || "--";
+
+          const tdFailed = document.createElement("td");
+          tdFailed.className = "num";
+          const fails = Number(u.failed_24h || 0);
+          if (fails > 0) {
+            const cls = fails >= failCritThreshold ? "crit" : "warn";
+            tdFailed.append(makePill(`${fails} failed`, cls));
+          } else {
+            const zero = document.createElement("span");
+            zero.className = "admin-sub";
+            zero.textContent = "0";
+            tdFailed.append(zero);
+          }
+
+          tr.append(tdAccount, tdRole, tdStatus, tdLastLogin, tdIp, tdFailed);
+          configuredUsersTbody.append(tr);
+        }
+      }
+
       function renderLockedIps(lockedIps) {
         lockoutsTbody.replaceChildren();
         if (!lockedIps || lockedIps.length === 0) {
@@ -1594,7 +1700,6 @@
         for (const item of items) {
           const tr = document.createElement("tr");
 
-          // Name + pattern
           const tdName = document.createElement("td");
           const nameBox = document.createElement("div");
           nameBox.className = "cache-name-cell";
@@ -1611,12 +1716,10 @@
           nameBox.append(titleEl, patEl);
           tdName.append(nameBox);
 
-          // Category
           const tdGroup = document.createElement("td");
           tdGroup.className = "admin-sub";
           tdGroup.textContent = item.group || "--";
 
-          // Status
           const tdStatus = document.createElement("td");
           if (item.status === "fresh") {
             tdStatus.append(makePill("Fresh", "ok"));
@@ -1626,7 +1729,6 @@
             tdStatus.append(makePill("Missing", ""));
           }
 
-          // Age / TTL
           const tdAge = document.createElement("td");
           if (item.exists && item.updated_ts) {
             const ageSpan = document.createElement("span");
@@ -1645,7 +1747,6 @@
             tdAge.append(sub);
           }
 
-          // Remaining
           const tdRem = document.createElement("td");
           if (item.exists && item.status === "fresh" && typeof item.remaining_sec === "number" && typeof generatedTs === "number") {
             const remSpan = document.createElement("span");
@@ -1660,12 +1761,10 @@
             tdRem.append(remSub);
           }
 
-          // Size
           const tdSize = document.createElement("td");
           tdSize.className = "num mono";
           tdSize.textContent = item.size_text || "0 B";
 
-          // Action
           const tdAct = document.createElement("td");
           tdAct.className = "num";
           const btn = document.createElement("button");
@@ -1902,8 +2001,11 @@
         const cfg = data.config || {};
         const activeCount = data.active_count || 0;
         const uniqueUsers = new Set((data.active_sessions || []).map((s) => s.username)).size;
+        const configuredCount = Number(data.configured_user_count || 0);
         kpiActive.textContent = String(activeCount);
-        kpiActiveSub.textContent = `${uniqueUsers} unique ${uniqueUsers === 1 ? "user" : "users"}`;
+        kpiActiveSub.textContent = configuredCount > 0
+          ? `${uniqueUsers} of ${configuredCount} configured users`
+          : `${uniqueUsers} unique ${uniqueUsers === 1 ? "user" : "users"}`;
 
         const failed24h = data.failed_24h || 0;
         kpiFailed.textContent = String(failed24h);
@@ -1934,6 +2036,7 @@
         }
 
         renderActiveSessions(data.active_sessions);
+        renderConfiguredUsers(data.configured_users, cfg.login_max_attempts);
         renderLockedIps(data.locked_ips);
         renderEvents(data.recent_events);
         return data.generated_time;

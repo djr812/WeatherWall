@@ -5305,12 +5305,16 @@ def get_home_admin_data(
     raw_token = getattr(request.state, "home_raw_token", None) or request.cookies.get(
         home_auth.HOME_SESSION_COOKIE_NAME
     )
-    snapshot = home_auth.get_admin_snapshot(current_raw_token=raw_token, event_limit=20)
+    configured_usernames = list(_get_home_users().keys())
+    snapshot = home_auth.get_admin_snapshot(
+        current_raw_token=raw_token,
+        event_limit=20,
+        configured_usernames=configured_usernames,
+    )
     return JSONResponse(
         content=snapshot,
         headers={"Cache-Control": "no-store, private"},
     )
-
 
 @app.post("/api/home/admin/sessions/{session_id}/revoke", include_in_schema=False)
 def post_home_admin_revoke_session(

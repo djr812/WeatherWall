@@ -11,7 +11,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Iterable, Mapping
 
 BRISBANE_TZ = timezone(timedelta(hours=10))
 
@@ -718,6 +718,7 @@ def revoke_session_by_id(session_id: str, acted_by: str = "admin") -> dict | Non
 def get_admin_snapshot(
     current_raw_token: str | None = None,
     event_limit: int = 20,
+    configured_usernames: Iterable[str] | None = None,
 ) -> dict:
     init_db()
     now_ts = int(time.time())
@@ -759,11 +760,46 @@ def get_admin_snapshot(
             """,
             (now_ts - 86400,),
         ).fetchone()
+        login_history_rows = conn.execute(
+            """
+            SELECT username, event_ts, ip_address
+            FROM auth_events
+            WHERE event_type = 'login'
+            ORDER BY event_ts DESC, id DESC
+            """
+        ).fetchall()
+        failed_by_user_rows = conn.execute(
+            """
+            SELECT LOWER(username) AS uname_lc, COUNT(*) AS cnt
+            FROM auth_events
+            WHERE event_type = 'failed_login' AND event_ts >= ?
+            GROUP BY LOWER(username)
+            """,
+            (now_ts - 86400,),
+        ).fetchall()
 
     active_sessions = []
+    active_by_user: dict[str, dict] = {}
     for row in session_rows:
         duration_sec = max(0, now_ts - row["login_ts"])
         idle_sec = max(0, now_ts - row["last_seen_ts"])
+        uname_lc = (row["username"] or "").strip().lower()
+        u_stat = active_by_user.setdefault(
+            uname_lc,
+            {
+                "count": 0,
+                "latest_login_ts": None,
+                "latest_login_ip": None,
+                "latest_seen_ts": None,
+            },
+        )
+        u_stat["count"] += 1
+        if u_stat["latest_login_ts"] is None or row["login_ts"] > u_stat["latest_login_ts"]:
+            u_stat["latest_login_ts"] = row["login_ts"]
+            u_stat["latest_login_ip"] = row["ip_address"]
+        if u_stat["latest_seen_ts"] is None or row["last_seen_ts"] > u_stat["latest_seen_ts"]:
+            u_stat["latest_seen_ts"] = row["last_seen_ts"]
+
         active_sessions.append(
             {
                 "session_id": row["session_id"],
@@ -783,6 +819,67 @@ def get_admin_snapshot(
                 "is_current": bool(current_hash and secrets.compare_digest(row["token_hash"], current_hash)),
             }
         )
+
+    last_login_by_user: dict[str, tuple[int, str]] = {}
+    for row in login_history_rows:
+        uname_lc = (row["username"] or "").strip().lower()
+        if uname_lc and uname_lc not in last_login_by_user:
+            last_login_by_user[uname_lc] = (int(row["event_ts"]), row["ip_address"] or "--")
+
+    failed_24h_by_user = {
+        str(row["uname_lc"]): int(row["cnt"])
+        for row in failed_by_user_rows
+        if row["uname_lc"]
+    }
+
+    configured_users = []
+    if configured_usernames is not None:
+        deduped: list[str] = []
+        seen_lc: set[str] = set()
+        for raw_u in configured_usernames:
+            clean_u = str(raw_u or "").strip()
+            if not clean_u:
+                continue
+            lc = clean_u.lower()
+            if lc in seen_lc:
+                continue
+            seen_lc.add(lc)
+            deduped.append(clean_u)
+
+        deduped.sort(key=lambda u: (not is_admin_user(u), u.lower()))
+
+        for uname in deduped:
+            lc = uname.lower()
+            adm = is_admin_user(uname)
+            act = active_by_user.get(lc)
+            act_count = int(act["count"]) if act else 0
+
+            last_ts: int | None = None
+            last_ip: str | None = None
+            if lc in last_login_by_user:
+                last_ts, last_ip = last_login_by_user[lc]
+            if act and act["latest_login_ts"] is not None:
+                if last_ts is None or int(act["latest_login_ts"]) > last_ts:
+                    last_ts = int(act["latest_login_ts"])
+                    last_ip = act["latest_login_ip"] or last_ip
+
+            last_seen_ts = int(act["latest_seen_ts"]) if (act and act["latest_seen_ts"] is not None) else None
+            configured_users.append(
+                {
+                    "username": uname,
+                    "display_name": format_display_name(uname),
+                    "is_admin": adm,
+                    "role": "Admin" if adm else "User",
+                    "active_sessions": act_count,
+                    "is_online": act_count > 0,
+                    "last_login_ts": last_ts,
+                    "last_login_time": format_brisbane_ts(last_ts),
+                    "last_login_ip": last_ip or "--",
+                    "last_seen_ts": last_seen_ts,
+                    "last_seen_time": format_brisbane_ts(last_seen_ts),
+                    "failed_24h": failed_24h_by_user.get(lc, 0),
+                }
+            )
 
     recent_events = []
     for row in event_rows:
@@ -824,6 +921,8 @@ def get_admin_snapshot(
         "generated_time": format_brisbane_ts(now_ts),
         "active_count": len(active_sessions),
         "active_sessions": active_sessions,
+        "configured_user_count": len(configured_users),
+        "configured_users": configured_users,
         "locked_count": len(locked_ips),
         "locked_ips": locked_ips,
         "failed_24h": int(failed_24h_row["cnt"]) if failed_24h_row else 0,
