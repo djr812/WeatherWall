@@ -1,4 +1,4 @@
-"""Allowlisted /tmp cache inspector/flusher and sanitized runtime config collector for /home/admin."""
+"""Allowlisted /tmp cache inspector/flusher, sanitized config, and raw inverter/sensor diagnostics for /home/admin."""
 
 from __future__ import annotations
 
@@ -21,6 +21,18 @@ load_dotenv(ENV_FILE)
 
 import hk1000_watchdog
 import home_auth
+from poll_hk1000 import connect_db
+
+WORK_MODE_LABELS: dict[int, str] = {
+    0: "Wait / Standby",
+    1: "Normal (Generating)",
+    2: "Fault",
+    3: "Permanent Fault",
+    4: "Check",
+    5: "Off-Grid / Standby",
+}
+
+GRID_CURTAIL_WARN_V = 253.0
 
 CACHE_SPECS: tuple[dict[str, Any], ...] = (
     {
@@ -259,6 +271,15 @@ def _fmt_ts(ts: int | float | None) -> str:
     return f"{dt.strftime('%d %b %Y')}, {hour12}:{dt.minute:02d}:{dt.second:02d} {period}"
 
 
+def _fmt_clock(ts: int | float | None) -> str:
+    if not ts:
+        return "--"
+    dt = datetime.fromtimestamp(float(ts), BRISBANE_TZ)
+    hour12 = dt.hour % 12 or 12
+    period = "AM" if dt.hour < 12 else "PM"
+    return f"{hour12}:{dt.minute:02d} {period}"
+
+
 def _fmt_duration(seconds: int | float | None) -> str:
     if seconds is None:
         return "--"
@@ -281,6 +302,52 @@ def _fmt_bytes(num_bytes: int) -> str:
     if num_bytes < 1024 * 1024:
         return f"{num_bytes / 1024.0:.1f} KB"
     return f"{num_bytes / (1024.0 * 1024.0):.2f} MB"
+
+
+def _to_celsius(val: Any, us_units: Any) -> float | None:
+    if val is None:
+        return None
+    num = float(val)
+    if us_units == 1:
+        return (num - 32.0) * 5.0 / 9.0
+    return num
+
+
+def _parse_brisbane_date(raw: str | None) -> tuple[str | None, int | None]:
+    clean = (raw or "").strip()
+    if not clean:
+        return None, None
+    try:
+        dt = datetime.strptime(clean, "%Y-%m-%d").replace(tzinfo=BRISBANE_TZ)
+        return dt.strftime("%Y-%m-%d"), int(dt.timestamp())
+    except ValueError:
+        return None, None
+
+
+def _parse_int_set(raw: str | None) -> set[int]:
+    out: set[int] = set()
+    for part in (raw or "").split(","):
+        item = part.strip()
+        if item.isdigit():
+            out.add(int(item))
+    return out
+
+
+def _is_standby_warning_suppressed(
+    warning_code: int,
+    error_codes: int,
+    work_mode: int | None,
+    ppv_w: int | None,
+    ignored_codes: set[int],
+    max_pv_w: int,
+) -> bool:
+    if error_codes:
+        return False
+    if not warning_code or warning_code not in ignored_codes:
+        return False
+    if work_mode is not None and work_mode not in (0, 1, 5):
+        return False
+    return (ppv_w or 0) <= max_pv_w
 
 
 def _resolve_ttl_sec(spec: dict[str, Any]) -> int | None:
@@ -483,6 +550,533 @@ def flush_cache(cache_key: str) -> dict[str, Any] | None:
     }
 
 
+def get_inverter_diagnostics() -> dict[str, Any]:
+    """Inspect raw GoodWe work_mode, warning_code, error_codes, 24h grid/thermal peaks, and 7d code windows."""
+    now_ts = int(time.time())
+    ignored_codes = _parse_int_set(os.getenv("SOLAR_IGNORE_STANDBY_WARNINGS", "122,123,129"))
+    try:
+        max_pv_w = max(0, int(os.getenv("SOLAR_IGNORE_WARN_MAX_PV_W", "60")))
+    except ValueError:
+        max_pv_w = 60
+
+    suppression_cfg = {
+        "ignored_codes": sorted(ignored_codes),
+        "max_pv_w": max_pv_w,
+    }
+
+    try:
+        conn = connect_db()
+    except Exception as exc:
+        return {
+            "has_data": False,
+            "error": f"DB connect error: {exc}",
+            "suppression": suppression_cfg,
+            "latest": None,
+            "summary_24h": None,
+            "events_7d": [],
+            "events_7d_summary": {
+                "total_rows": 0,
+                "suppressed_rows": 0,
+                "active_rows": 0,
+                "window_count": 0,
+            },
+        }
+
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT dateTime, ppv1_w, vpv1_v, ipv1_a, ppv2_w, vpv2_v, ipv2_a,
+                   ppv_w, ac_w, vgrid_v, igrid_a, fgrid_hz, e_day_kwh, e_total_kwh,
+                   temp_c, temp_air_c, work_mode, error_codes, warning_code, rssi
+            FROM solar_archive
+            ORDER BY dateTime DESC
+            LIMIT 1
+            """
+        )
+        row = cur.fetchone()
+        if not row:
+            return {
+                "has_data": False,
+                "error": "No rows in solar_archive",
+                "suppression": suppression_cfg,
+                "latest": None,
+                "summary_24h": None,
+                "events_7d": [],
+                "events_7d_summary": {
+                    "total_rows": 0,
+                    "suppressed_rows": 0,
+                    "active_rows": 0,
+                    "window_count": 0,
+                },
+            }
+
+        (
+            dt_ts, ppv1_w, vpv1_v, ipv1_a, ppv2_w, vpv2_v, ipv2_a,
+            ppv_w, ac_w, vgrid_v, igrid_a, fgrid_hz, e_day_kwh, e_total_kwh,
+            temp_c, temp_air_c, work_mode, error_codes, warning_code, rssi,
+        ) = row
+
+        wm_int = int(work_mode) if work_mode is not None else None
+        warn_int = int(warning_code or 0)
+        err_int = int(error_codes or 0)
+        ppv_int = int(ppv_w or 0)
+        suppressed_now = _is_standby_warning_suppressed(
+            warn_int, err_int, wm_int, ppv_int, ignored_codes, max_pv_w
+        )
+
+        if err_int != 0 or wm_int in (2, 3):
+            raw_status = "crit"
+            raw_label = f"Error {err_int}" if err_int else WORK_MODE_LABELS.get(wm_int or -1, f"Mode {wm_int}")
+        elif warn_int != 0 and not suppressed_now:
+            raw_status = "warn"
+            raw_label = f"Warning {warn_int}"
+        elif warn_int != 0 and suppressed_now:
+            raw_status = "dc"
+            raw_label = f"Suppressed {warn_int}"
+        else:
+            raw_status = "ok"
+            raw_label = "Clean"
+
+        latest = {
+            "ts": int(dt_ts),
+            "time": _fmt_ts(dt_ts),
+            "age_min": round(max(0.0, (now_ts - int(dt_ts)) / 60.0), 1),
+            "work_mode": wm_int,
+            "work_mode_label": WORK_MODE_LABELS.get(wm_int, f"Mode {wm_int}") if wm_int is not None else "Unknown",
+            "warning_code": warn_int,
+            "error_codes": err_int,
+            "suppressed_standby": suppressed_now,
+            "raw_status": raw_status,
+            "raw_label": raw_label,
+            "ppv_w": ppv_int,
+            "ppv1_w": int(ppv1_w or 0),
+            "vpv1_v": round(float(vpv1_v), 1) if vpv1_v is not None else None,
+            "ipv1_a": round(float(ipv1_a), 1) if ipv1_a is not None else None,
+            "ppv2_w": int(ppv2_w or 0),
+            "vpv2_v": round(float(vpv2_v), 1) if vpv2_v is not None else None,
+            "ipv2_a": round(float(ipv2_a), 1) if ipv2_a is not None else None,
+            "ac_w": int(ac_w or 0),
+            "vgrid_v": round(float(vgrid_v), 1) if vgrid_v is not None else None,
+            "igrid_a": round(float(igrid_a), 1) if igrid_a is not None else None,
+            "fgrid_hz": round(float(fgrid_hz), 2) if fgrid_hz is not None else None,
+            "e_day_kwh": round(float(e_day_kwh), 2) if e_day_kwh is not None else None,
+            "e_total_kwh": round(float(e_total_kwh), 1) if e_total_kwh is not None else None,
+            "temp_c": round(float(temp_c), 1) if temp_c is not None else None,
+            "temp_air_c": round(float(temp_air_c), 1) if temp_air_c is not None else None,
+            "rssi": int(rssi) if rssi is not None else None,
+        }
+
+        since_24h = now_ts - 86400
+        cur.execute(
+            """
+            SELECT MAX(vgrid_v), MIN(NULLIF(vgrid_v, 0)),
+                   SUM(CASE WHEN vgrid_v >= %s THEN 1 ELSE 0 END),
+                   MAX(temp_c), MAX(temp_air_c), MIN(rssi), COUNT(*)
+            FROM solar_archive
+            WHERE dateTime >= %s
+            """,
+            (GRID_CURTAIL_WARN_V, since_24h),
+        )
+        s24 = cur.fetchone()
+        summary_24h = {
+            "max_vgrid_v": round(float(s24[0]), 1) if s24 and s24[0] is not None else None,
+            "min_vgrid_v": round(float(s24[1]), 1) if s24 and s24[1] is not None else None,
+            "high_vgrid_rows": int(s24[2] or 0) if s24 else 0,
+            "max_temp_c": round(float(s24[3]), 1) if s24 and s24[3] is not None else None,
+            "max_temp_air_c": round(float(s24[4]), 1) if s24 and s24[4] is not None else None,
+            "min_rssi": int(s24[5]) if s24 and s24[5] is not None else None,
+            "samples": int(s24[6] or 0) if s24 else 0,
+        }
+
+        since_7d = now_ts - (7 * 86400)
+        cur.execute(
+            """
+            SELECT dateTime, work_mode, warning_code, error_codes, ppv_w, ac_w, vgrid_v
+            FROM solar_archive
+            WHERE dateTime >= %s
+              AND (COALESCE(warning_code, 0) != 0 OR COALESCE(error_codes, 0) != 0)
+            ORDER BY dateTime ASC
+            """,
+            (since_7d,),
+        )
+        nz_rows = cur.fetchall()
+
+        windows: list[dict[str, Any]] = []
+        suppressed_rows = 0
+        active_rows = 0
+        for r_ts, r_wm, r_warn, r_err, r_ppv, r_ac, r_vg in nz_rows:
+            ts_i = int(r_ts)
+            wm_i = int(r_wm) if r_wm is not None else None
+            warn_i = int(r_warn or 0)
+            err_i = int(r_err or 0)
+            ppv_i = int(r_ppv or 0)
+            vg_f = float(r_vg) if r_vg is not None else 0.0
+            is_sup = _is_standby_warning_suppressed(
+                warn_i, err_i, wm_i, ppv_i, ignored_codes, max_pv_w
+            )
+            if is_sup:
+                suppressed_rows += 1
+            else:
+                active_rows += 1
+
+            sig = (wm_i, warn_i, err_i, is_sup)
+            if (
+                windows
+                and windows[-1]["_sig"] == sig
+                and (ts_i - windows[-1]["end_ts"]) <= 600
+            ):
+                win = windows[-1]
+                win["end_ts"] = ts_i
+                win["samples"] += 1
+                win["max_ppv_w"] = max(win["max_ppv_w"], ppv_i)
+                win["max_vgrid_v"] = max(win["max_vgrid_v"], vg_f)
+            else:
+                windows.append(
+                    {
+                        "_sig": sig,
+                        "start_ts": ts_i,
+                        "end_ts": ts_i,
+                        "samples": 1,
+                        "work_mode": wm_i,
+                        "work_mode_label": WORK_MODE_LABELS.get(wm_i, f"Mode {wm_i}") if wm_i is not None else "Unknown",
+                        "warning_code": warn_i,
+                        "error_codes": err_i,
+                        "suppressed": is_sup,
+                        "max_ppv_w": ppv_i,
+                        "max_vgrid_v": vg_f,
+                    }
+                )
+
+        events_7d: list[dict[str, Any]] = []
+        for win in reversed(windows[-20:]):
+            dur_sec = max(0, win["end_ts"] - win["start_ts"])
+            events_7d.append(
+                {
+                    "start_ts": win["start_ts"],
+                    "end_ts": win["end_ts"],
+                    "start_time": _fmt_ts(win["start_ts"]),
+                    "end_clock": _fmt_clock(win["end_ts"]),
+                    "duration_text": _fmt_duration(dur_sec) if dur_sec > 0 else "Single sample",
+                    "samples": win["samples"],
+                    "work_mode": win["work_mode"],
+                    "work_mode_label": win["work_mode_label"],
+                    "warning_code": win["warning_code"],
+                    "error_codes": win["error_codes"],
+                    "suppressed": win["suppressed"],
+                    "max_ppv_w": win["max_ppv_w"],
+                    "max_vgrid_v": round(win["max_vgrid_v"], 1) if win["max_vgrid_v"] > 0 else None,
+                }
+            )
+
+        return {
+            "has_data": True,
+            "error": None,
+            "suppression": suppression_cfg,
+            "latest": latest,
+            "summary_24h": summary_24h,
+            "events_7d": events_7d,
+            "events_7d_summary": {
+                "total_rows": len(nz_rows),
+                "suppressed_rows": suppressed_rows,
+                "active_rows": active_rows,
+                "window_count": len(windows),
+            },
+        }
+    except Exception as exc:
+        return {
+            "has_data": False,
+            "error": str(exc),
+            "suppression": suppression_cfg,
+            "latest": None,
+            "summary_24h": None,
+            "events_7d": [],
+            "events_7d_summary": {
+                "total_rows": 0,
+                "suppressed_rows": 0,
+                "active_rows": 0,
+                "window_count": 0,
+            },
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
+def _query_outtemp_period_stats(
+    cur: Any,
+    start_ts: int | None,
+    end_ts: int,
+    label: str,
+) -> dict[str, Any]:
+    """Compute daily average high/low/swing and extremes in °C over [start_ts, end_ts) in AEST."""
+    clauses = ["outTemp IS NOT NULL", "dateTime < %s"]
+    params: list[Any] = [int(end_ts)]
+    if start_ts is not None:
+        clauses.append("dateTime >= %s")
+        params.append(int(start_ts))
+
+    where_sql = " AND ".join(clauses)
+    temp_expr = "CASE WHEN usUnits = 1 THEN (outTemp - 32.0) * 5.0 / 9.0 ELSE outTemp END"
+    cur.execute(
+        f"""
+        SELECT
+            COUNT(*) AS day_count,
+            SUM(samples) AS total_samples,
+            AVG(day_max) AS avg_high_c,
+            AVG(day_min) AS avg_low_c,
+            AVG(day_max - day_min) AS avg_swing_c,
+            MAX(day_max) AS abs_max_c,
+            MIN(day_min) AS abs_min_c
+        FROM (
+            SELECT
+                FLOOR((dateTime + 36000) / 86400) AS aest_day,
+                COUNT(*) AS samples,
+                MAX({temp_expr}) AS day_max,
+                MIN({temp_expr}) AS day_min
+            FROM archive
+            WHERE {where_sql}
+            GROUP BY FLOOR((dateTime + 36000) / 86400)
+        ) daily
+        """,
+        tuple(params),
+    )
+    row = cur.fetchone()
+    day_count = int(row[0] or 0) if row else 0
+    return {
+        "label": label,
+        "days": day_count,
+        "samples": int(row[1] or 0) if row else 0,
+        "avg_high_c": round(float(row[2]), 1) if row and row[2] is not None else None,
+        "avg_low_c": round(float(row[3]), 1) if row and row[3] is not None else None,
+        "avg_swing_c": round(float(row[4]), 1) if row and row[4] is not None else None,
+        "abs_max_c": round(float(row[5]), 1) if row and row[5] is not None else None,
+        "abs_min_c": round(float(row[6]), 1) if row and row[6] is not None else None,
+    }
+
+
+def get_outtemp_diagnostics() -> dict[str, Any]:
+    """Inspect outdoor WH32 sensor placement, OUTTEMP_VALID_SINCE cutoff, and 7-day AEST extremes."""
+    now_ts = int(time.time())
+    now_dt = datetime.fromtimestamp(now_ts, BRISBANE_TZ)
+    today_start_dt = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start_ts = int(today_start_dt.timestamp())
+
+    valid_since_str, valid_since_ts = _parse_brisbane_date(os.getenv("OUTTEMP_VALID_SINCE"))
+    reloc_since_str, reloc_since_ts = _parse_brisbane_date(os.getenv("OUTTEMP_RELOCATED_SINCE"))
+
+    try:
+        conn = connect_db()
+    except Exception as exc:
+        return {
+            "has_data": False,
+            "error": f"DB connect error: {exc}",
+            "valid_since": valid_since_str,
+            "relocated_since": reloc_since_str,
+            "excluded_rows": 0,
+            "latest": None,
+            "comparison": None,
+            "daily_7d": [],
+        }
+
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            """
+            SELECT dateTime, usUnits, outTemp, inTemp, extraTemp1
+            FROM archive
+            WHERE outTemp IS NOT NULL
+            ORDER BY dateTime DESC
+            LIMIT 1
+            """
+        )
+        latest_row = cur.fetchone()
+        if not latest_row:
+            return {
+                "has_data": False,
+                "error": "No outTemp rows in archive",
+                "valid_since": valid_since_str,
+                "relocated_since": reloc_since_str,
+                "excluded_rows": 0,
+                "latest": None,
+                "comparison": None,
+                "daily_7d": [],
+            }
+
+        l_ts, l_units, l_out, l_in, l_ex1 = latest_row
+        out_c = _to_celsius(l_out, l_units)
+        in_c = _to_celsius(l_in, l_units)
+        ex1_c = _to_celsius(l_ex1, l_units)
+        delta_ex1 = round(out_c - ex1_c, 1) if (out_c is not None and ex1_c is not None) else None
+
+        latest = {
+            "ts": int(l_ts),
+            "time": _fmt_ts(l_ts),
+            "age_min": round(max(0.0, (now_ts - int(l_ts)) / 60.0), 1),
+            "us_units": int(l_units) if l_units is not None else None,
+            "out_c": round(out_c, 1) if out_c is not None else None,
+            "in_c": round(in_c, 1) if in_c is not None else None,
+            "extra1_c": round(ex1_c, 1) if ex1_c is not None else None,
+            "delta_extra1_c": delta_ex1,
+        }
+
+        excluded_rows = 0
+        if valid_since_ts is not None:
+            cur.execute(
+                "SELECT COUNT(*) FROM archive WHERE dateTime < %s AND outTemp IS NOT NULL",
+                (valid_since_ts,),
+            )
+            cnt_row = cur.fetchone()
+            excluded_rows = int(cnt_row[0] or 0) if cnt_row else 0
+
+        # Window comparison: Pre-Move vs Post-Move if OUTTEMP_RELOCATED_SINCE is set, else Prior 14d vs Recent 3d
+        if reloc_since_ts is not None:
+            pre_start = reloc_since_ts - (14 * 86400)
+            if valid_since_ts is not None:
+                pre_start = max(pre_start, valid_since_ts)
+            baseline_stats = _query_outtemp_period_stats(
+                cur, pre_start, reloc_since_ts, f"Pre-Move (14d before {reloc_since_str})"
+            )
+            current_stats = _query_outtemp_period_stats(
+                cur, reloc_since_ts, now_ts + 1, f"Post-Move (since {reloc_since_str})"
+            )
+            cmp_mode = "relocation"
+        else:
+            prior_start = today_start_ts - (17 * 86400)
+            prior_end = today_start_ts - (3 * 86400)
+            if valid_since_ts is not None:
+                prior_start = max(prior_start, valid_since_ts)
+            baseline_stats = _query_outtemp_period_stats(
+                cur, prior_start, prior_end, "Prior 14d Baseline"
+            )
+            current_stats = _query_outtemp_period_stats(
+                cur, today_start_ts - (3 * 86400), now_ts + 1, "Recent (Last 3d + Today)"
+            )
+            cmp_mode = "rolling"
+
+        high_diff = (
+            round(current_stats["avg_high_c"] - baseline_stats["avg_high_c"], 1)
+            if current_stats["avg_high_c"] is not None and baseline_stats["avg_high_c"] is not None
+            else None
+        )
+        swing_diff = (
+            round(current_stats["avg_swing_c"] - baseline_stats["avg_swing_c"], 1)
+            if current_stats["avg_swing_c"] is not None and baseline_stats["avg_swing_c"] is not None
+            else None
+        )
+        comparison = {
+            "mode": cmp_mode,
+            "baseline": baseline_stats,
+            "current": current_stats,
+            "avg_high_diff_c": high_diff,
+            "avg_swing_diff_c": swing_diff,
+        }
+
+        # 7-day AEST daily breakdown with exact peak/low clock times
+        seven_days_start = today_start_ts - (6 * 86400)
+        cur.execute(
+            """
+            SELECT dateTime, usUnits, outTemp, extraTemp1
+            FROM archive
+            WHERE dateTime >= %s AND outTemp IS NOT NULL
+            ORDER BY dateTime ASC
+            """,
+            (seven_days_start,),
+        )
+        raw_7d = cur.fetchall()
+
+        today_str = today_start_dt.strftime("%Y-%m-%d")
+        days_map: dict[str, dict[str, Any]] = {}
+        for r_ts, r_units, r_out, r_ex1 in raw_7d:
+            tc = _to_celsius(r_out, r_units)
+            if tc is None:
+                continue
+            ex1c = _to_celsius(r_ex1, r_units)
+            dt_obj = datetime.fromtimestamp(int(r_ts), BRISBANE_TZ)
+            d_key = dt_obj.strftime("%Y-%m-%d")
+            bucket = days_map.get(d_key)
+            if bucket is None:
+                bucket = {
+                    "date": d_key,
+                    "label": f"{dt_obj.strftime('%d %b')}{' (Today)' if d_key == today_str else ''}",
+                    "is_today": d_key == today_str,
+                    "samples": 0,
+                    "sum_c": 0.0,
+                    "min_c": tc,
+                    "min_ts": int(r_ts),
+                    "max_c": tc,
+                    "max_ts": int(r_ts),
+                    "delta_sum": 0.0,
+                    "delta_cnt": 0,
+                }
+                days_map[d_key] = bucket
+
+            bucket["samples"] += 1
+            bucket["sum_c"] += tc
+            if tc < bucket["min_c"]:
+                bucket["min_c"] = tc
+                bucket["min_ts"] = int(r_ts)
+            if tc > bucket["max_c"]:
+                bucket["max_c"] = tc
+                bucket["max_ts"] = int(r_ts)
+            if ex1c is not None:
+                bucket["delta_sum"] += tc - ex1c
+                bucket["delta_cnt"] += 1
+
+        daily_7d: list[dict[str, Any]] = []
+        for d_key in sorted(days_map.keys(), reverse=True):
+            b = days_map[d_key]
+            period_tag = "valid"
+            if reloc_since_str:
+                period_tag = "post_move" if d_key >= reloc_since_str else "pre_move"
+            elif valid_since_str and d_key < valid_since_str:
+                period_tag = "excluded"
+
+            daily_7d.append(
+                {
+                    "date": b["date"],
+                    "label": b["label"],
+                    "is_today": b["is_today"],
+                    "period": period_tag,
+                    "samples": b["samples"],
+                    "min_c": round(b["min_c"], 1),
+                    "min_time": _fmt_clock(b["min_ts"]),
+                    "max_c": round(b["max_c"], 1),
+                    "max_time": _fmt_clock(b["max_ts"]),
+                    "swing_c": round(b["max_c"] - b["min_c"], 1),
+                    "avg_c": round(b["sum_c"] / b["samples"], 1),
+                    "avg_delta_extra1_c": (
+                        round(b["delta_sum"] / b["delta_cnt"], 1) if b["delta_cnt"] > 0 else None
+                    ),
+                }
+            )
+
+        return {
+            "has_data": True,
+            "error": None,
+            "valid_since": valid_since_str,
+            "relocated_since": reloc_since_str,
+            "excluded_rows": excluded_rows,
+            "latest": latest,
+            "comparison": comparison,
+            "daily_7d": daily_7d,
+        }
+    except Exception as exc:
+        return {
+            "has_data": False,
+            "error": str(exc),
+            "valid_since": valid_since_str,
+            "relocated_since": reloc_since_str,
+            "excluded_rows": 0,
+            "latest": None,
+            "comparison": None,
+            "daily_7d": [],
+        }
+    finally:
+        cur.close()
+        conn.close()
+
+
 def _is_safe_dynamic_key(env_key: str) -> bool:
     upper = env_key.upper()
     if not upper.startswith(_SAFE_DYNAMIC_PREFIXES):
@@ -534,6 +1128,7 @@ def get_sanitized_config() -> dict[str, Any]:
         _track(_env_entry("STATION_LAT", "Station Latitude", "-27.4028", env_file_keys)),
         _track(_env_entry("STATION_LON", "Station Longitude", "152.9282", env_file_keys)),
         _track(_env_entry("OUTTEMP_VALID_SINCE", "Outdoor Temp Valid Since", "--", env_file_keys)),
+        _track(_env_entry("OUTTEMP_RELOCATED_SINCE", "Outdoor Temp Relocated Since", "--", env_file_keys)),
     ]
 
     watchdog_items = [
@@ -605,7 +1200,6 @@ def get_sanitized_config() -> dict[str, Any]:
         }),
     ]
 
-    # Dynamically surface remaining safe tuning vars from .env (AGL_*, SOLAR_*, OUTTEMP_*, etc.)
     tuning_items: list[dict[str, str]] = []
     for env_key in sorted(env_file_keys):
         if env_key in seen_keys:
@@ -722,6 +1316,8 @@ def get_diagnostics_snapshot() -> dict[str, Any]:
         "generated_time": _fmt_ts(now_ts),
         "caches": inspect_caches(),
         "config": get_sanitized_config(),
+        "inverter": get_inverter_diagnostics(),
+        "outtemp": get_outtemp_diagnostics(),
     }
 
 

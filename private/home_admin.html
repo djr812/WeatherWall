@@ -59,7 +59,7 @@
       gap: 1rem;
     }
 
-    /* Watchdog & Snooze Panel */
+    /* Watchdog & Diagnostic Tile Grids */
     .wd-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -238,6 +238,9 @@
       font-size: 0.78rem;
       color: #e2e8f0;
     }
+    .admin-table tbody tr.is-today td {
+      background: rgba(56, 189, 248, 0.06);
+    }
 
     .btn-unlock {
       appearance: none;
@@ -253,7 +256,23 @@
     .btn-unlock:hover { background: rgba(16, 185, 129, 0.26); }
     .btn-unlock:disabled { opacity: 0.55; cursor: wait; }
 
-    /* Diagnostics & Config */
+    /* Diagnostics, Inverter & Sensor Sub-sections */
+    .diag-subhead {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.55rem;
+    }
+    .diag-subhead-title {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
     .btn-flush {
       appearance: none;
       border: 1px solid rgba(251, 191, 36, 0.4);
@@ -722,7 +741,7 @@
 
     <!-- PANE 3: DIAGNOSTICS & CONFIG -->
     <div class="admin-pane" id="pane-diagnostics" role="tabpanel" aria-labelledby="tab-btn-diagnostics" hidden>
-      <section class="admin-kpis" aria-label="Cache and config summary">
+      <section class="admin-kpis" aria-label="Cache, inverter, and config summary">
         <div class="admin-kpi">
           <span class="admin-kpi-lbl">Cached Targets</span>
           <span class="admin-kpi-val accent" id="dkpi-present">--</span>
@@ -776,6 +795,127 @@
             </thead>
             <tbody id="caches-tbody">
               <tr><td colspan="7" class="admin-empty">Inspecting /tmp caches...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="inverter-diag-heading">
+        <div class="card-header">
+          <span class="card-title" id="inverter-diag-heading">Raw GoodWe Inverter Diagnostics</span>
+          <div class="log-controls">
+            <span class="admin-meta-line" id="inv-sample-meta">solar_archive live readout</span>
+            <span class="pill" id="inv-status-pill">--</span>
+          </div>
+        </div>
+
+        <div class="wd-grid">
+          <div class="wd-tile">
+            <span class="wd-lbl">Raw Mode &amp; Codes</span>
+            <span class="wd-val" id="inv-mode-val">--</span>
+            <span class="wd-sub" id="inv-codes-sub">warning_code: -- · error_codes: --</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl">PV Strings &amp; AC Output</span>
+            <span class="wd-val accent" id="inv-pv-val">--</span>
+            <span class="wd-sub" id="inv-strings-sub">PV1: -- · PV2: --</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl">Grid Voltage &amp; 24h Peak</span>
+            <span class="wd-val" id="inv-grid-val">--</span>
+            <span class="wd-sub" id="inv-grid-sub">24h range: --</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl">Thermals &amp; Wi-Fi RSSI</span>
+            <span class="wd-val" id="inv-temp-val">--</span>
+            <span class="wd-sub" id="inv-temp-sub">24h max: --</span>
+          </div>
+        </div>
+
+        <div class="diag-subhead">
+          <span class="diag-subhead-title" id="inv-events-title">7-Day Non-Zero Warning &amp; Error Windows</span>
+          <div class="log-controls">
+            <span class="admin-meta-line" id="inv-suppress-meta">Suppression: --</span>
+            <select class="admin-select" id="inv-event-filter" aria-label="Filter inverter warning windows">
+              <option value="all">All Windows</option>
+              <option value="active">Shown (Active) Only</option>
+              <option value="suppressed">Suppressed Standby Only</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Window (AEST)</th>
+                <th>Duration</th>
+                <th>Work Mode</th>
+                <th>Warning / Error</th>
+                <th>Dashboard Visibility</th>
+                <th class="num">Peak PV / Vgrid</th>
+              </tr>
+            </thead>
+            <tbody id="inv-events-tbody">
+              <tr><td colspan="6" class="admin-empty">Loading GoodWe code history...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="outtemp-diag-heading">
+        <div class="card-header">
+          <span class="card-title" id="outtemp-diag-heading">Outdoor Sensor (outTemp) &amp; Relocation</span>
+          <div class="log-controls">
+            <span class="admin-meta-line" id="ot-sample-meta">WH32 archive telemetry</span>
+            <span class="pill dc" id="ot-mode-pill">--</span>
+          </div>
+        </div>
+
+        <div class="wd-grid">
+          <div class="wd-tile">
+            <span class="wd-lbl">Live Outdoor (outTemp)</span>
+            <span class="wd-val accent" id="ot-live-val">--</span>
+            <span class="wd-sub" id="ot-live-sub">Indoor: -- · Extra1: --</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl" id="ot-base-lbl">Baseline Period</span>
+            <span class="wd-val" id="ot-base-val">--</span>
+            <span class="wd-sub" id="ot-base-sub">--</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl" id="ot-curr-lbl">Current Period</span>
+            <span class="wd-val" id="ot-curr-val">--</span>
+            <span class="wd-sub" id="ot-curr-sub">--</span>
+          </div>
+          <div class="wd-tile">
+            <span class="wd-lbl">Data Cutoff Guard</span>
+            <span class="wd-val" id="ot-guard-val">--</span>
+            <span class="wd-sub" id="ot-guard-sub">--</span>
+          </div>
+        </div>
+
+        <div class="diag-subhead">
+          <span class="diag-subhead-title">Last 7 Days (AEST) — Daily Extremes &amp; Diurnal Swing</span>
+          <span class="admin-meta-line" id="ot-reloc-hint">Set OUTTEMP_RELOCATED_SINCE=YYYY-MM-DD in .env to lock in a pre/post move split</span>
+        </div>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Date (AEST)</th>
+                <th>Period</th>
+                <th>Low (Time)</th>
+                <th>High (Time)</th>
+                <th class="num">Swing</th>
+                <th class="num">Avg</th>
+                <th class="num">&Delta; Extra1</th>
+                <th class="num">Samples</th>
+              </tr>
+            </thead>
+            <tbody id="ot-daily-tbody">
+              <tr><td colspan="8" class="admin-empty">Loading 7-day outTemp statistics...</td></tr>
             </tbody>
           </table>
         </div>
@@ -880,6 +1020,38 @@
       const cfgSourceFilter = document.getElementById("cfg-source-filter");
       const cfgGroupsEl = document.getElementById("cfg-groups");
 
+      // Raw Inverter Diagnostics elements
+      const invSampleMeta = document.getElementById("inv-sample-meta");
+      const invStatusPill = document.getElementById("inv-status-pill");
+      const invModeVal = document.getElementById("inv-mode-val");
+      const invCodesSub = document.getElementById("inv-codes-sub");
+      const invPvVal = document.getElementById("inv-pv-val");
+      const invStringsSub = document.getElementById("inv-strings-sub");
+      const invGridVal = document.getElementById("inv-grid-val");
+      const invGridSub = document.getElementById("inv-grid-sub");
+      const invTempVal = document.getElementById("inv-temp-val");
+      const invTempSub = document.getElementById("inv-temp-sub");
+      const invEventsTitle = document.getElementById("inv-events-title");
+      const invSuppressMeta = document.getElementById("inv-suppress-meta");
+      const invEventFilter = document.getElementById("inv-event-filter");
+      const invEventsTbody = document.getElementById("inv-events-tbody");
+
+      // Outdoor Sensor Diagnostics elements
+      const otSampleMeta = document.getElementById("ot-sample-meta");
+      const otModePill = document.getElementById("ot-mode-pill");
+      const otLiveVal = document.getElementById("ot-live-val");
+      const otLiveSub = document.getElementById("ot-live-sub");
+      const otBaseLbl = document.getElementById("ot-base-lbl");
+      const otBaseVal = document.getElementById("ot-base-val");
+      const otBaseSub = document.getElementById("ot-base-sub");
+      const otCurrLbl = document.getElementById("ot-curr-lbl");
+      const otCurrVal = document.getElementById("ot-curr-val");
+      const otCurrSub = document.getElementById("ot-curr-sub");
+      const otGuardVal = document.getElementById("ot-guard-val");
+      const otGuardSub = document.getElementById("ot-guard-sub");
+      const otRelocHint = document.getElementById("ot-reloc-hint");
+      const otDailyTbody = document.getElementById("ot-daily-tbody");
+
       let serverOffsetSec = 0;
       let lastDiagnosticsData = null;
 
@@ -919,6 +1091,13 @@
         if (hours > 0) return `${hours}h ${minutes}m`;
         if (minutes > 0) return `${minutes}m ${secs}s`;
         return `${secs}s`;
+      }
+
+      function formatSigned(val, decimals = 1, unit = "") {
+        if (val === null || val === undefined || Number.isNaN(Number(val))) return "--";
+        const num = Number(val);
+        const sign = num > 0 ? "+" : "";
+        return `${sign}${num.toFixed(decimals)}${unit}`;
       }
 
       function makePill(text, cls) {
@@ -1625,7 +1804,7 @@
         }
       }
 
-      /* ---------- Diagnostics & Config Renderers ---------- */
+      /* ---------- Diagnostics, Inverter, outTemp & Config Renderers ---------- */
 
       function showFlushBanner(text, isError = false) {
         cacheFlushBanner.textContent = text;
@@ -1784,6 +1963,304 @@
         }
       }
 
+      function renderInverterEventsTable(inv) {
+        invEventsTbody.replaceChildren();
+        if (!inv || !inv.has_data) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "admin-empty";
+          td.textContent = inv && inv.error ? `Inverter query error: ${inv.error}` : "No solar_archive data available.";
+          tr.append(td);
+          invEventsTbody.append(tr);
+          return;
+        }
+
+        const filterMode = invEventFilter.value || "all";
+        const allEvents = Array.isArray(inv.events_7d) ? inv.events_7d : [];
+        const filtered = allEvents.filter((ev) => {
+          if (filterMode === "active") return !ev.suppressed;
+          if (filterMode === "suppressed") return Boolean(ev.suppressed);
+          return true;
+        });
+
+        if (filtered.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "admin-empty";
+          td.textContent = allEvents.length === 0
+            ? "No non-zero warning or error codes recorded in the last 7 days."
+            : "No warning/error windows match this filter.";
+          tr.append(td);
+          invEventsTbody.append(tr);
+          return;
+        }
+
+        for (const ev of filtered) {
+          const tr = document.createElement("tr");
+
+          const tdWin = document.createElement("td");
+          tdWin.textContent = ev.samples > 1 && ev.end_clock
+            ? `${ev.start_time} – ${ev.end_clock}`
+            : (ev.start_time || "--");
+
+          const tdDur = document.createElement("td");
+          tdDur.textContent = `${ev.duration_text || "--"} (${ev.samples} ${ev.samples === 1 ? "row" : "rows"})`;
+
+          const tdMode = document.createElement("td");
+          tdMode.className = "admin-sub";
+          tdMode.textContent = ev.work_mode !== null && ev.work_mode !== undefined
+            ? `${ev.work_mode} · ${ev.work_mode_label || "Unknown"}`
+            : "--";
+
+          const tdCode = document.createElement("td");
+          const codeWrap = document.createElement("div");
+          codeWrap.className = "admin-user-cell";
+          if (ev.error_codes) {
+            codeWrap.append(makePill(`Err ${ev.error_codes}`, "crit"));
+          }
+          if (ev.warning_code) {
+            codeWrap.append(makePill(`Warn ${ev.warning_code}`, ev.suppressed ? "dc" : "warn"));
+          }
+          tdCode.append(codeWrap);
+
+          const tdVis = document.createElement("td");
+          if (ev.suppressed) {
+            tdVis.append(makePill("Suppressed (Standby)", "dc"));
+          } else if (ev.error_codes) {
+            tdVis.append(makePill("Shown (Fault)", "crit"));
+          } else {
+            tdVis.append(makePill("Shown (Active)", "warn"));
+          }
+
+          const tdPeak = document.createElement("td");
+          tdPeak.className = "num mono";
+          const vgText = ev.max_vgrid_v !== null && ev.max_vgrid_v !== undefined
+            ? `${Number(ev.max_vgrid_v).toFixed(1)} V`
+            : "--";
+          tdPeak.textContent = `${ev.max_ppv_w ?? 0} W / ${vgText}`;
+
+          tr.append(tdWin, tdDur, tdMode, tdCode, tdVis, tdPeak);
+          invEventsTbody.append(tr);
+        }
+      }
+
+      function renderInverterDiagnostics(inv) {
+        if (!inv) return;
+        const sup = inv.suppression || {};
+        const supCodes = Array.isArray(sup.ignored_codes) && sup.ignored_codes.length > 0
+          ? sup.ignored_codes.join(", ")
+          : "none";
+        invSuppressMeta.textContent = `Standby suppression: codes [${supCodes}] at ≤ ${sup.max_pv_w ?? 60} W PV`;
+
+        if (!inv.has_data || !inv.latest) {
+          invStatusPill.className = "pill crit";
+          invStatusPill.textContent = "Unavailable";
+          invSampleMeta.textContent = inv.error || "No solar_archive rows";
+          invModeVal.textContent = "--";
+          invModeVal.className = "wd-val";
+          invCodesSub.textContent = "warning_code: -- · error_codes: --";
+          invPvVal.textContent = "--";
+          invStringsSub.textContent = "PV1: -- · PV2: --";
+          invGridVal.textContent = "--";
+          invGridVal.className = "wd-val";
+          invGridSub.textContent = "24h range: --";
+          invTempVal.textContent = "--";
+          invTempVal.className = "wd-val";
+          invTempSub.textContent = "24h max: --";
+          renderInverterEventsTable(inv);
+          return;
+        }
+
+        const lat = inv.latest;
+        const s24 = inv.summary_24h || {};
+        const evSum = inv.events_7d_summary || {};
+
+        invStatusPill.className = `pill ${lat.raw_status || "ok"}`;
+        invStatusPill.textContent = lat.raw_label || "Clean";
+        invSampleMeta.textContent = `Latest: ${lat.time || "--"} (${Number(lat.age_min || 0).toFixed(1)}m ago)`;
+
+        invModeVal.textContent = lat.work_mode !== null && lat.work_mode !== undefined
+          ? `Mode ${lat.work_mode} · ${lat.work_mode_label || "Unknown"}`
+          : "--";
+        invModeVal.className = `wd-val ${lat.raw_status === "crit" ? "crit" : lat.raw_status === "warn" ? "warn" : lat.raw_status === "dc" ? "accent" : "ok"}`;
+        const supNote = lat.suppressed_standby ? " (suppressed on /home)" : "";
+        invCodesSub.textContent = `warning_code: ${lat.warning_code ?? 0} · error_codes: ${lat.error_codes ?? 0}${supNote}`;
+
+        invPvVal.textContent = `${Number(lat.ppv_w || 0).toLocaleString("en-AU")} W DC → ${Number(lat.ac_w || 0).toLocaleString("en-AU")} W AC`;
+        const pv1v = lat.vpv1_v !== null && lat.vpv1_v !== undefined ? `${Number(lat.vpv1_v).toFixed(1)}V` : "--";
+        const pv2v = lat.vpv2_v !== null && lat.vpv2_v !== undefined ? `${Number(lat.vpv2_v).toFixed(1)}V` : "--";
+        invStringsSub.textContent = `PV1 ${lat.ppv1_w ?? 0}W (${pv1v}) · PV2 ${lat.ppv2_w ?? 0}W (${pv2v}) · Today ${lat.e_day_kwh ?? "--"} kWh`;
+
+        const vgNow = lat.vgrid_v !== null && lat.vgrid_v !== undefined ? `${Number(lat.vgrid_v).toFixed(1)} V` : "--";
+        const hzNow = lat.fgrid_hz !== null && lat.fgrid_hz !== undefined ? `${Number(lat.fgrid_hz).toFixed(2)} Hz` : "--";
+        invGridVal.textContent = `${vgNow} · ${hzNow}`;
+        const highRows = Number(s24.high_vgrid_rows || 0);
+        invGridVal.className = `wd-val ${lat.vgrid_v >= 253 ? "crit" : highRows > 0 ? "warn" : "ok"}`;
+        const vMin = s24.min_vgrid_v !== null && s24.min_vgrid_v !== undefined ? `${Number(s24.min_vgrid_v).toFixed(1)}` : "--";
+        const vMax = s24.max_vgrid_v !== null && s24.max_vgrid_v !== undefined ? `${Number(s24.max_vgrid_v).toFixed(1)}` : "--";
+        invGridSub.textContent = `24h: ${vMin}–${vMax} V · ${highRows} ${highRows === 1 ? "row" : "rows"} ≥ 253 V`;
+
+        const tMod = lat.temp_c !== null && lat.temp_c !== undefined ? `${Number(lat.temp_c).toFixed(1)} °C` : "--";
+        const tAir = lat.temp_air_c !== null && lat.temp_air_c !== undefined ? `${Number(lat.temp_air_c).toFixed(1)} °C air` : "";
+        invTempVal.textContent = tAir ? `${tMod} / ${tAir}` : tMod;
+        invTempVal.className = `wd-val ${lat.temp_c >= 65 ? "warn" : ""}`.trim();
+        const maxT = s24.max_temp_c !== null && s24.max_temp_c !== undefined ? `${Number(s24.max_temp_c).toFixed(1)} °C` : "--";
+        const rssiNow = lat.rssi !== null && lat.rssi !== undefined ? `${lat.rssi}%` : "--";
+        const rssiMin = s24.min_rssi !== null && s24.min_rssi !== undefined ? ` (min ${s24.min_rssi}%)` : "";
+        invTempSub.textContent = `24h max: ${maxT} · RSSI ${rssiNow}${rssiMin}`;
+
+        invEventsTitle.textContent =
+          `7-Day Non-Zero Warning & Error Windows (${evSum.window_count || 0} windows · ${evSum.suppressed_rows || 0} suppressed / ${evSum.active_rows || 0} active rows)`;
+
+        renderInverterEventsTable(inv);
+      }
+
+      function renderOutTempDiagnostics(ot) {
+        otDailyTbody.replaceChildren();
+        if (!ot || !ot.has_data || !ot.latest) {
+          otModePill.className = "pill crit";
+          otModePill.textContent = "Unavailable";
+          otSampleMeta.textContent = (ot && ot.error) || "No archive outTemp rows";
+          otLiveVal.textContent = "--";
+          otLiveSub.textContent = "Indoor: -- · Extra1: --";
+          otBaseVal.textContent = "--";
+          otBaseSub.textContent = "--";
+          otCurrVal.textContent = "--";
+          otCurrSub.textContent = "--";
+          otGuardVal.textContent = "--";
+          otGuardSub.textContent = "--";
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 8;
+          td.className = "admin-empty";
+          td.textContent = (ot && ot.error) || "No outdoor temperature telemetry available.";
+          tr.append(td);
+          otDailyTbody.append(tr);
+          return;
+        }
+
+        const lat = ot.latest;
+        const cmp = ot.comparison || {};
+        const base = cmp.baseline || {};
+        const curr = cmp.current || {};
+
+        otSampleMeta.textContent = `Latest: ${lat.time || "--"} (${Number(lat.age_min || 0).toFixed(1)}m ago)`;
+        if (cmp.mode === "relocation") {
+          otModePill.className = "pill ok";
+          otModePill.textContent = `Relocated ${ot.relocated_since}`;
+          otRelocHint.textContent = `Comparing Pre-Move vs Post-Move since ${ot.relocated_since} (OUTTEMP_RELOCATED_SINCE)`;
+        } else {
+          otModePill.className = "pill dc";
+          otModePill.textContent = "Rolling Baseline";
+          otRelocHint.textContent = "Set OUTTEMP_RELOCATED_SINCE=YYYY-MM-DD in .env to lock in a pre/post move split";
+        }
+
+        otLiveVal.textContent = lat.out_c !== null && lat.out_c !== undefined ? `${Number(lat.out_c).toFixed(1)} °C` : "--";
+        const inStr = lat.in_c !== null && lat.in_c !== undefined ? `${Number(lat.in_c).toFixed(1)} °C` : "--";
+        const ex1Str = lat.extra1_c !== null && lat.extra1_c !== undefined ? `${Number(lat.extra1_c).toFixed(1)} °C` : "--";
+        const dStr = lat.delta_extra1_c !== null && lat.delta_extra1_c !== undefined
+          ? ` (Δ ${formatSigned(lat.delta_extra1_c, 1, " °C")})`
+          : "";
+        otLiveSub.textContent = `Indoor: ${inStr} · Extra1: ${ex1Str}${dStr}`;
+
+        otBaseLbl.textContent = base.label || "Baseline";
+        otBaseVal.textContent = base.avg_high_c !== null && base.avg_high_c !== undefined
+          ? `${Number(base.avg_low_c).toFixed(1)}–${Number(base.avg_high_c).toFixed(1)} °C`
+          : "--";
+        otBaseSub.textContent = base.days
+          ? `${base.days}d · Avg swing ${Number(base.avg_swing_c || 0).toFixed(1)} °C · Peak ${Number(base.abs_max_c || 0).toFixed(1)} °C`
+          : "Insufficient baseline samples";
+
+        otCurrLbl.textContent = curr.label || "Current";
+        otCurrVal.textContent = curr.avg_high_c !== null && curr.avg_high_c !== undefined
+          ? `${Number(curr.avg_low_c).toFixed(1)}–${Number(curr.avg_high_c).toFixed(1)} °C`
+          : "--";
+        const diffParts = [];
+        if (cmp.avg_high_diff_c !== null && cmp.avg_high_diff_c !== undefined) {
+          diffParts.push(`Δ High ${formatSigned(cmp.avg_high_diff_c, 1, " °C")}`);
+        }
+        if (cmp.avg_swing_diff_c !== null && cmp.avg_swing_diff_c !== undefined) {
+          diffParts.push(`Δ Swing ${formatSigned(cmp.avg_swing_diff_c, 1, " °C")}`);
+        }
+        otCurrSub.textContent = curr.days
+          ? `${curr.days}d · ${diffParts.join(" · ") || `Avg swing ${Number(curr.avg_swing_c || 0).toFixed(1)} °C`}`
+          : "Insufficient current samples";
+
+        otGuardVal.textContent = ot.valid_since ? `Since ${ot.valid_since}` : "Not set";
+        otGuardVal.className = `wd-val ${ot.valid_since ? "ok" : "warn"}`;
+        otGuardSub.textContent = ot.valid_since
+          ? `${Number(ot.excluded_rows || 0).toLocaleString("en-AU")} pre-cutoff rows excluded from records`
+          : "OUTTEMP_VALID_SINCE not configured";
+
+        const daily = Array.isArray(ot.daily_7d) ? ot.daily_7d : [];
+        if (daily.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 8;
+          td.className = "admin-empty";
+          td.textContent = "No archive outTemp rows in the last 7 days.";
+          tr.append(td);
+          otDailyTbody.append(tr);
+          return;
+        }
+
+        for (const day of daily) {
+          const tr = document.createElement("tr");
+          if (day.is_today) tr.className = "is-today";
+
+          const tdDate = document.createElement("td");
+          const strong = document.createElement("strong");
+          strong.textContent = day.label || day.date;
+          tdDate.append(strong);
+
+          const tdPeriod = document.createElement("td");
+          if (day.period === "post_move") {
+            tdPeriod.append(makePill("Post-Move", "ok"));
+          } else if (day.period === "pre_move") {
+            tdPeriod.append(makePill("Pre-Move", "warn"));
+          } else if (day.period === "excluded") {
+            tdPeriod.append(makePill("Excluded", "crit"));
+          } else {
+            tdPeriod.append(makePill("Valid", "dc"));
+          }
+
+          const tdLow = document.createElement("td");
+          tdLow.textContent = `${Number(day.min_c).toFixed(1)} °C `;
+          const lowTime = document.createElement("span");
+          lowTime.className = "admin-sub";
+          lowTime.textContent = `(${day.min_time || "--"})`;
+          tdLow.append(lowTime);
+
+          const tdHigh = document.createElement("td");
+          tdHigh.textContent = `${Number(day.max_c).toFixed(1)} °C `;
+          const highTime = document.createElement("span");
+          highTime.className = "admin-sub";
+          highTime.textContent = `(${day.max_time || "--"})`;
+          tdHigh.append(highTime);
+
+          const tdSwing = document.createElement("td");
+          tdSwing.className = "num mono";
+          tdSwing.textContent = `${Number(day.swing_c).toFixed(1)} °C`;
+
+          const tdAvg = document.createElement("td");
+          tdAvg.className = "num mono";
+          tdAvg.textContent = `${Number(day.avg_c).toFixed(1)} °C`;
+
+          const tdDelta = document.createElement("td");
+          tdDelta.className = "num mono admin-sub";
+          tdDelta.textContent = formatSigned(day.avg_delta_extra1_c, 1, " °C");
+
+          const tdSamples = document.createElement("td");
+          tdSamples.className = "num admin-sub";
+          tdSamples.textContent = String(day.samples ?? 0);
+
+          tr.append(tdDate, tdPeriod, tdLow, tdHigh, tdSwing, tdAvg, tdDelta, tdSamples);
+          otDailyTbody.append(tr);
+        }
+      }
+
       function renderSanitizedConfig(config) {
         cfgGroupsEl.replaceChildren();
         const sourceFilter = cfgSourceFilter.value || "all";
@@ -1875,6 +2352,8 @@
 
         const c = data.caches || {};
         const cfg = data.config || {};
+        const inv = data.inverter || null;
+        const ot = data.outtemp || null;
 
         const present = Number(c.present_count || 0);
         const totalSpecs = Number(c.total_specs || 0);
@@ -1903,13 +2382,24 @@
         dkpiCfgKeys.textContent = String(cfg.total_keys || (envCount + defCount));
         dkpiCfgSub.textContent = `${envCount} from .env · ${defCount} defaults`;
 
-        tabPillDiagnostics.className = `pill ${present > 0 ? "dc" : ""}`.trim();
-        tabPillDiagnostics.textContent = `${present}/${totalSpecs}`;
+        const invRawStatus = inv && inv.latest ? inv.latest.raw_status : null;
+        if (invRawStatus === "crit") {
+          tabPillDiagnostics.className = "pill crit";
+          tabPillDiagnostics.textContent = inv.latest.raw_label || "Inv Err";
+        } else if (invRawStatus === "warn") {
+          tabPillDiagnostics.className = "pill warn";
+          tabPillDiagnostics.textContent = inv.latest.raw_label || "Inv Warn";
+        } else {
+          tabPillDiagnostics.className = `pill ${present > 0 ? "dc" : ""}`.trim();
+          tabPillDiagnostics.textContent = `${present}/${totalSpecs}`;
+        }
 
         btnFlushAll.disabled = totalFiles === 0;
         btnFlushAll.textContent = totalFiles > 0 ? `Flush All (${totalFiles})` : "Flush All Caches";
 
         renderCachesTable(c, data.generated_ts);
+        renderInverterDiagnostics(inv);
+        renderOutTempDiagnostics(ot);
         renderSanitizedConfig(cfg);
       }
 
@@ -1918,6 +2408,11 @@
         if (lastDiagnosticsData) {
           renderCachesTable(lastDiagnosticsData.caches, lastDiagnosticsData.generated_ts);
           updateLiveTimers();
+        }
+      });
+      invEventFilter.addEventListener("change", () => {
+        if (lastDiagnosticsData) {
+          renderInverterEventsTable(lastDiagnosticsData.inverter);
         }
       });
       cfgSourceFilter.addEventListener("change", () => {
