@@ -54,6 +54,18 @@ CAPITALS_CACHE_FILE = Path("/tmp/weatherwall_capitals_cache.json")
 RECORDS_CACHE_TTL = int(os.getenv("RECORDS_CACHE_TTL", "600"))
 RECORDS_CACHE_DIR = Path("/tmp")
 
+OUTTEMP_VALID_SINCE = os.getenv("OUTTEMP_VALID_SINCE", "").strip()
+try:
+    _outtemp_since_dt = (
+        datetime.strptime(OUTTEMP_VALID_SINCE, "%Y-%m-%d").replace(tzinfo=TIMEZONE)
+        if OUTTEMP_VALID_SINCE
+        else None
+    )
+except ValueError:
+    _outtemp_since_dt = None
+OUTTEMP_VALID_SINCE_EPOCH = int(_outtemp_since_dt.timestamp()) if _outtemp_since_dt else None
+OUTTEMP_VALID_SINCE_DATE = _outtemp_since_dt.date() if _outtemp_since_dt else None
+
 FORECAST_CACHE_TTL = int(os.getenv("FORECAST_CACHE_TTL", "1800"))
 FORECAST_CACHE_FILE = Path("/tmp/weatherwall_forecast_cache.json")
 
@@ -1953,6 +1965,16 @@ def get_station_records(
     d_date_clause = "AND d.dateTime >= %s" if since_epoch is not None else ""
     params = (since_epoch,) if since_epoch is not None else ()
 
+    temp_since_epoch = since_epoch
+    if OUTTEMP_VALID_SINCE_EPOCH is not None:
+        temp_since_epoch = (
+            OUTTEMP_VALID_SINCE_EPOCH
+            if temp_since_epoch is None
+            else max(temp_since_epoch, OUTTEMP_VALID_SINCE_EPOCH)
+        )
+    temp_date_clause = "AND dateTime >= %s" if temp_since_epoch is not None else ""
+    temp_params = (temp_since_epoch,) if temp_since_epoch is not None else ()
+
     try:
         conn = get_db()
         with conn.cursor() as cur:
@@ -1970,18 +1992,18 @@ def get_station_records(
             high_temp = _safe_one(cur, f"""
                 SELECT max AS val, maxtime AS ts
                 FROM archive_day_outTemp
-                WHERE max IS NOT NULL {date_clause}
+                WHERE max IS NOT NULL {temp_date_clause}
                 ORDER BY max DESC, maxtime DESC
                 LIMIT 1
-            """, params)
+            """, temp_params)
 
             low_temp = _safe_one(cur, f"""
                 SELECT min AS val, mintime AS ts
                 FROM archive_day_outTemp
-                WHERE min IS NOT NULL {date_clause}
+                WHERE min IS NOT NULL {temp_date_clause}
                 ORDER BY min ASC, mintime DESC
                 LIMIT 1
-            """, params)
+            """, temp_params)
 
             high_gust = _safe_one(cur, f"""
                 SELECT max AS val, maxtime AS ts, max_dir AS dir_deg
@@ -2801,12 +2823,24 @@ def get_on_this_day():
                 raise HTTPException(status_code=404, detail="No WeeWX records found")
             units = unit_row["usUnits"]
 
-            cur.execute("""
-                SELECT dateTime, min, max
-                FROM archive_day_outTemp
-                WHERE min IS NOT NULL OR max IS NOT NULL
-                ORDER BY dateTime ASC
-            """)
+            if OUTTEMP_VALID_SINCE_EPOCH is not None:
+                cur.execute(
+                    """
+                    SELECT dateTime, min, max
+                    FROM archive_day_outTemp
+                    WHERE (min IS NOT NULL OR max IS NOT NULL)
+                      AND dateTime >= %s
+                    ORDER BY dateTime ASC
+                    """,
+                    (OUTTEMP_VALID_SINCE_EPOCH,),
+                )
+            else:
+                cur.execute("""
+                    SELECT dateTime, min, max
+                    FROM archive_day_outTemp
+                    WHERE min IS NOT NULL OR max IS NOT NULL
+                    ORDER BY dateTime ASC
+                """)
             temp_rows = cur.fetchall() or []
 
             cur.execute("""
@@ -3037,12 +3071,24 @@ def get_climate_matrix():
             """)
             rain_rows = cur.fetchall() or []
 
-            cur.execute("""
-                SELECT dateTime, min, max
-                FROM archive_day_outTemp
-                WHERE min IS NOT NULL OR max IS NOT NULL
-                ORDER BY dateTime ASC
-            """)
+            if OUTTEMP_VALID_SINCE_EPOCH is not None:
+                cur.execute(
+                    """
+                    SELECT dateTime, min, max
+                    FROM archive_day_outTemp
+                    WHERE (min IS NOT NULL OR max IS NOT NULL)
+                      AND dateTime >= %s
+                    ORDER BY dateTime ASC
+                    """,
+                    (OUTTEMP_VALID_SINCE_EPOCH,),
+                )
+            else:
+                cur.execute("""
+                    SELECT dateTime, min, max
+                    FROM archive_day_outTemp
+                    WHERE min IS NOT NULL OR max IS NOT NULL
+                    ORDER BY dateTime ASC
+                """)
             temp_rows = cur.fetchall() or []
         conn.close()
     except pymysql.MySQLError as exc:
