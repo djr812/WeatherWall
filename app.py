@@ -174,6 +174,12 @@ SOLAR_LEDGER_CACHE_FILE = Path("/tmp/weatherwall_solar_ledger_cache.json")
 SOLAR_FORECAST_CACHE_TTL = int(os.getenv("SOLAR_FORECAST_CACHE_TTL", "1800"))
 SOLAR_FORECAST_CACHE_FILE = Path("/tmp/weatherwall_solar_forecast_cache.json")
 SOLAR_INVERTER_MAX_KW = float(os.getenv("SOLAR_INVERTER_MAX_KW", "0"))
+SOLAR_IGNORE_STANDBY_WARNINGS: set[int] = {
+    int(code.strip())
+    for code in os.getenv("SOLAR_IGNORE_STANDBY_WARNINGS", "122,123,129").split(",")
+    if code.strip().isdigit()
+}
+SOLAR_IGNORE_WARN_MAX_PV_W = int(os.getenv("SOLAR_IGNORE_WARN_MAX_PV_W", "60"))
 
 CREEK_CACHE_TTL = int(os.getenv("CREEK_CACHE_TTL", "600"))
 CREEK_CACHE_FILE = Path("/tmp/weatherwall_creek_cache.json")
@@ -5162,6 +5168,10 @@ def _eval_solar_status(
     ac_w = latest.get("ac_w") or 0
     ppv1_w = latest.get("ppv1_w") or 0
     ppv2_w = latest.get("ppv2_w") or 0
+    ppv_w = latest.get("ppv_w")
+    if ppv_w is None:
+        ppv_w = ppv1_w + ppv2_w
+    work_mode = latest.get("work_mode")
     vgrid = latest.get("vgrid_v")
     temp_c = latest.get("temp_c")
     temp_air = latest.get("temp_air_c")
@@ -5205,7 +5215,12 @@ def _eval_solar_status(
             "badge": "Running Hot",
             "detail": f"Heatsink {float(temp_c or 0):.1f}°C · Internal air {float(temp_air or 0):.1f}°C",
         }
-    if warn != 0:
+    is_benign_standby_warn = (
+        warn in SOLAR_IGNORE_STANDBY_WARNINGS
+        and ppv_w <= SOLAR_IGNORE_WARN_MAX_PV_W
+        and (work_mode is None or work_mode in (0, 1, 5))
+    )
+    if warn != 0 and not is_benign_standby_warn:
         return {
             "state": "warn",
             "badge": f"Warning ({warn})",
