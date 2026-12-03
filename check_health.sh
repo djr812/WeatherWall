@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WeatherWall stack health check: service, timers, HTTP, journald warnings, MySQL freshness, and disk space.
+# WeatherWall & WeeWX stack health check: services, timers, HTTP, journald warnings, MySQL freshness, and disk space.
 # Usage: ./check_health.sh ["24 hours ago"]
 
 set -u
@@ -14,7 +14,10 @@ if [[ ! -x "$PYTHON_BIN" ]]; then
   PYTHON_BIN="$(command -v python3)"
 fi
 
-MAIN_SERVICE="weatherwall.service"
+CORE_SERVICES=(
+  "weatherwall.service"
+  "weewx.service"
+)
 TIMERS=(
   "goodwe-poller.timer"
   "weatherwall-hk1000.timer"
@@ -22,6 +25,7 @@ TIMERS=(
 )
 ALL_UNITS=(
   "weatherwall"
+  "weewx"
   "goodwe-poller"
   "weatherwall-hk1000"
   "weatherwall-hk1000-watchdog"
@@ -45,16 +49,18 @@ fail() { printf "  %s[FAIL]%s %s\n" "$RED" "$RESET" "$1"; ISSUES=$((ISSUES + 1))
 
 printf "%s=== WeatherWall Health Check (%s) ===%s\n\n" "$BOLD" "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$RESET"
 
-# 1. Main FastAPI Service & Local HTTP Check
-printf "%s1. Web Service & HTTP%s\n" "$BOLD" "$RESET"
-if systemctl is-active --quiet "$MAIN_SERVICE"; then
-  PID="$(systemctl show "$MAIN_SERVICE" -p MainPID --value)"
-  STARTED="$(systemctl show "$MAIN_SERVICE" -p ActiveEnterTimestamp --value)"
-  ok "$MAIN_SERVICE is active (PID $PID, since $STARTED)"
-else
-  STATE="$(systemctl is-active "$MAIN_SERVICE" 2>/dev/null || true)"
-  fail "$MAIN_SERVICE is $STATE"
-fi
+# 1. Core Services & Local HTTP Check
+printf "%s1. Core Services & HTTP%s\n" "$BOLD" "$RESET"
+for svc in "${CORE_SERVICES[@]}"; do
+  if systemctl is-active --quiet "$svc"; then
+    PID="$(systemctl show "$svc" -p MainPID --value)"
+    STARTED="$(systemctl show "$svc" -p ActiveEnterTimestamp --value)"
+    ok "$svc is active (PID $PID, since $STARTED)"
+  else
+    STATE="$(systemctl is-active "$svc" 2>/dev/null || true)"
+    fail "$svc is $STATE"
+  fi
+done
 
 HTTP_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8050/ || echo "000")"
 if [[ "$HTTP_CODE" == "200" ]]; then
@@ -91,7 +97,7 @@ done
 
 if LOG_OUT="$(journalctl "${JOURNAL_ARGS[@]}" --since "$SINCE" -p warning..emerg --no-pager --quiet 2>&1)"; then
   if [[ -z "$LOG_OUT" ]]; then
-    ok "No warnings or errors across WeatherWall units"
+    ok "No warnings or errors across WeatherWall and WeeWX units"
   else
     LINE_COUNT="$(printf '%s\n' "$LOG_OUT" | wc -l)"
     warn "$LINE_COUNT warning/error log line(s) found:"
