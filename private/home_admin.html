@@ -353,6 +353,132 @@
     .btn-mini-warn:hover {
       background: rgba(245, 158, 11, 0.26);
     }
+    .btn-mini-danger {
+      border-color: rgba(248, 113, 113, 0.45);
+      background: rgba(239, 68, 68, 0.15);
+      color: #fecaca;
+    }
+    .btn-mini-danger:hover {
+      background: rgba(239, 68, 68, 0.28);
+      color: #fef2f2;
+    }
+    .add-user-box {
+      margin-bottom: 0.9rem;
+      padding: 0.9rem 1rem;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      display: flex;
+      flex-direction: column;
+      gap: 0.72rem;
+    }
+    .add-user-box[hidden] { display: none; }
+    .add-user-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.84rem;
+      color: var(--text);
+    }
+    .add-user-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.65rem;
+    }
+    @media (max-width: 960px) {
+      .add-user-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 560px) {
+      .add-user-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .add-user-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.26rem;
+    }
+    .add-user-field label {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    .add-user-input {
+      width: 100%;
+      box-sizing: border-box;
+      background: #0b1120;
+      color: var(--text);
+      border: 1px solid rgba(148, 163, 184, 0.34);
+      border-radius: 8px;
+      padding: 0.4rem 0.62rem;
+      font-size: 0.8rem;
+      font-family: inherit;
+    }
+    .add-user-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+    }
+    .add-user-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.7rem;
+      padding-top: 0.15rem;
+    }
+    .add-user-checks {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1rem;
+    }
+    .add-user-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.42rem;
+      font-size: 0.79rem;
+      color: #e2e8f0;
+      cursor: pointer;
+      user-select: none;
+    }
+    .add-user-check input {
+      accent-color: #38bdf8;
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+    .add-user-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .user-policy-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      margin-top: 0.18rem;
+      font-size: 0.74rem;
+      color: #cbd5e1;
+      cursor: pointer;
+      user-select: none;
+    }
+    .user-policy-check input {
+      accent-color: #f59e0b;
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+    }
+    .user-policy-check input:disabled {
+      cursor: wait;
+      opacity: 0.55;
+    }
     .reset-link-box {
       margin-bottom: 0.85rem;
       padding: 0.78rem 0.92rem;
@@ -815,10 +941,87 @@
           <div class="log-controls">
             <span class="admin-meta-line" id="configured-users-meta">Loading account overview...</span>
             <span class="pill" id="smtp-status-pill">SMTP --</span>
+            <button class="btn-mini btn-mini-ok" id="btn-toggle-add-user" type="button">+ Add User</button>
           </div>
         </div>
 
         <div class="flush-banner" id="user-action-banner" role="status" hidden></div>
+
+        <div class="add-user-box" id="add-user-box" role="region" aria-label="Create new user account" hidden>
+          <div class="add-user-head">
+            <strong>Create New Account (Argon2id)</strong>
+            <span class="admin-sub" id="add-user-pw-hint">Minimum 12 characters</span>
+          </div>
+          <form id="add-user-form" autocomplete="off">
+            <div class="add-user-grid">
+              <div class="add-user-field">
+                <label for="new-user-username">Username</label>
+                <input
+                  id="new-user-username"
+                  class="add-user-input"
+                  type="text"
+                  required
+                  minlength="2"
+                  maxlength="32"
+                  placeholder="e.g. alex"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="add-user-field">
+                <label for="new-user-email">Recovery Email (Optional)</label>
+                <input
+                  id="new-user-email"
+                  class="add-user-input"
+                  type="email"
+                  placeholder="name@example.com"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="add-user-field">
+                <label for="new-user-password">Initial Password</label>
+                <input
+                  id="new-user-password"
+                  class="add-user-input"
+                  type="password"
+                  required
+                  minlength="12"
+                  maxlength="128"
+                  placeholder="At least 12 characters"
+                  autocomplete="new-password"
+                />
+              </div>
+              <div class="add-user-field">
+                <label for="new-user-confirm">Confirm Password</label>
+                <input
+                  id="new-user-confirm"
+                  class="add-user-input"
+                  type="password"
+                  required
+                  minlength="12"
+                  maxlength="128"
+                  placeholder="Repeat password"
+                  autocomplete="new-password"
+                />
+              </div>
+            </div>
+            <div class="add-user-footer">
+              <div class="add-user-checks">
+                <label class="add-user-check">
+                  <input id="new-user-must-change" type="checkbox" checked />
+                  <span>Change password on next login</span>
+                </label>
+                <label class="add-user-check">
+                  <input id="new-user-is-admin" type="checkbox" />
+                  <span>Administrator access</span>
+                </label>
+              </div>
+              <div class="add-user-actions">
+                <button class="btn-mini btn-mini-ok" id="btn-create-user-submit" type="submit">Create Account</button>
+                <button class="btn-mini" id="btn-cancel-add-user" type="button">Cancel</button>
+              </div>
+            </div>
+          </form>
+        </div>
 
         <div class="reset-link-box" id="user-reset-box" role="region" aria-label="Generated one-time password reset link" hidden>
           <div class="reset-link-head">
@@ -846,7 +1049,7 @@
                 <th>Password Store</th>
                 <th>Recovery Email</th>
                 <th>Last Login / Failed (24h)</th>
-                <th class="num">Reset Actions</th>
+                <th class="num">Actions</th>
               </tr>
             </thead>
             <tbody id="configured-users-tbody">
@@ -1168,6 +1371,18 @@
       const activeTbody = document.getElementById("active-tbody");
       const configuredUsersMeta = document.getElementById("configured-users-meta");
       const smtpStatusPill = document.getElementById("smtp-status-pill");
+      const btnToggleAddUser = document.getElementById("btn-toggle-add-user");
+      const addUserBox = document.getElementById("add-user-box");
+      const addUserForm = document.getElementById("add-user-form");
+      const addUserPwHint = document.getElementById("add-user-pw-hint");
+      const newUserUsername = document.getElementById("new-user-username");
+      const newUserEmail = document.getElementById("new-user-email");
+      const newUserPassword = document.getElementById("new-user-password");
+      const newUserConfirm = document.getElementById("new-user-confirm");
+      const newUserMustChange = document.getElementById("new-user-must-change");
+      const newUserIsAdmin = document.getElementById("new-user-is-admin");
+      const btnCreateUserSubmit = document.getElementById("btn-create-user-submit");
+      const btnCancelAddUser = document.getElementById("btn-cancel-add-user");
       const userActionBanner = document.getElementById("user-action-banner");
       const userResetBox = document.getElementById("user-reset-box");
       const userResetHeadline = document.getElementById("user-reset-headline");
@@ -1723,6 +1938,168 @@
         userResetBox.hidden = true;
       });
 
+      function resetAddUserForm() {
+     addUserForm.reset();
+     newUserMustChange.checked = true;
+     newUserIsAdmin.checked = false;
+   }
+
+   btnToggleAddUser.addEventListener("click", () => {
+     const opening = addUserBox.hidden;
+     if (opening) {
+       const minLen = Number(lastSessionsSnapshot?.config?.password_min_len) || 12;
+       newUserPassword.minLength = minLen;
+       newUserConfirm.minLength = minLen;
+       addUserPwHint.textContent = `Minimum ${minLen} characters · Stored with Argon2id`;
+       addUserBox.hidden = false;
+       btnToggleAddUser.textContent = "Close Form";
+       window.setTimeout(() => newUserUsername.focus(), 0);
+     } else {
+       resetAddUserForm();
+       addUserBox.hidden = true;
+       btnToggleAddUser.textContent = "+ Add User";
+     }
+   });
+
+   btnCancelAddUser.addEventListener("click", () => {
+     resetAddUserForm();
+     addUserBox.hidden = true;
+     btnToggleAddUser.textContent = "+ Add User";
+   });
+
+   addUserForm.addEventListener("submit", async (ev) => {
+     ev.preventDefault();
+     const username = newUserUsername.value.trim();
+     const email = newUserEmail.value.trim();
+     const password = newUserPassword.value;
+     const confirmPassword = newUserConfirm.value;
+     const mustChange = Boolean(newUserMustChange.checked);
+     const isAdmin = Boolean(newUserIsAdmin.checked);
+     const minLen = Number(lastSessionsSnapshot?.config?.password_min_len) || 12;
+
+     if (!username) {
+       showUserBanner("Username is required.", true);
+       return;
+     }
+     if (password.length < minLen) {
+       showUserBanner(`Initial password must be at least ${minLen} characters long.`, true);
+       return;
+     }
+     if (password !== confirmPassword) {
+       showUserBanner("Initial password and confirmation do not match.", true);
+       return;
+     }
+
+     const controls = [
+       newUserUsername,
+       newUserEmail,
+       newUserPassword,
+       newUserConfirm,
+       newUserMustChange,
+       newUserIsAdmin,
+       btnCreateUserSubmit,
+       btnCancelAddUser,
+     ];
+     controls.forEach((el) => { el.disabled = true; });
+     btnCreateUserSubmit.textContent = "Creating...";
+
+     try {
+       const res = await fetch("/api/home/admin/users", {
+         method: "POST",
+         credentials: "same-origin",
+         cache: "no-store",
+         headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({
+           username,
+           email,
+           password,
+           confirm_password: confirmPassword,
+           must_change_password: mustChange,
+           is_admin: isAdmin,
+         }),
+       });
+       const data = await res.json().catch(() => ({}));
+       if (!res.ok) {
+         throw new Error(data.detail || `HTTP ${res.status}`);
+       }
+       resetAddUserForm();
+       addUserBox.hidden = true;
+       btnToggleAddUser.textContent = "+ Add User";
+       showUserBanner(data.message || `Account '${username}' created.`);
+       await loadSessionsData(true);
+     } catch (err) {
+       showUserBanner(`Could not create account '${username}': ${err.message}`, true);
+     } finally {
+       controls.forEach((el) => { el.disabled = false; });
+       btnCreateUserSubmit.textContent = "Create Account";
+     }
+   });
+
+   async function toggleUserMustChangePassword(username, required, checkboxEl) {
+     checkboxEl.disabled = true;
+     try {
+       const res = await fetch(
+         `/api/home/admin/users/${encodeURIComponent(username)}/must-change-password`,
+         {
+           method: "POST",
+           credentials: "same-origin",
+           cache: "no-store",
+           headers: { "Content-Type": "application/json" },
+           body: JSON.stringify({ must_change_password: Boolean(required) }),
+         }
+       );
+       const data = await res.json().catch(() => ({}));
+       if (!res.ok) {
+         throw new Error(data.detail || `HTTP ${res.status}`);
+       }
+       showUserBanner(data.message || `Updated password policy for ${username}.`);
+       await loadSessionsData(true);
+     } catch (err) {
+       checkboxEl.checked = !required;
+       checkboxEl.disabled = false;
+       showUserBanner(`Could not update password requirement for ${username}: ${err.message}`, true);
+     }
+   }
+
+   async function deleteUserAccount(userObj, btn) {
+     const username = userObj.username;
+     const activeCount = Number(userObj.active_sessions || 0);
+     const sessWarn = activeCount > 0
+       ? ` This will immediately revoke ${activeCount} active session(s).`
+       : "";
+     if (
+       !window.confirm(
+         `Delete account "${username}" permanently?${sessWarn} This cannot be undone.`
+       )
+     ) {
+       return;
+     }
+
+     const origText = btn.textContent;
+     btn.disabled = true;
+     btn.textContent = "Deleting...";
+     try {
+       const res = await fetch(`/api/home/admin/users/${encodeURIComponent(username)}`, {
+         method: "DELETE",
+         credentials: "same-origin",
+         cache: "no-store",
+       });
+       const data = await res.json().catch(() => ({}));
+       if (!res.ok) {
+         throw new Error(data.detail || `HTTP ${res.status}`);
+       }
+       if (editingEmailUser === username) {
+         editingEmailUser = null;
+       }
+       showUserBanner(data.message || `Account '${username}' deleted.`);
+       await loadSessionsData(true);
+     } catch (err) {
+       btn.disabled = false;
+       btn.textContent = origText;
+       showUserBanner(`Could not delete account '${username}': ${err.message}`, true);
+     }
+   }
+
       async function saveUserEmail(username, emailValue, controls) {
         controls.forEach((el) => { el.disabled = true; });
         try {
@@ -1981,29 +2358,46 @@
           acctStack.append(topLine, pillRow);
           tdAccount.append(acctStack);
 
-          // 2. Password Store (Argon2id vs .env) + Updated + Pending Reset
-          const tdPw = document.createElement("td");
-          const pwStack = document.createElement("div");
-          pwStack.className = "user-cell-stack";
+          // 2. Password Store (Argon2id) + Updated + Pending Reset + Change-on-Next-Login Checkbox
+       const tdPw = document.createElement("td");
+       const pwStack = document.createElement("div");
+       pwStack.className = "user-cell-stack";
 
-          const pwPills = document.createElement("div");
-          pwPills.className = "user-pill-row";
-          const isArgon = Boolean(u.has_db_password);
-          pwPills.append(
-            makePill(u.password_source || (isArgon ? "Argon2id" : ".env"), isArgon ? "ok" : "warn")
-          );
-          if (u.has_pending_reset) {
-            pwPills.append(makePill("Reset Pending", "dc"));
-          }
+       const pwPills = document.createElement("div");
+       pwPills.className = "user-pill-row";
+       const isArgon = Boolean(u.has_db_password);
+       pwPills.append(
+         makePill(u.password_source || (isArgon ? "Argon2id" : "Unset"), isArgon ? "ok" : "warn")
+       );
+       if (u.has_pending_reset) {
+         pwPills.append(makePill("Reset Pending", "dc"));
+       }
+       if (u.must_change_password) {
+         pwPills.append(makePill("Change Next Login", "warn"));
+       }
 
-          const pwMeta = document.createElement("span");
-          pwMeta.className = "admin-sub";
-          pwMeta.textContent = u.password_updated_ts
-            ? `Updated ${u.password_updated_time}`
-            : "Using .env fallback";
+       const pwMeta = document.createElement("span");
+       pwMeta.className = "admin-sub";
+       pwMeta.textContent = u.password_updated_ts
+         ? `Updated ${u.password_updated_time}`
+         : "Password unset";
 
-          pwStack.append(pwPills, pwMeta);
-          tdPw.append(pwStack);
+       const policyLabel = document.createElement("label");
+       policyLabel.className = "user-policy-check";
+       policyLabel.title = "Existing sessions finish normally; user must set a new password on their next sign-in";
+       const policyChk = document.createElement("input");
+       policyChk.type = "checkbox";
+       policyChk.checked = Boolean(u.must_change_password);
+       policyChk.setAttribute("aria-label", `Require ${u.username} to change password on next login`);
+       policyChk.addEventListener("change", () => {
+         toggleUserMustChangePassword(u.username, policyChk.checked, policyChk);
+       });
+       const policyText = document.createElement("span");
+       policyText.textContent = "Change password on next login";
+       policyLabel.append(policyChk, policyText);
+
+       pwStack.append(pwPills, pwMeta, policyLabel);
+       tdPw.append(pwStack);
 
           // 3. Recovery Email (view / inline edit)
           const tdEmail = document.createElement("td");
@@ -2131,36 +2525,50 @@
           loginStack.append(loginTop, loginSub);
           tdLogin.append(loginStack);
 
-          // 5. Reset Actions
-          const tdActions = document.createElement("td");
-          tdActions.className = "num";
-          const actGroup = document.createElement("div");
-          actGroup.className = "user-actions-group";
+          // 5. Actions (Reset + Delete)
+       const tdActions = document.createElement("td");
+       tdActions.className = "num";
+       const actGroup = document.createElement("div");
+       actGroup.className = "user-actions-group";
 
-          const btnEmailReset = document.createElement("button");
-          btnEmailReset.type = "button";
-          btnEmailReset.className = "btn-mini btn-mini-accent";
-          btnEmailReset.textContent = "Email Reset";
-          if (!smtpConfigured) {
-            btnEmailReset.disabled = true;
-            btnEmailReset.title = "SMTP is not configured in .env";
-          } else if (!u.email) {
-            btnEmailReset.disabled = true;
-            btnEmailReset.title = "Set a recovery email first";
-          } else {
-            btnEmailReset.title = `Email a single-use reset link to ${u.email}`;
-            btnEmailReset.addEventListener("click", () => triggerUserResetLink(u, true, btnEmailReset));
-          }
+       const btnEmailReset = document.createElement("button");
+       btnEmailReset.type = "button";
+       btnEmailReset.className = "btn-mini btn-mini-accent";
+       btnEmailReset.textContent = "Email Reset";
+       if (!smtpConfigured) {
+         btnEmailReset.disabled = true;
+         btnEmailReset.title = "SMTP is not configured in .env";
+       } else if (!u.email) {
+         btnEmailReset.disabled = true;
+         btnEmailReset.title = "Set a recovery email first";
+       } else {
+         btnEmailReset.title = `Email a single-use reset link to ${u.email}`;
+         btnEmailReset.addEventListener("click", () => triggerUserResetLink(u, true, btnEmailReset));
+       }
 
-          const btnCopyLink = document.createElement("button");
-          btnCopyLink.type = "button";
-          btnCopyLink.className = "btn-mini";
-          btnCopyLink.textContent = "Copy Link";
-          btnCopyLink.title = "Generate a copyable single-use reset link without emailing";
-          btnCopyLink.addEventListener("click", () => triggerUserResetLink(u, false, btnCopyLink));
+       const btnCopyLink = document.createElement("button");
+       btnCopyLink.type = "button";
+       btnCopyLink.className = "btn-mini";
+       btnCopyLink.textContent = "Copy Link";
+       btnCopyLink.title = "Generate a copyable single-use reset link without emailing";
+       btnCopyLink.addEventListener("click", () => triggerUserResetLink(u, false, btnCopyLink));
 
-          actGroup.append(btnEmailReset, btnCopyLink);
-          tdActions.append(actGroup);
+       const btnDelete = document.createElement("button");
+       btnDelete.type = "button";
+       btnDelete.className = "btn-mini btn-mini-danger";
+       btnDelete.textContent = "Delete";
+       if (!u.can_delete) {
+         btnDelete.disabled = true;
+         btnDelete.title = u.is_self
+           ? "You cannot delete your own signed-in account"
+           : "Cannot delete the last administrator account";
+       } else {
+         btnDelete.title = `Delete account "${u.username}"`;
+         btnDelete.addEventListener("click", () => deleteUserAccount(u, btnDelete));
+       }
+
+       actGroup.append(btnEmailReset, btnCopyLink, btnDelete);
+       tdActions.append(actGroup);
 
           tr.append(tdAccount, tdPw, tdEmail, tdLogin, tdActions);
           configuredUsersTbody.append(tr);
@@ -2272,6 +2680,12 @@
             tdType.append(makePill("Locked", "crit"));
           } else if (typeKey === "unlock") {
             tdType.append(makePill("Unlocked", "ok"));
+          } else if (typeKey === "user_created") {
+            tdType.append(makePill("User Added", "ok"));
+          } else if (typeKey === "user_deleted") {
+            tdType.append(makePill("User Deleted", "crit"));
+          } else if (typeKey === "password_policy") {
+            tdType.append(makePill("PW Policy", "warn"));
           } else if (typeKey.includes("password_change")) {
             tdType.append(makePill("PW Changed", "ok"));
           } else if (typeKey.includes("password_reset") || typeKey === "reset_complete") {

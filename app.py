@@ -506,42 +506,8 @@ def _resolve_current_condition(
         }
     return None
 
-def _get_home_users() -> dict[str, str]:
-    users: dict[str, str] = {}
-
-    # Keep the existing single-user .env login working
-    primary_user = os.getenv("HOME_STATUS_USER", "dave").strip()
-    primary_pass = os.getenv("HOME_STATUS_PASS", "")
-    if primary_user and primary_pass:
-        users[primary_user] = primary_pass
-
-    # Extra logins via HOME_STATUS_USERS in .env
-    # Supports comma-separated (user2:pass2,user3:pass3) or JSON ({"user2":"pass2"})
-    raw_extra = os.getenv("HOME_STATUS_USERS", "").strip()
-    if raw_extra:
-        if raw_extra.startswith("{"):
-            try:
-                parsed = json.loads(raw_extra)
-                if isinstance(parsed, dict):
-                    for u, p in parsed.items():
-                        u_str = str(u).strip()
-                        p_str = str(p)
-                        if u_str and p_str:
-                            users[u_str] = p_str
-            except ValueError:
-                pass
-        else:
-            for entry in raw_extra.split(","):
-                entry = entry.strip()
-                if ":" not in entry:
-                    continue
-                u_str, p_str = entry.split(":", 1)
-                u_str = u_str.strip()
-                p_str = p_str.strip()
-                if u_str and p_str:
-                    users[u_str] = p_str
-
-    return users
+class _HomePasswordChangeRequired(Exception):
+    pass
 
 
 def _sanitize_next_url(next_url: str | None) -> str:
@@ -566,24 +532,19 @@ def _is_https_request(request: Request) -> bool:
 
 
 def _verify_home_credentials(username: str, password: str) -> str | None:
-    users = _get_home_users()
-    if not users:
+    if not home_auth.has_any_users():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No /home logins configured in .env (set HOME_STATUS_PASS or HOME_STATUS_USERS)",
+            detail="No /home accounts configured in home_auth.db (create one via home_auth.py --create-user)",
         )
-    return home_auth.authenticate_user(username, password, env_users=users)
-
-
-home_auth.sync_env_users(_get_home_users())
+    return home_auth.authenticate_user(username, password)
 
 
 def require_home_auth(request: Request) -> str:
-    users = _get_home_users()
-    if not users:
+    if not home_auth.has_any_users():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No /home logins configured in .env (set HOME_STATUS_PASS or HOME_STATUS_USERS)",
+            detail="No /home accounts configured in home_auth.db (create one via home_auth.py --create-user)",
         )
 
     raw_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
@@ -606,6 +567,15 @@ def require_home_auth(request: Request) -> str:
 
     request.state.home_session = session
     request.state.home_raw_token = raw_token
+
+    if session.get("must_change_password") and request.url.path != "/home/password":
+        if request.url.path.startswith("/api/"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Password change required before accessing this resource.",
+            )
+        raise _HomePasswordChangeRequired()
+
     return session["username"]
 
 
@@ -5134,11 +5104,11 @@ def _render_password_page(
     if not page_path.is_file():
         raise HTTPException(status_code=404, detail="Private page home_password.html not found")
 
-    record = home_auth.get_user_record(user, env_users=_get_home_users()) or {
+    record = home_auth.get_user_record(user) or {
         "username": user,
         "display_name": home_auth.format_display_name(user),
         "email": "",
-        "password_source": ".env",
+        "password_source": "Argon2id",
         "password_updated_time": "--",
     }
 
@@ -5238,6 +5208,18 @@ def _render_reset_page(
     )
 
 
+@app.exception_handler(_HomePasswordChangeRequired)
+async def _home_password_change_required_handler(
+    _request: Request,
+    _exc: _HomePasswordChangeRequired,
+):
+    return RedirectResponse(
+        url="/home/password?forced=1",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers=_SENSITIVE_PAGE_HEADERS,
+    )
+
+
 @app.get("/home/login", include_in_schema=False)
 def get_home_login_page(
     request: Request,
@@ -5251,7 +5233,13 @@ def get_home_login_page(
     )
     raw_token = request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME)
     if raw_token:
-        if home_auth.validate_session(raw_token, ip_address=client_ip, touch=False):
+        existing_session = home_auth.validate_session(raw_token, ip_address=client_ip, touch=False)
+        if existing_session:
+            if existing_session.get("must_change_password"):
+                return RedirectResponse(
+                    url="/home/password?forced=1",
+                    status_code=status.HTTP_303_SEE_OTHER,
+                )
             return RedirectResponse(url=safe_next, status_code=status.HTTP_303_SEE_OTHER)
 
     user_lock = home_auth.check_rate_limit(client_ip, scope="user")
@@ -5379,7 +5367,13 @@ async def post_home_login(request: Request):
         user_agent=request.headers.get("user-agent", ""),
     )
 
-    resp = RedirectResponse(url=safe_next, status_code=status.HTTP_303_SEE_OTHER)
+    redirect_target = (
+        "/home/password?forced=1"
+        if home_auth.user_requires_password_change(matched_user)
+        else safe_next
+    )
+
+    resp = RedirectResponse(url=redirect_target, status_code=status.HTTP_303_SEE_OTHER)
     resp.set_cookie(
         key=home_auth.HOME_SESSION_COOKIE_NAME,
         value=raw_token,
@@ -5390,6 +5384,7 @@ async def post_home_login(request: Request):
         path="/",
     )
     return resp
+
 
 @app.post("/home/logout", include_in_schema=False)
 def post_home_logout(request: Request):
@@ -5411,20 +5406,38 @@ def post_home_logout(request: Request):
     )
     return resp
 
+
 @app.get("/home/password", include_in_schema=False)
 def get_home_password_page(
+    request: Request,
     updated: str = "",
     revoked: int = 0,
+    forced: str = "",
+    unlocked: str = "",
     user: str = Depends(require_home_auth),
 ):
+    session = getattr(request.state, "home_session", None) or {}
+    must_change_now = bool(session.get("must_change_password"))
+
     info_msg = None
-    if updated == "1":
+    error_msg = None
+    if must_change_now or (forced == "1" and updated != "1"):
+        error_msg = (
+            "An administrator has required a password change before you can continue. "
+            "Please enter your current password and choose a new password below."
+        )
+    elif updated == "1":
+        unlock_note = " Your Home Status access is now unlocked." if unlocked == "1" else ""
         if revoked > 0:
             sess_word = "session" if revoked == 1 else "sessions"
-            info_msg = f"Your password has been updated and {revoked} other active {sess_word} signed out."
+            info_msg = (
+                f"Your password has been updated and {revoked} other active {sess_word} signed out."
+                f"{unlock_note}"
+            )
         else:
-            info_msg = "Your password has been updated."
-    return _render_password_page(user=user, info_msg=info_msg)
+            info_msg = f"Your password has been updated.{unlock_note}"
+
+    return _render_password_page(user=user, error_msg=error_msg, info_msg=info_msg)
 
 
 @app.post("/home/password", include_in_schema=False)
@@ -5442,6 +5455,8 @@ async def post_home_password(
         request.headers,
         request.client.host if request.client else None,
     )
+    session = getattr(request.state, "home_session", None) or {}
+    was_forced = bool(session.get("must_change_password"))
     current_raw_token = getattr(request.state, "home_raw_token", None) or request.cookies.get(
         home_auth.HOME_SESSION_COOKIE_NAME
     )
@@ -5453,7 +5468,6 @@ async def post_home_password(
         confirm_password=confirm_password,
         current_raw_token=current_raw_token,
         ip_address=client_ip,
-        env_users=_get_home_users(),
     )
     if not ok:
         return _render_password_page(
@@ -5462,8 +5476,9 @@ async def post_home_password(
             status_code=status.HTTP_400_BAD_REQUEST,
         )
 
+    unlocked_qs = "&unlocked=1" if was_forced else ""
     return RedirectResponse(
-        url=f"/home/password?updated=1&revoked={revoked}",
+        url=f"/home/password?updated=1&revoked={revoked}{unlocked_qs}",
         status_code=status.HTTP_303_SEE_OTHER,
         headers=_SENSITIVE_PAGE_HEADERS,
     )
@@ -5500,15 +5515,13 @@ async def post_home_forgot_password(request: Request):
         resp.headers["Retry-After"] = str(lock["retry_after_sec"])
         return resp
 
-    env_users = _get_home_users()
-    record = home_auth.find_user_for_reset(identifier, env_users=env_users)
+    record = home_auth.find_user_for_reset(identifier)
     if record and record.get("email"):
         if home_mail.is_smtp_configured():
             reset_info = home_auth.create_password_reset_token(
                 username=record["username"],
                 requested_ip=client_ip,
                 created_by="self",
-                env_users=env_users,
             )
             sent, detail = await asyncio.to_thread(
                 home_mail.send_password_reset_email,
@@ -5530,7 +5543,6 @@ async def post_home_forgot_password(request: Request):
                 flush=True,
             )
 
-    # Always return the same generic response regardless of whether the account/email exists
     generic_msg = (
         "If an account matches that username or email and has a recovery address on file, "
         f"a single-use password reset link has been sent (valid for {home_auth.HOME_RESET_TTL_MIN} minutes)."
@@ -5623,17 +5635,16 @@ def get_home_admin_data(
     raw_token = getattr(request.state, "home_raw_token", None) or request.cookies.get(
         home_auth.HOME_SESSION_COOKIE_NAME
     )
-    configured_usernames = list(_get_home_users().keys())
     snapshot = home_auth.get_admin_snapshot(
         current_raw_token=raw_token,
         event_limit=20,
-        configured_usernames=configured_usernames,
     )
     snapshot["smtp"] = home_mail.get_smtp_status()
     return JSONResponse(
         content=snapshot,
         headers={"Cache-Control": "no-store, private"},
     )
+
 
 @app.post("/api/home/admin/sessions/{session_id}/revoke", include_in_schema=False)
 def post_home_admin_revoke_session(
@@ -5654,6 +5665,7 @@ def post_home_admin_revoke_session(
         content={"ok": True, "revoked": revoked},
         headers={"Cache-Control": "no-store, private"},
     )
+
 
 @app.post("/api/home/admin/unlock-ip", include_in_schema=False)
 async def post_home_admin_unlock_ip(
@@ -5681,14 +5693,145 @@ async def post_home_admin_unlock_ip(
         headers={"Cache-Control": "no-store, private"},
     )
 
+
+@app.post("/api/home/admin/users", include_in_schema=False)
+async def post_home_admin_create_user(
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    data = payload if isinstance(payload, dict) else {}
+
+    username = str(data.get("username") or "").strip()
+    password = str(data.get("password") or "")
+    confirm_raw = data.get("confirm_password")
+    confirm_password = str(confirm_raw) if confirm_raw is not None else None
+    email = str(data.get("email") or "").strip()
+    is_admin = bool(data.get("is_admin", False))
+    must_change_password = bool(data.get("must_change_password", True))
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    ok, msg, created = home_auth.create_user(
+        username=username,
+        password=password,
+        confirm_password=confirm_password,
+        email=email,
+        is_admin=is_admin,
+        must_change_password=must_change_password,
+        acted_by=admin_user,
+        ip_address=client_ip,
+    )
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=msg,
+        )
+
+    return JSONResponse(
+        content={"ok": True, "message": msg, "user": created},
+        status_code=status.HTTP_201_CREATED,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.delete("/api/home/admin/users/{username}", include_in_schema=False)
+def delete_home_admin_user(
+    username: str,
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    existing = home_auth.get_user_record(username)
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User '{username}' not found",
+        )
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    ok, msg, info = home_auth.delete_user(
+        username=existing["username"],
+        acted_by=admin_user,
+        ip_address=client_ip,
+    )
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=msg,
+        )
+
+    return JSONResponse(
+        content={"ok": True, "message": msg, "deleted": info},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/home/admin/users/{username}/must-change-password", include_in_schema=False)
+async def post_home_admin_user_must_change_password(
+    username: str,
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    existing = home_auth.get_user_record(username)
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User '{username}' not found",
+        )
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    data = payload if isinstance(payload, dict) else {}
+
+    if "must_change_password" in data:
+        required = bool(data["must_change_password"])
+    elif "required" in data:
+        required = bool(data["required"])
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="must_change_password boolean is required",
+        )
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    ok, msg, updated = home_auth.set_user_must_change_password(
+        username=existing["username"],
+        required=required,
+        acted_by=admin_user,
+        ip_address=client_ip,
+    )
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=msg,
+        )
+
+    return JSONResponse(
+        content={"ok": True, "message": msg, "user": updated},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
 @app.post("/api/home/admin/users/{username}/email", include_in_schema=False)
 async def post_home_admin_user_email(
     username: str,
     request: Request,
     admin_user: str = Depends(require_home_admin),
 ):
-    env_users = _get_home_users()
-    existing = home_auth.get_user_record(username, env_users=env_users)
+    existing = home_auth.get_user_record(username)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -5710,7 +5853,6 @@ async def post_home_admin_user_email(
         email=email,
         acted_by=admin_user,
         ip_address=client_ip,
-        env_users=env_users,
     )
     if not ok:
         raise HTTPException(
@@ -5730,8 +5872,7 @@ async def post_home_admin_user_reset_link(
     request: Request,
     admin_user: str = Depends(require_home_admin),
 ):
-    env_users = _get_home_users()
-    existing = home_auth.get_user_record(username, env_users=env_users)
+    existing = home_auth.get_user_record(username)
     if not existing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -5776,7 +5917,6 @@ async def post_home_admin_user_reset_link(
         requested_ip=client_ip,
         created_by=admin_user,
         ttl_min=ttl_min,
-        env_users=env_users,
     )
 
     if send_email_flag:
