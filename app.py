@@ -4989,6 +4989,11 @@ def get_storms_page():
 def get_climate_page():
     return _serve_page("climate.html")
 
+
+@app.get("/station", include_in_schema=False)
+def get_station_page():
+    return _serve_page("station.html")
+
 @app.get("/favicon.ico", include_in_schema=False)
 def get_favicon():
     if not FAVICON_PATH.is_file():

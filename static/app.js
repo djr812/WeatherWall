@@ -3188,9 +3188,16 @@ function openImageLightbox(imgEl) {
   lbImg.alt = imgEl.alt || "Full-size Weather Cam snapshot";
   lbImg.hidden = false;
 
-  setText("lightbox-title", "Weather Cam — Ferny Grove");
-  const camTs = document.getElementById("cam-timestamp")?.textContent?.trim() || "";
-  setText("lightbox-subtitle", camTs);
+  const customTitle = imgEl.dataset.lightboxTitle?.trim();
+  const customSubtitle = imgEl.dataset.lightboxSubtitle?.trim();
+  if (customTitle) {
+    setText("lightbox-title", customTitle);
+    setText("lightbox-subtitle", customSubtitle || "");
+  } else {
+    setText("lightbox-title", "Weather Cam — Ferny Grove");
+    const camTs = document.getElementById("cam-timestamp")?.textContent?.trim() || "";
+    setText("lightbox-subtitle", camTs);
+  }
 
   overlay.hidden = false;
   document.body.classList.add("lightbox-open");
@@ -4669,5 +4676,29 @@ document.addEventListener("DOMContentLoaded", () => {
     setInterval(fetchClimateMatrix, 15 * 60 * 1000);
     setInterval(() => fetchRecords(activeRecordsPeriod, true), 15 * 60 * 1000);
     setInterval(fetchOnThisDay, 10 * 60 * 1000);
+    return;
+  }
+
+  if (page === "station") {
+    if (typeof initMediaLightbox === "function") {
+      const overlay = document.getElementById("media-lightbox");
+      if (overlay && overlay.dataset.lbBound !== "1") {
+        overlay.dataset.lbBound = "1";
+        initMediaLightbox();
+      }
+    }
+
+    document.querySelectorAll("[data-station-lightbox]").forEach((trigger) => {
+      trigger.addEventListener("click", () => {
+        const img = trigger.matches("img") ? trigger : trigger.querySelector("img");
+        if (img) openImageLightbox(img);
+      });
+    });
+
+    fetchHeaderWeather();
+    fetchHazardsSummary();
+
+    setInterval(fetchHeaderWeather, 60 * 1000);
+    setInterval(fetchHazardsSummary, 2 * 60 * 1000);
   }
 });

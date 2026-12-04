@@ -6,8 +6,8 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=55" />
-  <script src="/app.js?v=55" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=57" />
+  <script src="/app.js?v=57" defer></script>
 </head>
 <body data-page="live">
   <header class="topbar">
@@ -62,6 +62,7 @@
       <a class="site-nav-link" href="/forecast" data-preserve-preview="1">Forecast &amp; Trends</a>
       <a class="site-nav-link" href="/storms" data-preserve-preview="1">Radar &amp; Hazards <span class="nav-alert-dot" id="nav-storms-dot" hidden aria-hidden="true"></span></a>
       <a class="site-nav-link" href="/climate" data-preserve-preview="1">Rainfall &amp; Records</a>
+      <a class="site-nav-link" href="/station" data-preserve-preview="1">Station Information</a>
     </div>
   </nav>
 
@@ -349,9 +350,20 @@
             <span class="explore-pill tone-neutral" id="explore-climate-pill">History</span>
           </div>
           <p class="explore-tile-desc">
-            Storm event totals, wet &amp; dry streaks, all-time/annual/monthly station records, This Day in History, and hardware.
+            Storm event totals, wet &amp; dry streaks, 12-month climate matrix, all-time/annual/monthly records, and This Day in History.
           </p>
           <span class="explore-tile-cta">Open Rainfall &amp; Records &rarr;</span>
+        </a>
+
+        <a class="explore-tile" href="/station" data-preserve-preview="1">
+          <div class="explore-tile-head">
+            <span class="explore-tile-title">Station Information</span>
+            <span class="explore-pill tone-neutral" id="explore-station-pill">Setup &amp; Map</span>
+          </div>
+          <p class="explore-tile-desc">
+            Ecowitt sensor array, shaded WH32 siting, air quality &amp; WittCam hardware photos, telemetry pipeline, and Ferny Grove locality map.
+          </p>
+          <span class="explore-tile-cta">Open Station Information &rarr;</span>
         </a>
       </div>
     </section>
