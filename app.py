@@ -4964,6 +4964,94 @@ def get_climate_page():
 def get_station_page():
     return _serve_page("station.html")
 
+import briefings_db
+from fastapi.responses import JSONResponse
+
+
+@app.get("/api/forecast-commentary")
+def get_forecast_commentary(
+    forecast_date: str | None = None,
+    include_inputs: bool = False,
+):
+    """Return the latest (or requested ISO date) Ollama narrative forecast commentary."""
+    try:
+        entry = briefings_db.get_daily_forecast(forecast_date)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid forecast_date; expected YYYY-MM-DD")
+
+    if not entry:
+        return JSONResponse(
+            {"available": False, "forecast": None},
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    raw_inputs = entry.get("inputs") or {}
+    open_meteo = raw_inputs.get("open_meteo_forecast") or {}
+    daily_summary = open_meteo.get("daily_summary") or {}
+    live_deltas = (raw_inputs.get("live_telemetry_and_deltas") or {}).get("deltas") or {}
+
+    payload = {
+        "forecast_date": entry["forecast_date"],
+        "display_date": entry["display_date"],
+        "title": entry["title"],
+        "headline": entry["headline"],
+        "commentary": entry["commentary"],
+        "paragraphs": [p.strip() for p in entry["commentary"].split("\n\n") if p.strip()],
+        "model_name": entry["model_name"],
+        "fallback_used": entry["fallback_used"],
+        "generation_seconds": entry["generation_seconds"],
+        "created_at": entry["created_at"],
+        "updated_at": entry["updated_at"],
+        "highlights": {
+            "high_c": daily_summary.get("high_c"),
+            "low_c": daily_summary.get("low_c"),
+            "rain_sum_mm": daily_summary.get("rain_sum_mm"),
+            "uv_sun_protection_window": open_meteo.get("uv_sun_protection_window"),
+            "barometer_delta_24h_hpa": (live_deltas.get("24h") or {}).get("barometer_delta_hpa"),
+        },
+    }
+    if include_inputs:
+        payload["inputs"] = raw_inputs
+
+    return JSONResponse(
+        {"available": True, "forecast": payload},
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/api/weather-logs")
+def get_weather_logs(
+    limit: int = 30,
+    offset: int = 0,
+    log_date: str | None = None,
+):
+    """Return paginated completed-day Ollama weather logs (newest first) or a single date."""
+    safe_limit = max(1, min(int(limit), 365))
+    safe_offset = max(0, int(offset))
+
+    if log_date:
+        try:
+            entry = briefings_db.get_weather_log(log_date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid log_date; expected YYYY-MM-DD")
+        items = [entry] if entry else []
+        return JSONResponse(
+            {"items": items, "total": len(items), "limit": 1, "offset": 0},
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    items, total = briefings_db.list_weather_logs(limit=safe_limit, offset=safe_offset)
+    return JSONResponse(
+        {"items": items, "total": total, "limit": safe_limit, "offset": safe_offset},
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/weather-log", include_in_schema=False)
+def get_weather_log_page():
+    return _serve_page("weather-log.html")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def get_favicon():
     if not FAVICON_PATH.is_file():

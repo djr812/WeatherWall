@@ -6,7 +6,7 @@
   <title>Weather Wall — Live Telemetry</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=58" />
+  <link rel="stylesheet" href="/styles.css?v=60" />
   <script src="/app.js?v=57" defer></script>
 </head>
 <body data-page="live">
@@ -62,6 +62,7 @@
       <a class="site-nav-link" href="/forecast" data-preserve-preview="1">Forecast &amp; Trends</a>
       <a class="site-nav-link" href="/storms" data-preserve-preview="1">Radar &amp; Hazards <span class="nav-alert-dot" id="nav-storms-dot" hidden aria-hidden="true"></span></a>
       <a class="site-nav-link" href="/climate" data-preserve-preview="1">Rainfall &amp; Records</a>
+      <a class="site-nav-link" href="/weather-log" data-preserve-preview="1">Weather Log</a>
       <a class="site-nav-link" href="/station" data-preserve-preview="1">Station Information</a>
     </div>
   </nav>
@@ -355,6 +356,17 @@
           <span class="explore-tile-cta">Open Rainfall &amp; Records &rarr;</span>
         </a>
 
+        <a class="explore-tile" href="/weather-log" data-preserve-preview="1">
+          <div class="explore-tile-head">
+            <span class="explore-tile-title">Weather Log</span>
+            <span class="explore-pill tone-neutral" id="explore-log-pill">Daily Log</span>
+          </div>
+          <p class="explore-tile-desc">
+            Completed-day station weather logs generated daily at 01:15 AEST with temperature anomalies, rainfall, wind gusts, UV, and air quality.
+          </p>
+          <span class="explore-tile-cta">Open Weather Log &rarr;</span>
+        </a>
+
         <a class="explore-tile" href="/station" data-preserve-preview="1">
           <div class="explore-tile-head">
             <span class="explore-tile-title">Station Information</span>
@@ -401,5 +413,32 @@
       </div>
     </div>
   </div>
+  <script>
+    (function loadExploreWeatherLogPill() {
+      const pill = document.getElementById("explore-log-pill");
+      if (!pill) return;
+
+      fetch("/api/weather-logs?limit=1", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const entry = data && Array.isArray(data.items) ? data.items[0] : null;
+          if (!entry || !entry.log_date) return;
+
+          const parts = String(entry.log_date).split("-");
+          if (parts.length === 3) {
+            const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            const mIdx = Number(parts[1]) - 1;
+            const day = Number(parts[2]);
+            if (mIdx >= 0 && mIdx < 12 && day > 0) {
+              pill.textContent = "Latest: " + day + " " + months[mIdx];
+            }
+          }
+          if (entry.headline) {
+            pill.title = entry.headline;
+          }
+        })
+        .catch(() => {});
+    })();
+  </script>
 </body>
 </html>

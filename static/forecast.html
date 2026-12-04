@@ -6,7 +6,7 @@
   <title>Weather Wall — Forecast & Trends</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=58" />
+  <link rel="stylesheet" href="/styles.css?v=59" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
   <script src="/app.js?v=57" defer></script>
 </head>
@@ -63,6 +63,7 @@
       <a class="site-nav-link active" href="/forecast" aria-current="page" data-preserve-preview="1">Forecast &amp; Trends</a>
       <a class="site-nav-link" href="/storms" data-preserve-preview="1">Radar &amp; Hazards <span class="nav-alert-dot" id="nav-storms-dot" hidden aria-hidden="true"></span></a>
       <a class="site-nav-link" href="/climate" data-preserve-preview="1">Rainfall &amp; Records</a>
+      <a class="site-nav-link" href="/weather-log" data-preserve-preview="1">Weather Log</a>
       <a class="site-nav-link" href="/station" data-preserve-preview="1">Station Information</a>
     </div>
   </nav>
@@ -79,8 +80,22 @@
         <a class="subpage-jump-btn" href="/" data-preserve-preview="1">&larr; Live Overview</a>
         <a class="subpage-jump-btn" href="/storms" data-preserve-preview="1">Radar &amp; Hazards</a>
         <a class="subpage-jump-btn" href="/climate" data-preserve-preview="1">Rainfall &amp; Records</a>
+        <a class="subpage-jump-btn" href="/weather-log" data-preserve-preview="1">Weather Log</a>
         <a class="subpage-jump-btn" href="/station" data-preserve-preview="1">Station Information &rarr;</a>
       </div>
+    </section>
+
+    <section class="card card-ai-forecast" id="card-ai-forecast" aria-live="polite" hidden>
+      <div class="ai-forecast-header">
+        <h3 class="ai-forecast-title" id="ai-forecast-title">Loading AI forecast commentary...</h3>
+        <div class="ai-forecast-meta">
+          <span class="ai-badge" id="ai-forecast-model">--</span>
+          <span class="muted small" id="ai-forecast-updated">--</span>
+        </div>
+      </div>
+      <p class="ai-forecast-headline" id="ai-forecast-headline" hidden></p>
+      <div class="ai-forecast-body" id="ai-forecast-body"></div>
+      <div class="ai-highlights-row" id="ai-forecast-highlights" hidden></div>
     </section>
 
     <section class="card card-forecast">
@@ -234,5 +249,85 @@
       </div>
     </section>
   </main>
+  <script>
+    (function loadForecastCommentary() {
+      const card = document.getElementById("card-ai-forecast");
+      if (!card) return;
+
+      fetch("/api/forecast-commentary", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!data || !data.available || !data.forecast) return;
+          const fc = data.forecast;
+
+          const titleEl = document.getElementById("ai-forecast-title");
+          const modelEl = document.getElementById("ai-forecast-model");
+          const updatedEl = document.getElementById("ai-forecast-updated");
+          const headlineEl = document.getElementById("ai-forecast-headline");
+          const bodyEl = document.getElementById("ai-forecast-body");
+          const hlEl = document.getElementById("ai-forecast-highlights");
+
+          titleEl.textContent = fc.title || "Ollama AI Forecast";
+          modelEl.textContent = fc.fallback_used
+            ? fc.model_name + " (fallback)"
+            : fc.model_name;
+          if (fc.fallback_used) modelEl.classList.add("fallback");
+
+          if (fc.updated_at) {
+            const dt = new Date(fc.updated_at);
+            updatedEl.textContent = Number.isNaN(dt.getTime())
+              ? "Generated " + fc.updated_at
+              : "Generated " + dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " AEST";
+          }
+
+          if (fc.headline) {
+            headlineEl.textContent = fc.headline;
+            headlineEl.hidden = false;
+          }
+
+          bodyEl.textContent = "";
+          const paras = Array.isArray(fc.paragraphs) && fc.paragraphs.length
+            ? fc.paragraphs
+            : String(fc.commentary || "").split(/\n\n+/).filter(Boolean);
+          paras.forEach((para) => {
+            const p = document.createElement("p");
+            p.textContent = para;
+            bodyEl.appendChild(p);
+          });
+
+          const hl = fc.highlights || {};
+          const pills = [];
+          if (hl.high_c != null) pills.push(["Forecast Peak", Number(hl.high_c).toFixed(1) + " °C"]);
+          if (hl.low_c != null) pills.push(["Overnight Low", Number(hl.low_c).toFixed(1) + " °C"]);
+          if (hl.rain_sum_mm != null) pills.push(["Rain Total", Number(hl.rain_sum_mm).toFixed(1) + " mm"]);
+          if (hl.uv_sun_protection_window) pills.push(["UV Protection", hl.uv_sun_protection_window]);
+          if (hl.barometer_delta_24h_hpa != null) {
+            const d = Number(hl.barometer_delta_24h_hpa);
+            pills.push(["24h Barometer", (d > 0 ? "+" : "") + d.toFixed(1) + " hPa"]);
+          }
+
+          if (pills.length) {
+            hlEl.textContent = "";
+            pills.forEach(([label, val]) => {
+              const span = document.createElement("span");
+              span.className = "ai-highlight-pill";
+              const l = document.createElement("span");
+              l.className = "hl-label";
+              l.textContent = label + ":";
+              const v = document.createElement("span");
+              v.className = "hl-value";
+              v.textContent = val;
+              span.appendChild(l);
+              span.appendChild(v);
+              hlEl.appendChild(span);
+            });
+            hlEl.hidden = false;
+          }
+
+          card.hidden = false;
+        })
+        .catch(() => {});
+    })();
+  </script>
 </body>
 </html>

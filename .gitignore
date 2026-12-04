@@ -7,3 +7,6 @@ __pycache__/
 *.bak.*
 home_auth.db*
 .hk1000_watchdog_snooze.json
+weather_briefings.db
+app.py.bak.*
+backups/
