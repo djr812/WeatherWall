@@ -8,6 +8,25 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/home.css" />
+  <style>
+    .login-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .login-aux-link {
+      color: #7dd3fc;
+      font-size: 0.9rem;
+      text-decoration: none;
+    }
+    .login-aux-link:hover,
+    .login-aux-link:focus-visible {
+      color: #bae6fd;
+      text-decoration: underline;
+    }
+  </style>
 </head>
 <body>
   <main class="login-shell">
@@ -54,6 +73,7 @@
 
       <div class="login-foot">
         <a class="btn" href="/">&larr; Public Dashboard</a>
+        <a class="login-aux-link" href="/home/forgot-password">Forgot password?</a>
       </div>
     </section>
   </main>

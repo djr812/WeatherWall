@@ -1,20 +1,22 @@
--- WeatherWall outTemp Siting Comparison
--- Sensor moved from SW eave to outer bamboo palm frond: 2026-12-03 14:00:00 AEST
+-- WeatherWall outTemp Siting Comparison (2-Stage Relocation)
+-- Move 1 (eave -> garden):              2026-12-03 14:00:00 AEST
+-- Move 2 (garden -> shaded enclosure):  2026-12-04 11:15:00 AEST
 SET time_zone = '+10:00';
 
-SET @move_ts        = UNIX_TIMESTAMP('2026-12-03 14:00:00'); -- 1796270400
+SET @move1_ts       = UNIX_TIMESTAMP('2026-12-03 14:00:00'); -- eave -> garden (had morning sun)
+SET @move2_ts       = UNIX_TIMESTAMP('2026-12-04 11:15:00'); -- garden -> shaded enclosure
 SET @baseline_start = UNIX_TIMESTAMP('2026-11-30 00:00:00'); -- first full day with bar + radiation
-SET @move_day_start = UNIX_TIMESTAMP('2026-12-03 00:00:00'); -- exclude Dec 3 transition from rollup
-SET @after_start    = UNIX_TIMESTAMP('2026-12-04 00:00:00'); -- first full day at palm location
+SET @before_end     = UNIX_TIMESTAMP('2026-12-03 00:00:00'); -- exclude Dec 3 & Dec 4 transition days
+SET @after_start    = UNIX_TIMESTAMP('2026-12-05 00:00:00'); -- first full day in shaded enclosure
 
 SELECT
-    @move_ts AS move_epoch,
-    FROM_UNIXTIME(@move_ts) AS move_time_aest,
+    FROM_UNIXTIME(@move1_ts) AS move1_eave_to_garden,
+    FROM_UNIXTIME(@move2_ts) AS move2_garden_to_enclosure,
     DATE(FROM_UNIXTIME(@baseline_start)) AS rollup_before_from,
-    DATE(FROM_UNIXTIME(@move_day_start - 1)) AS rollup_before_to,
+    DATE(FROM_UNIXTIME(@before_end - 1)) AS rollup_before_to,
     DATE(FROM_UNIXTIME(@after_start)) AS rollup_after_from;
 
--- 1. Daily summary (7 days before move vs. days after move, including Dec 3 split)
+-- 1. Daily summary (7 days before Move 1 through present, split across all 3 siting phases)
 WITH base AS (
     SELECT
         dateTime,
@@ -22,15 +24,16 @@ WITH base AS (
         DATE(FROM_UNIXTIME(dateTime)) AS local_date,
         HOUR(FROM_UNIXTIME(dateTime)) AS local_hr,
         CASE
-            WHEN dateTime < @move_ts THEN 'BEFORE (eave)'
-            ELSE 'AFTER (palm)'
+            WHEN dateTime < @move1_ts THEN '1. EAVE'
+            WHEN dateTime < @move2_ts THEN '2. GARDEN (sun)'
+            ELSE '3. ENCLOSURE (shade)'
         END AS phase,
         (outTemp - 32) * 5.0 / 9.0 AS out_c,
         (extraTemp1 - 32) * 5.0 / 9.0 AS bar_c,
         windSpeed * 1.60934 AS wind_kmh,
         radiation
     FROM archive
-    WHERE dateTime >= @move_ts - (7 * 86400)
+    WHERE dateTime >= @move1_ts - (7 * 86400)
       AND outTemp IS NOT NULL
 ),
 stepped AS (
@@ -61,6 +64,7 @@ SELECT
     ROUND(MAX(s.out_c), 1) AS max_c,
     ROUND(MAX(s.out_c) - MIN(s.out_c), 1) AS swing_c,
     p.peak_time,
+    ROUND(AVG(CASE WHEN s.local_hr BETWEEN 6 AND 10 THEN s.out_c - s.bar_c END), 2) AS am_minus_bar_c,
     ROUND(AVG(CASE WHEN s.local_hr BETWEEN 11 AND 15 THEN s.out_c - s.bar_c END), 2) AS midday_minus_bar_c,
     ROUND(AVG(CASE WHEN s.local_hr BETWEEN 10 AND 15 AND s.step_sec <= 600 THEN s.step_delta_c END), 2) AS avg_step_jitter_c,
     ROUND(MAX(CASE WHEN s.local_hr BETWEEN 10 AND 15 AND s.step_sec <= 600 THEN s.step_delta_c END), 2) AS max_step_jump_c,
@@ -72,19 +76,19 @@ JOIN daily_peak p
  AND p.phase = s.phase
  AND p.rn = 1
 GROUP BY s.local_date, s.phase, p.peak_time
-ORDER BY s.local_date ASC, FIELD(s.phase, 'BEFORE (eave)', 'AFTER (palm)');
+ORDER BY s.local_date ASC, FIELD(s.phase, '1. EAVE', '2. GARDEN (sun)', '3. ENCLOSURE (shade)');
 
 -- 2. Clean full-day calm midday rollup (10:00-15:59, wind < 5 km/h)
--- Compares Nov 30-Dec 2 (full eave days with bar + radiation) vs. Dec 4 onward (full palm days)
--- Excludes Dec 3 entirely to avoid the 14:00 move/cooldown skewing jitter and averages
+-- Compares Nov 30-Dec 2 (full eave days) vs. Dec 5+ (full shaded enclosure days)
+-- Excludes Dec 3 and Dec 4 entirely so moves and morning sun do not skew averages
 WITH base AS (
     SELECT
         dateTime,
         DATE(FROM_UNIXTIME(dateTime)) AS local_date,
         HOUR(FROM_UNIXTIME(dateTime)) AS local_hr,
         CASE
-            WHEN dateTime < @move_day_start THEN 'BEFORE (Nov 30-Dec 2)'
-            ELSE 'AFTER (Dec 4+)'
+            WHEN dateTime < @before_end THEN 'BEFORE (Nov 30-Dec 2)'
+            ELSE 'AFTER (Dec 5+)'
         END AS phase,
         (outTemp - 32) * 5.0 / 9.0 AS out_c,
         (extraTemp1 - 32) * 5.0 / 9.0 AS bar_c,
@@ -93,7 +97,7 @@ WITH base AS (
     FROM archive
     WHERE outTemp IS NOT NULL
       AND (
-          (dateTime >= @baseline_start AND dateTime < @move_day_start)
+          (dateTime >= @baseline_start AND dateTime < @before_end)
           OR dateTime >= @after_start
       )
 ),
@@ -121,4 +125,47 @@ FROM stepped
 WHERE local_hr BETWEEN 10 AND 15
   AND (wind_kmh IS NULL OR wind_kmh < 5.0)
 GROUP BY phase
-ORDER BY FIELD(phase, 'BEFORE (Nov 30-Dec 2)', 'AFTER (Dec 4+)');
+ORDER BY FIELD(phase, 'BEFORE (Nov 30-Dec 2)', 'AFTER (Dec 5+)');
+
+-- 3. Morning sun check (06:00-10:59) across all 3 siting locations
+-- Dec 3 morning was still under eave; Dec 4 morning was in the sunny garden spot; Dec 5+ is in shaded enclosure
+WITH base AS (
+    SELECT
+        dateTime,
+        DATE(FROM_UNIXTIME(dateTime)) AS local_date,
+        HOUR(FROM_UNIXTIME(dateTime)) AS local_hr,
+        CASE
+            WHEN dateTime < @move1_ts THEN '1. EAVE (Nov 30-Dec 3 AM)'
+            WHEN dateTime < @move2_ts THEN '2. GARDEN (Dec 4 AM sun)'
+            ELSE '3. ENCLOSURE (Dec 5+ AM)'
+        END AS phase,
+        (outTemp - 32) * 5.0 / 9.0 AS out_c,
+        (extraTemp1 - 32) * 5.0 / 9.0 AS bar_c,
+        radiation
+    FROM archive
+    WHERE dateTime >= @baseline_start
+      AND outTemp IS NOT NULL
+),
+stepped AS (
+    SELECT
+        b.*,
+        ABS(
+            b.out_c - LAG(b.out_c) OVER (PARTITION BY b.phase, b.local_date ORDER BY b.dateTime)
+        ) AS step_delta_c,
+        b.dateTime - LAG(b.dateTime) OVER (PARTITION BY b.phase, b.local_date ORDER BY b.dateTime) AS step_sec
+    FROM base b
+)
+SELECT
+    phase,
+    COUNT(DISTINCT local_date) AS mornings,
+    COUNT(*) AS am_rows,
+    ROUND(AVG(out_c), 2) AS avg_am_c,
+    ROUND(MAX(out_c), 2) AS max_am_c,
+    ROUND(AVG(out_c - bar_c), 2) AS avg_am_minus_bar_c,
+    ROUND(AVG(CASE WHEN step_sec <= 600 THEN step_delta_c END), 3) AS avg_am_jitter_c,
+    ROUND(MAX(CASE WHEN step_sec <= 600 THEN step_delta_c END), 2) AS max_am_jump_c,
+    ROUND(AVG(radiation), 0) AS avg_am_rad_wm2
+FROM stepped
+WHERE local_hr BETWEEN 6 AND 10
+GROUP BY phase
+ORDER BY FIELD(phase, '1. EAVE (Nov 30-Dec 3 AM)', '2. GARDEN (Dec 4 AM sun)', '3. ENCLOSURE (Dec 5+ AM)');

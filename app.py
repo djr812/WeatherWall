@@ -29,6 +29,7 @@ import admin_diagnostics
 import admin_health
 import hk1000_watchdog
 import home_auth
+import home_mail
 
 home_auth.init_db()
 
@@ -547,7 +548,12 @@ def _sanitize_next_url(next_url: str | None) -> str:
     raw = (next_url or "").strip()
     if not raw or not raw.startswith("/home") or raw.startswith("//"):
         return "/home"
-    if raw.startswith("/home/login") or raw.startswith("/home/logout"):
+    if raw.startswith((
+        "/home/login",
+        "/home/logout",
+        "/home/forgot-password",
+        "/home/reset-password",
+    )):
         return "/home"
     return raw
 
@@ -566,18 +572,10 @@ def _verify_home_credentials(username: str, password: str) -> str | None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="No /home logins configured in .env (set HOME_STATUS_PASS or HOME_STATUS_USERS)",
         )
+    return home_auth.authenticate_user(username, password, env_users=users)
 
-    given_user = (username or "").strip().encode("utf-8")
-    given_pass = (password or "").encode("utf-8")
-    matched_user: str | None = None
 
-    for expected_user, expected_pass in users.items():
-        user_ok = secrets.compare_digest(given_user, expected_user.encode("utf-8"))
-        pass_ok = secrets.compare_digest(given_pass, expected_pass.encode("utf-8"))
-        if user_ok and pass_ok:
-            matched_user = expected_user
-
-    return matched_user
+home_auth.sync_env_users(_get_home_users())
 
 
 def require_home_auth(request: Request) -> str:
@@ -5030,6 +5028,14 @@ def _build_home_greeting_html(username: str) -> str:
     )
 
 
+_SENSITIVE_PAGE_HEADERS = {
+    "Cache-Control": "no-store, private",
+    "Pragma": "no-cache",
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
+
 def _render_login_page(
     next_url: str = "/home",
     error_msg: str | None = None,
@@ -5058,26 +5064,21 @@ def _render_login_page(
     )
 
 
-def _serve_private_page(filename: str, user: str | None = None) -> Response:
-    page_path = PRIVATE_DIR / filename
-    if not page_path.is_file():
-        raise HTTPException(status_code=404, detail=f"Private page {filename} not found")
-    if user is None:
-        return FileResponse(
-            page_path,
-            media_type="text/html",
-            headers={"Cache-Control": "no-store, private"},
-        )
-
-    page_html = page_path.read_text(encoding="utf-8")
+def _inject_private_chrome(page_html: str, user: str) -> str:
     greeting_html = _build_home_greeting_html(user)
     if "<header>" in page_html and 'id="home-greeting"' not in page_html:
         page_html = page_html.replace("<header>", f"<header>\n      {greeting_html}", 1)
 
     logout_anchor = '<a class="btn" href="/">Public Dashboard</a>'
     if logout_anchor in page_html and 'action="/home/logout"' not in page_html:
+        password_html = (
+            '\n          <a class="btn" href="/home/password">Password</a>'
+            if 'href="/home/password"' not in page_html
+            and 'data-page="home-password"' not in page_html
+            else ""
+        )
         logout_html = (
-            f"{logout_anchor}\n"
+            f"{logout_anchor}{password_html}\n"
             '          <form class="logout-form" method="post" action="/home/logout">'
             '<button class="btn btn-logout" type="submit">Logout</button></form>'
         )
@@ -5097,10 +5098,140 @@ def _serve_private_page(filename: str, user: str | None = None) -> Response:
             1,
         )
 
+    return page_html
+
+
+def _serve_private_page(filename: str, user: str | None = None) -> Response:
+    page_path = PRIVATE_DIR / filename
+    if not page_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Private page {filename} not found")
+    if user is None:
+        return FileResponse(
+            page_path,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store, private"},
+        )
+
+    page_html = _inject_private_chrome(page_path.read_text(encoding="utf-8"), user)
     return HTMLResponse(
         content=page_html,
         headers={"Cache-Control": "no-store, private"},
     )
+
+
+def _render_password_page(
+    user: str,
+    error_msg: str | None = None,
+    info_msg: str | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    page_path = PRIVATE_DIR / "home_password.html"
+    if not page_path.is_file():
+        raise HTTPException(status_code=404, detail="Private page home_password.html not found")
+
+    record = home_auth.get_user_record(user, env_users=_get_home_users()) or {
+        "username": user,
+        "display_name": home_auth.format_display_name(user),
+        "email": "",
+        "password_source": ".env",
+        "password_updated_time": "--",
+    }
+
+    banner_html = ""
+    if error_msg:
+        banner_html = f'<div class="login-alert is-err" role="alert">{html.escape(error_msg)}</div>'
+    elif info_msg:
+        banner_html = f'<div class="login-alert is-info" role="status">{html.escape(info_msg)}</div>'
+
+    page_html = _inject_private_chrome(page_path.read_text(encoding="utf-8"), user)
+    page_html = page_html.replace("{{PASSWORD_BANNER}}", banner_html)
+    page_html = page_html.replace("{{USERNAME}}", html.escape(str(record["username"])))
+    page_html = page_html.replace("{{DISPLAY_NAME}}", html.escape(str(record["display_name"])))
+    page_html = page_html.replace("{{PASSWORD_SOURCE}}", html.escape(str(record["password_source"])))
+    page_html = page_html.replace("{{PASSWORD_UPDATED}}", html.escape(str(record["password_updated_time"])))
+    page_html = page_html.replace(
+        "{{RECOVERY_EMAIL}}",
+        html.escape(str(record["email"])) if record.get("email") else "Not set (contact admin)",
+    )
+    page_html = page_html.replace("{{MIN_LEN}}", str(home_auth.HOME_PASSWORD_MIN_LEN))
+    page_html = page_html.replace("{{MAX_LEN}}", str(home_auth.HOME_PASSWORD_MAX_LEN))
+    return HTMLResponse(
+        content=page_html,
+        status_code=status_code,
+        headers=_SENSITIVE_PAGE_HEADERS,
+    )
+
+
+def _render_forgot_page(
+    error_msg: str | None = None,
+    info_msg: str | None = None,
+    last_identifier: str = "",
+    status_code: int = 200,
+) -> HTMLResponse:
+    page_path = PRIVATE_DIR / "home_forgot.html"
+    if not page_path.is_file():
+        raise HTTPException(status_code=404, detail="Private page home_forgot.html not found")
+
+    banner_html = ""
+    if error_msg:
+        banner_html = f'<div class="login-alert is-err" role="alert">{html.escape(error_msg)}</div>'
+    elif info_msg:
+        banner_html = f'<div class="login-alert is-info" role="status">{html.escape(info_msg)}</div>'
+
+    page_html = page_path.read_text(encoding="utf-8")
+    page_html = page_html.replace("{{FORGOT_BANNER}}", banner_html)
+    page_html = page_html.replace("{{LAST_IDENTIFIER}}", html.escape((last_identifier or "").strip(), quote=True))
+    page_html = page_html.replace("{{RESET_TTL_MIN}}", str(home_auth.HOME_RESET_TTL_MIN))
+    return HTMLResponse(
+        content=page_html,
+        status_code=status_code,
+        headers=_SENSITIVE_PAGE_HEADERS,
+    )
+
+
+def _render_reset_page(
+    token: str = "",
+    token_info: dict | None = None,
+    error_msg: str | None = None,
+    info_msg: str | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    page_path = PRIVATE_DIR / "home_reset.html"
+    if not page_path.is_file():
+        raise HTTPException(status_code=404, detail="Private page home_reset.html not found")
+
+    banner_html = ""
+    if error_msg:
+        banner_html = f'<div class="login-alert is-err" role="alert">{html.escape(error_msg)}</div>'
+    elif info_msg:
+        banner_html = f'<div class="login-alert is-info" role="status">{html.escape(info_msg)}</div>'
+
+    is_valid = bool(token and token_info)
+    page_html = page_path.read_text(encoding="utf-8")
+    page_html = page_html.replace("{{RESET_BANNER}}", banner_html)
+    page_html = page_html.replace("{{RESET_TOKEN}}", html.escape(token if is_valid else "", quote=True))
+    page_html = page_html.replace("{{RESET_USERNAME}}", html.escape(str(token_info["username"])) if is_valid else "")
+    page_html = page_html.replace(
+        "{{RESET_DISPLAY_NAME}}",
+        html.escape(str(token_info["display_name"])) if is_valid else "",
+    )
+    page_html = page_html.replace(
+        "{{RESET_EXPIRES_TIME}}",
+        html.escape(str(token_info["expires_time"])) if is_valid else "--",
+    )
+    page_html = page_html.replace(
+        "{{RESET_REMAINING_TEXT}}",
+        html.escape(str(token_info["remaining_text"])) if is_valid else "--",
+    )
+    page_html = page_html.replace("{{MIN_LEN}}", str(home_auth.HOME_PASSWORD_MIN_LEN))
+    page_html = page_html.replace("{{MAX_LEN}}", str(home_auth.HOME_PASSWORD_MAX_LEN))
+    page_html = page_html.replace("{{FORM_HIDDEN_CLASS}}", "" if is_valid else "is-hidden")
+    return HTMLResponse(
+        content=page_html,
+        status_code=status_code,
+        headers=_SENSITIVE_PAGE_HEADERS,
+    )
+
 
 @app.get("/home/login", include_in_schema=False)
 def get_home_login_page(
@@ -5145,6 +5276,10 @@ def get_home_login_page(
         info_msg = "You have been signed out."
     elif reason == "expired":
         info_msg = "Your session expired. Please sign in again."
+    elif reason == "password_reset":
+        info_msg = "Your password has been reset. Please sign in with your new password."
+    elif reason == "password_changed":
+        info_msg = "Your password has been updated. Please sign in again."
 
     return _render_login_page(next_url=safe_next, info_msg=info_msg)
 
@@ -5271,6 +5406,184 @@ def post_home_logout(request: Request):
     )
     return resp
 
+@app.get("/home/password", include_in_schema=False)
+def get_home_password_page(
+    updated: str = "",
+    revoked: int = 0,
+    user: str = Depends(require_home_auth),
+):
+    info_msg = None
+    if updated == "1":
+        if revoked > 0:
+            sess_word = "session" if revoked == 1 else "sessions"
+            info_msg = f"Your password has been updated and {revoked} other active {sess_word} signed out."
+        else:
+            info_msg = "Your password has been updated."
+    return _render_password_page(user=user, info_msg=info_msg)
+
+
+@app.post("/home/password", include_in_schema=False)
+async def post_home_password(
+    request: Request,
+    user: str = Depends(require_home_auth),
+):
+    raw_body = (await request.body()).decode("utf-8", errors="ignore")
+    form = parse_qs(raw_body, keep_blank_values=True)
+    current_password = form.get("current_password", [""])[0] or ""
+    new_password = form.get("new_password", [""])[0] or ""
+    confirm_password = form.get("confirm_password", [""])[0] or ""
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    current_raw_token = getattr(request.state, "home_raw_token", None) or request.cookies.get(
+        home_auth.HOME_SESSION_COOKIE_NAME
+    )
+
+    ok, msg, revoked = home_auth.change_user_password(
+        username=user,
+        current_password=current_password,
+        new_password=new_password,
+        confirm_password=confirm_password,
+        current_raw_token=current_raw_token,
+        ip_address=client_ip,
+        env_users=_get_home_users(),
+    )
+    if not ok:
+        return _render_password_page(
+            user=user,
+            error_msg=msg,
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    return RedirectResponse(
+        url=f"/home/password?updated=1&revoked={revoked}",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers=_SENSITIVE_PAGE_HEADERS,
+    )
+
+
+@app.get("/home/forgot-password", include_in_schema=False)
+def get_home_forgot_password_page():
+    return _render_forgot_page()
+
+
+@app.post("/home/forgot-password", include_in_schema=False)
+async def post_home_forgot_password(request: Request):
+    raw_body = (await request.body()).decode("utf-8", errors="ignore")
+    form = parse_qs(raw_body, keep_blank_values=True)
+    identifier = (form.get("identifier", [""])[0] or "").strip()
+
+    if not identifier:
+        return _render_forgot_page(
+            error_msg="Please enter your username or recovery email address.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    lock = home_auth.check_and_record_reset_rate_limit(client_ip)
+    if lock:
+        resp = _render_forgot_page(
+            error_msg=f"Too many password reset requests. Please try again in {lock['retry_after_text']}.",
+            last_identifier=identifier,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+        resp.headers["Retry-After"] = str(lock["retry_after_sec"])
+        return resp
+
+    env_users = _get_home_users()
+    record = home_auth.find_user_for_reset(identifier, env_users=env_users)
+    if record and record.get("email"):
+        if home_mail.is_smtp_configured():
+            reset_info = home_auth.create_password_reset_token(
+                username=record["username"],
+                requested_ip=client_ip,
+                created_by="self",
+                env_users=env_users,
+            )
+            sent, detail = await asyncio.to_thread(
+                home_mail.send_password_reset_email,
+                to_email=record["email"],
+                username=record["username"],
+                reset_url=reset_info["reset_url"],
+                ttl_min=reset_info["ttl_min"],
+                requested_by="self",
+                requested_ip=client_ip,
+            )
+            if not sent:
+                print(
+                    f"[home_mail] Self-service reset email failed for {record['username']}: {detail}",
+                    flush=True,
+                )
+        else:
+            print(
+                f"[home_mail] Reset requested for {record['username']}, but SMTP is not configured.",
+                flush=True,
+            )
+
+    # Always return the same generic response regardless of whether the account/email exists
+    generic_msg = (
+        "If an account matches that username or email and has a recovery address on file, "
+        f"a single-use password reset link has been sent (valid for {home_auth.HOME_RESET_TTL_MIN} minutes)."
+    )
+    return _render_forgot_page(info_msg=generic_msg, status_code=status.HTTP_200_OK)
+
+
+@app.get("/home/reset-password", include_in_schema=False)
+def get_home_reset_password_page(token: str = ""):
+    clean_token = (token or "").strip()
+    token_info = home_auth.peek_password_reset_token(clean_token)
+    if not token_info:
+        return _render_reset_page(
+            token="",
+            token_info=None,
+            error_msg="This password reset link is invalid or has expired. Please request a new one.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    return _render_reset_page(token=clean_token, token_info=token_info, status_code=status.HTTP_200_OK)
+
+
+@app.post("/home/reset-password", include_in_schema=False)
+async def post_home_reset_password(request: Request):
+    raw_body = (await request.body()).decode("utf-8", errors="ignore")
+    form = parse_qs(raw_body, keep_blank_values=True)
+    raw_token = (form.get("token", [""])[0] or "").strip()
+    new_password = form.get("new_password", [""])[0] or ""
+    confirm_password = form.get("confirm_password", [""])[0] or ""
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    ok, msg, _result = home_auth.complete_password_reset(
+        raw_token=raw_token,
+        new_password=new_password,
+        confirm_password=confirm_password,
+        ip_address=client_ip,
+    )
+    if not ok:
+        token_info = home_auth.peek_password_reset_token(raw_token)
+        return _render_reset_page(
+            token=raw_token if token_info else "",
+            token_info=token_info,
+            error_msg=msg,
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    resp = RedirectResponse(
+        url="/home/login?reason=password_reset",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers=_SENSITIVE_PAGE_HEADERS,
+    )
+    resp.delete_cookie(
+        key=home_auth.HOME_SESSION_COOKIE_NAME,
+        path="/",
+    )
+    return resp
 
 @app.get("/home", include_in_schema=False)
 def get_home_status_page(user: str = Depends(require_home_auth)):
@@ -5311,6 +5624,7 @@ def get_home_admin_data(
         event_limit=20,
         configured_usernames=configured_usernames,
     )
+    snapshot["smtp"] = home_mail.get_smtp_status()
     return JSONResponse(
         content=snapshot,
         headers={"Cache-Control": "no-store, private"},
@@ -5360,6 +5674,161 @@ async def post_home_admin_unlock_ip(
     return JSONResponse(
         content={"ok": True, "ip_address": ip_address},
         headers={"Cache-Control": "no-store, private"},
+    )
+
+@app.post("/api/home/admin/users/{username}/email", include_in_schema=False)
+async def post_home_admin_user_email(
+    username: str,
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    env_users = _get_home_users()
+    existing = home_auth.get_user_record(username, env_users=env_users)
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User '{username}' not found",
+        )
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    email = str((payload or {}).get("email") or "").strip()
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    ok, msg, updated = home_auth.set_user_email(
+        username=existing["username"],
+        email=email,
+        acted_by=admin_user,
+        ip_address=client_ip,
+        env_users=env_users,
+    )
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=msg,
+        )
+
+    return JSONResponse(
+        content={"ok": True, "message": msg, "user": updated},
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.post("/api/home/admin/users/{username}/reset-link", include_in_schema=False)
+async def post_home_admin_user_reset_link(
+    username: str,
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    env_users = _get_home_users()
+    existing = home_auth.get_user_record(username, env_users=env_users)
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User '{username}' not found",
+        )
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    send_email_flag = bool((payload or {}).get("send_email", False))
+
+    ttl_min: int | None = None
+    raw_ttl = (payload or {}).get("ttl_min")
+    if raw_ttl is not None and str(raw_ttl).strip() != "":
+        try:
+            ttl_min = max(5, min(120, int(raw_ttl)))
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="ttl_min must be an integer between 5 and 120",
+            )
+
+    if send_email_flag:
+        if not existing.get("email"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No recovery email is set for this account. Save an email first or copy a one-time link.",
+            )
+        if not home_mail.is_smtp_configured():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="SMTP is not configured in .env. Copy a one-time link instead.",
+            )
+
+    client_ip = home_auth.extract_client_ip(
+        request.headers,
+        request.client.host if request.client else None,
+    )
+    reset_info = home_auth.create_password_reset_token(
+        username=existing["username"],
+        requested_ip=client_ip,
+        created_by=admin_user,
+        ttl_min=ttl_min,
+        env_users=env_users,
+    )
+
+    if send_email_flag:
+        sent, mail_detail = await asyncio.to_thread(
+            home_mail.send_password_reset_email,
+            to_email=existing["email"],
+            username=reset_info["username"],
+            reset_url=reset_info["reset_url"],
+            ttl_min=reset_info["ttl_min"],
+            requested_by=admin_user,
+            requested_ip=client_ip,
+        )
+        if not sent:
+            return JSONResponse(
+                content={
+                    "ok": False,
+                    "mode": "email",
+                    "email_sent": False,
+                    "message": f"Email delivery failed ({mail_detail}). You can still copy the one-time reset link below.",
+                    "email": existing["email"],
+                    "username": reset_info["username"],
+                    "reset_url": reset_info["reset_url"],
+                    "expires_time": reset_info["expires_time"],
+                    "ttl_min": reset_info["ttl_min"],
+                },
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                headers=_SENSITIVE_PAGE_HEADERS,
+            )
+
+        return JSONResponse(
+            content={
+                "ok": True,
+                "mode": "email",
+                "email_sent": True,
+                "message": f"Reset link emailed to {existing['email']} (valid for {reset_info['ttl_min']} min).",
+                "email": existing["email"],
+                "username": reset_info["username"],
+                "reset_url": reset_info["reset_url"],
+                "expires_time": reset_info["expires_time"],
+                "ttl_min": reset_info["ttl_min"],
+            },
+            headers=_SENSITIVE_PAGE_HEADERS,
+        )
+
+    return JSONResponse(
+        content={
+            "ok": True,
+            "mode": "link",
+            "email_sent": False,
+            "message": f"One-time reset link generated for {reset_info['username']} (valid for {reset_info['ttl_min']} min).",
+            "email": existing.get("email") or "",
+            "username": reset_info["username"],
+            "reset_url": reset_info["reset_url"],
+            "expires_time": reset_info["expires_time"],
+            "ttl_min": reset_info["ttl_min"],
+        },
+        headers=_SENSITIVE_PAGE_HEADERS,
     )
 
 @app.get("/api/home/admin/health", include_in_schema=False)

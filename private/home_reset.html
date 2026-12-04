@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Choose New Password — WeatherWall Home</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/home.css" />
+  <style>
+    .is-hidden {
+      display: none !important;
+    }
+    .reset-meta {
+      margin: 0 0 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      font-size: 0.88rem;
+      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    .reset-meta strong {
+      color: #f8fafc;
+    }
+    .pw-input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .pw-input-wrap input {
+      width: 100%;
+      padding-right: 68px;
+    }
+    .pw-toggle {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 6px;
+      color: #cbd5e1;
+      font-size: 0.78rem;
+      padding: 4px 8px;
+      cursor: pointer;
+    }
+    .pw-toggle:hover {
+      color: #f8fafc;
+      border-color: rgba(125, 211, 252, 0.6);
+    }
+    .pw-rules {
+      margin: -4px 0 6px;
+      font-size: 0.82rem;
+      color: #94a3b8;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .pw-rule.is-ok {
+      color: #4ade80;
+    }
+    .pw-rule.is-bad {
+      color: #f87171;
+    }
+    .login-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="reset-title">
+      <div class="login-head">
+        <span class="pill dc">Single-Use Reset</span>
+        <h1 id="reset-title">Set a New Password</h1>
+        <p class="login-sub">WeatherWall Home &middot; Argon2id Protected</p>
+      </div>
+
+      {{RESET_BANNER}}
+
+      <div class="reset-meta {{FORM_HIDDEN_CLASS}}">
+        <div>Account: <strong>{{RESET_DISPLAY_NAME}}</strong> (<code>{{RESET_USERNAME}}</code>)</div>
+        <div>Link expires: <strong>{{RESET_EXPIRES_TIME}}</strong> ({{RESET_REMAINING_TEXT}} left)</div>
+      </div>
+
+      <form
+        id="reset-form"
+        class="login-form {{FORM_HIDDEN_CLASS}}"
+        method="post"
+        action="/home/reset-password"
+        autocomplete="off"
+      >
+        <input type="hidden" name="token" value="{{RESET_TOKEN}}" />
+
+        <div class="login-field">
+          <label for="new_password">New Password ({{MIN_LEN}}&ndash;{{MAX_LEN}} characters)</label>
+          <div class="pw-input-wrap">
+            <input
+              id="new_password"
+              name="new_password"
+              type="password"
+              minlength="{{MIN_LEN}}"
+              maxlength="{{MAX_LEN}}"
+              autocomplete="new-password"
+              required
+              autofocus
+            />
+            <button class="pw-toggle" type="button" data-toggle-for="new_password" aria-label="Show new password">Show</button>
+          </div>
+        </div>
+
+        <div class="login-field">
+          <label for="confirm_password">Confirm New Password</label>
+          <div class="pw-input-wrap">
+            <input
+              id="confirm_password"
+              name="confirm_password"
+              type="password"
+              minlength="{{MIN_LEN}}"
+              maxlength="{{MAX_LEN}}"
+              autocomplete="new-password"
+              required
+            />
+            <button class="pw-toggle" type="button" data-toggle-for="confirm_password" aria-label="Show confirm password">Show</button>
+          </div>
+        </div>
+
+        <div class="pw-rules" aria-live="polite">
+          <span class="pw-rule" id="rule-len">At least {{MIN_LEN}} characters</span>
+          <span class="pw-rule" id="rule-match">Passwords match</span>
+        </div>
+
+        <button class="login-submit" id="reset-submit" type="submit">Save New Password</button>
+      </form>
+
+      <div class="login-foot">
+        <a class="btn" href="/home/forgot-password">Request New Link</a>
+        <a class="btn" href="/home/login">&larr; Back to Sign In</a>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const minLen = Number("{{MIN_LEN}}") || 12;
+      const maxLen = Number("{{MAX_LEN}}") || 128;
+      const pw = document.getElementById("new_password");
+      const confirmPw = document.getElementById("confirm_password");
+      const ruleLen = document.getElementById("rule-len");
+      const ruleMatch = document.getElementById("rule-match");
+
+      document.querySelectorAll(".pw-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = document.getElementById(btn.dataset.toggleFor);
+          if (!target) return;
+          const show = target.type === "password";
+          target.type = show ? "text" : "password";
+          btn.textContent = show ? "Hide" : "Show";
+        });
+      });
+
+      function updateRules() {
+        if (!pw || !confirmPw) return;
+        const v1 = pw.value;
+        const v2 = confirmPw.value;
+
+        if (!v1) {
+          ruleLen.className = "pw-rule";
+          ruleLen.textContent = `At least ${minLen} characters`;
+        } else if (v1.length >= minLen && v1.length <= maxLen) {
+          ruleLen.className = "pw-rule is-ok";
+          ruleLen.textContent = `Length OK (${v1.length} characters)`;
+        } else {
+          ruleLen.className = "pw-rule is-bad";
+          ruleLen.textContent = `Must be ${minLen}–${maxLen} characters (currently ${v1.length})`;
+        }
+
+        if (!v2) {
+          ruleMatch.className = "pw-rule";
+          ruleMatch.textContent = "Passwords match";
+          confirmPw.setCustomValidity("");
+        } else if (v1 === v2) {
+          ruleMatch.className = "pw-rule is-ok";
+          ruleMatch.textContent = "Passwords match";
+          confirmPw.setCustomValidity("");
+        } else {
+          ruleMatch.className = "pw-rule is-bad";
+          ruleMatch.textContent = "Passwords do not match";
+          confirmPw.setCustomValidity("Passwords do not match.");
+        }
+      }
+
+      if (pw && confirmPw) {
+        pw.addEventListener("input", updateRules);
+        confirmPw.addEventListener("input", updateRules);
+      }
+    })();
+  </script>
+</body>
+</html>

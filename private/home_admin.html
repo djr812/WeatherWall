@@ -256,6 +256,149 @@
     .btn-unlock:hover { background: rgba(16, 185, 129, 0.26); }
     .btn-unlock:disabled { opacity: 0.55; cursor: wait; }
 
+    /* Configured Users & Password Management */
+    .user-cell-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.24rem;
+    }
+    .user-pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .user-email-view {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .user-email-text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.77rem;
+      color: #e2e8f0;
+      word-break: break-all;
+    }
+    .user-email-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.38rem;
+    }
+    .user-email-input {
+      background: #0b1120;
+      color: var(--text);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 8px;
+      padding: 0.3rem 0.58rem;
+      font-size: 0.78rem;
+      font-family: inherit;
+      min-width: 200px;
+      max-width: 260px;
+    }
+    .user-email-input:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+    }
+    .user-actions-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.38rem;
+    }
+    .btn-mini {
+      appearance: none;
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      background: rgba(30, 41, 59, 0.7);
+      color: #e2e8f0;
+      padding: 0.26rem 0.58rem;
+      border-radius: 8px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-mini:hover {
+      background: rgba(51, 65, 85, 0.9);
+      border-color: rgba(148, 163, 184, 0.52);
+    }
+    .btn-mini:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+    .btn-mini-accent {
+      border-color: rgba(56, 189, 248, 0.44);
+      background: rgba(56, 189, 248, 0.15);
+      color: #bae6fd;
+    }
+    .btn-mini-accent:hover {
+      background: rgba(56, 189, 248, 0.26);
+      color: #f0f9ff;
+    }
+    .btn-mini-ok {
+      border-color: rgba(52, 211, 153, 0.44);
+      background: rgba(16, 185, 129, 0.15);
+      color: #6ee7b7;
+    }
+    .btn-mini-ok:hover {
+      background: rgba(16, 185, 129, 0.26);
+    }
+    .btn-mini-warn {
+      border-color: rgba(251, 191, 36, 0.42);
+      background: rgba(245, 158, 11, 0.15);
+      color: #fde68a;
+    }
+    .btn-mini-warn:hover {
+      background: rgba(245, 158, 11, 0.26);
+    }
+    .reset-link-box {
+      margin-bottom: 0.85rem;
+      padding: 0.78rem 0.92rem;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+    .reset-link-box.is-warn {
+      border-color: rgba(251, 191, 36, 0.5);
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .reset-link-box[hidden] { display: none; }
+    .reset-link-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.82rem;
+      color: var(--text);
+    }
+    .reset-link-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .reset-link-input {
+      flex: 1 1 320px;
+      min-width: 220px;
+      background: #0b1120;
+      color: #7dd3fc;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 8px;
+      padding: 0.42rem 0.62rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.76rem;
+    }
+    .reset-link-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
     /* Diagnostics, Inverter & Sensor Sub-sections */
     .diag-subhead {
       display: flex;
@@ -668,23 +811,46 @@
 
       <section class="card" aria-labelledby="configured-users-heading">
         <div class="card-header">
-          <span class="card-title" id="configured-users-heading">Configured Users (.env)</span>
-          <span class="admin-meta-line" id="configured-users-meta">Read-only account overview (passwords excluded)</span>
+          <span class="card-title" id="configured-users-heading">Configured Users &amp; Password Recovery</span>
+          <div class="log-controls">
+            <span class="admin-meta-line" id="configured-users-meta">Loading account overview...</span>
+            <span class="pill" id="smtp-status-pill">SMTP --</span>
+          </div>
         </div>
+
+        <div class="flush-banner" id="user-action-banner" role="status" hidden></div>
+
+        <div class="reset-link-box" id="user-reset-box" role="region" aria-label="Generated one-time password reset link" hidden>
+          <div class="reset-link-head">
+            <strong id="user-reset-headline">One-time password reset link</strong>
+            <span class="admin-sub" id="user-reset-expiry">--</span>
+          </div>
+          <div class="reset-link-row">
+            <input
+              id="user-reset-url-input"
+              class="reset-link-input"
+              type="text"
+              readonly
+              aria-label="Single-use password reset URL"
+            />
+            <button class="btn-mini btn-mini-accent" id="btn-copy-reset-url" type="button">Copy URL</button>
+            <button class="btn-mini" id="btn-dismiss-reset-url" type="button">Dismiss</button>
+          </div>
+        </div>
+
         <div class="admin-table-wrap">
           <table class="admin-table">
             <thead>
               <tr>
                 <th>Account</th>
-                <th>Role</th>
-                <th>Status</th>
-                <th>Last Login (AEST)</th>
-                <th>Last IP</th>
-                <th class="num">Failed (24h)</th>
+                <th>Password Store</th>
+                <th>Recovery Email</th>
+                <th>Last Login / Failed (24h)</th>
+                <th class="num">Reset Actions</th>
               </tr>
             </thead>
             <tbody id="configured-users-tbody">
-              <tr><td colspan="6" class="admin-empty">Loading configured accounts...</td></tr>
+              <tr><td colspan="5" class="admin-empty">Loading configured accounts...</td></tr>
             </tbody>
           </table>
         </div>
@@ -717,7 +883,7 @@
       <section class="card" aria-labelledby="recent-events-heading">
         <div class="card-header">
           <span class="card-title" id="recent-events-heading">Last 20 Auth Events</span>
-          <span class="admin-meta-line" id="events-meta">Logins, logouts, failures &amp; lockouts (AEST)</span>
+          <span class="admin-meta-line" id="events-meta">Logins, logouts, password changes, resets &amp; lockouts (AEST)</span>
         </div>
         <div class="admin-table-wrap">
           <table class="admin-table">
@@ -1001,6 +1167,14 @@
       const kpiMaxAge = document.getElementById("kpi-max-age");
       const activeTbody = document.getElementById("active-tbody");
       const configuredUsersMeta = document.getElementById("configured-users-meta");
+      const smtpStatusPill = document.getElementById("smtp-status-pill");
+      const userActionBanner = document.getElementById("user-action-banner");
+      const userResetBox = document.getElementById("user-reset-box");
+      const userResetHeadline = document.getElementById("user-reset-headline");
+      const userResetExpiry = document.getElementById("user-reset-expiry");
+      const userResetUrlInput = document.getElementById("user-reset-url-input");
+      const btnCopyResetUrl = document.getElementById("btn-copy-reset-url");
+      const btnDismissResetUrl = document.getElementById("btn-dismiss-reset-url");
       const configuredUsersTbody = document.getElementById("configured-users-tbody");
       const lockoutsTbody = document.getElementById("lockouts-tbody");
       const eventsTbody = document.getElementById("events-tbody");
@@ -1054,6 +1228,8 @@
 
       let serverOffsetSec = 0;
       let lastDiagnosticsData = null;
+      let lastSessionsSnapshot = null;
+      let editingEmailUser = null;
 
       function setActiveTab(tabName, updateHash = true) {
         const target = Object.prototype.hasOwnProperty.call(panes, tabName) ? tabName : "health";
@@ -1111,6 +1287,25 @@
         if (statusKey === "ok") return makePill("OK", "ok");
         if (statusKey === "warn") return makePill("WARN", "warn");
         return makePill("FAIL", "crit");
+      }
+
+      async function copyTextToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          try {
+            await navigator.clipboard.writeText(text);
+            return true;
+          } catch (_err) {
+            // Fall through to selection-based fallback
+          }
+        }
+        try {
+          userResetUrlInput.focus();
+          userResetUrlInput.select();
+          userResetUrlInput.setSelectionRange(0, text.length);
+          return document.execCommand("copy");
+        } catch (_err) {
+          return false;
+        }
       }
 
       function updateLiveTimers() {
@@ -1488,7 +1683,124 @@
         btn.addEventListener("click", () => handleSnoozeAction(btn));
       });
 
-      /* ---------- Sessions & Security Renderers ---------- */
+      /* ---------- Sessions, Users & Password Recovery ---------- */
+
+      function showUserBanner(text, isError = false) {
+        userActionBanner.textContent = text;
+        userActionBanner.classList.toggle("is-err", isError);
+        userActionBanner.hidden = false;
+      }
+
+      function showResetLinkBox(info, isWarn = false) {
+        userResetBox.classList.toggle("is-warn", isWarn);
+        userResetHeadline.textContent = info.message || `One-time reset link for ${info.username}`;
+        userResetExpiry.textContent = info.expires_time
+          ? `Expires ${info.expires_time} AEST (${info.ttl_min || 30}m, single-use)`
+          : "Single-use link";
+        userResetUrlInput.value = info.reset_url || "";
+        btnCopyResetUrl.textContent = "Copy URL";
+        userResetBox.hidden = false;
+      }
+
+      userResetUrlInput.addEventListener("click", () => {
+        userResetUrlInput.select();
+      });
+
+      btnCopyResetUrl.addEventListener("click", async () => {
+        const url = userResetUrlInput.value || "";
+        if (!url) return;
+        const ok = await copyTextToClipboard(url);
+        btnCopyResetUrl.textContent = ok ? "Copied!" : "Select & Copy";
+        if (ok) {
+          window.setTimeout(() => {
+            btnCopyResetUrl.textContent = "Copy URL";
+          }, 2200);
+        }
+      });
+
+      btnDismissResetUrl.addEventListener("click", () => {
+        userResetUrlInput.value = "";
+        userResetBox.hidden = true;
+      });
+
+      async function saveUserEmail(username, emailValue, controls) {
+        controls.forEach((el) => { el.disabled = true; });
+        try {
+          const res = await fetch(`/api/home/admin/users/${encodeURIComponent(username)}/email`, {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: emailValue }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.detail || `HTTP ${res.status}`);
+          }
+          editingEmailUser = null;
+          showUserBanner(`${username}: ${data.message || "Recovery email updated."}`);
+          await loadSessionsData(true);
+        } catch (err) {
+          controls.forEach((el) => { el.disabled = false; });
+          showUserBanner(`Could not update recovery email for ${username}: ${err.message}`, true);
+        }
+      }
+
+      async function triggerUserResetLink(userObj, sendEmail, btn) {
+        const username = userObj.username;
+        const confirmMsg = sendEmail
+          ? `Email a single-use password reset link to ${userObj.email} for account "${username}"? Any prior open reset link for this account will be invalidated.`
+          : `Generate a copyable single-use password reset link for account "${username}"? Any prior open reset link for this account will be invalidated.`;
+        if (!window.confirm(confirmMsg)) return;
+
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = sendEmail ? "Sending..." : "Generating...";
+        try {
+          const res = await fetch(`/api/home/admin/users/${encodeURIComponent(username)}/reset-link`, {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ send_email: Boolean(sendEmail) }),
+          });
+          const data = await res.json().catch(() => ({}));
+
+          if (res.status === 502 && data.reset_url) {
+            showUserBanner(data.message || "Email delivery failed; fallback link generated below.", true);
+            showResetLinkBox(data, true);
+            await loadSessionsData(true);
+            return;
+          }
+          if (!res.ok) {
+            throw new Error(data.detail || data.message || `HTTP ${res.status}`);
+          }
+
+          if (sendEmail) {
+            showUserBanner(data.message || `Reset email sent to ${userObj.email}.`);
+            if (data.reset_url) {
+              showResetLinkBox(data, false);
+            }
+          } else {
+            showUserBanner(data.message || `One-time reset link created for ${username}.`);
+            if (data.reset_url) {
+              showResetLinkBox(data, false);
+              const copied = await copyTextToClipboard(data.reset_url);
+              if (copied) {
+                btnCopyResetUrl.textContent = "Copied!";
+                window.setTimeout(() => {
+                  btnCopyResetUrl.textContent = "Copy URL";
+                }, 2200);
+              }
+            }
+          }
+          await loadSessionsData(true);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = origText;
+          showUserBanner(`Reset link failed for ${username}: ${err.message}`, true);
+        }
+      }
 
       async function revokeSession(sessionId, username, btn) {
         if (!window.confirm(`Force sign out "${username}" (session ${sessionId})?`)) return;
@@ -1604,17 +1916,30 @@
         }
       }
 
-      function renderConfiguredUsers(users, maxAttempts) {
+      function renderConfiguredUsers(users, maxAttempts, smtpInfo) {
         configuredUsersTbody.replaceChildren();
         const list = Array.isArray(users) ? users : [];
         const onlineCount = list.filter((u) => u.is_online).length;
+        const argonCount = list.filter((u) => u.has_db_password).length;
+        const smtpConfigured = Boolean(smtpInfo && smtpInfo.configured);
+
         configuredUsersMeta.textContent =
-          `${list.length} ${list.length === 1 ? "account" : "accounts"} loaded from .env · ${onlineCount} online`;
+          `${list.length} ${list.length === 1 ? "account" : "accounts"} · ${onlineCount} online · ${argonCount}/${list.length} Argon2id`;
+
+        if (smtpConfigured) {
+          smtpStatusPill.className = "pill ok";
+          smtpStatusPill.textContent = "SMTP Ready";
+          smtpStatusPill.title = `${smtpInfo.host}:${smtpInfo.port} (${smtpInfo.security}) · From ${smtpInfo.from_header}`;
+        } else {
+          smtpStatusPill.className = "pill warn";
+          smtpStatusPill.textContent = "SMTP Off";
+          smtpStatusPill.title = "SMTP not configured in .env; use Copy Link fallback";
+        }
 
         if (list.length === 0) {
           const tr = document.createElement("tr");
           const td = document.createElement("td");
-          td.colSpan = 6;
+          td.colSpan = 5;
           td.className = "admin-empty";
           td.textContent = "No configured accounts found.";
           tr.append(td);
@@ -1626,60 +1951,218 @@
         for (const u of list) {
           const tr = document.createElement("tr");
 
+          // 1. Account + Role + Online status
           const tdAccount = document.createElement("td");
-          const wrap = document.createElement("div");
-          wrap.className = "admin-user-cell";
+          const acctStack = document.createElement("div");
+          acctStack.className = "user-cell-stack";
+
+          const topLine = document.createElement("div");
+          topLine.className = "admin-user-cell";
           const strong = document.createElement("strong");
           strong.textContent = u.display_name || u.username;
-          wrap.append(strong);
+          topLine.append(strong);
           if (u.username && u.username !== u.display_name) {
             const raw = document.createElement("span");
             raw.className = "admin-sub mono";
             raw.textContent = `(${u.username})`;
-            wrap.append(raw);
+            topLine.append(raw);
           }
-          tdAccount.append(wrap);
 
-          const tdRole = document.createElement("td");
-          tdRole.append(makePill(u.role || (u.is_admin ? "Admin" : "User"), u.is_admin ? "dc" : ""));
-
-          const tdStatus = document.createElement("td");
+          const pillRow = document.createElement("div");
+          pillRow.className = "user-pill-row";
+          pillRow.append(makePill(u.role || (u.is_admin ? "Admin" : "User"), u.is_admin ? "dc" : ""));
           if (u.is_online) {
             const sessCount = Number(u.active_sessions || 1);
-            const lbl = sessCount > 1 ? `Online (${sessCount})` : "Online";
-            tdStatus.append(makePill(lbl, "ok"));
+            pillRow.append(makePill(sessCount > 1 ? `Online (${sessCount})` : "Online", "ok"));
           } else {
-            tdStatus.append(makePill("Offline", ""));
+            pillRow.append(makePill("Offline", ""));
           }
 
-          const tdLastLogin = document.createElement("td");
+          acctStack.append(topLine, pillRow);
+          tdAccount.append(acctStack);
+
+          // 2. Password Store (Argon2id vs .env) + Updated + Pending Reset
+          const tdPw = document.createElement("td");
+          const pwStack = document.createElement("div");
+          pwStack.className = "user-cell-stack";
+
+          const pwPills = document.createElement("div");
+          pwPills.className = "user-pill-row";
+          const isArgon = Boolean(u.has_db_password);
+          pwPills.append(
+            makePill(u.password_source || (isArgon ? "Argon2id" : ".env"), isArgon ? "ok" : "warn")
+          );
+          if (u.has_pending_reset) {
+            pwPills.append(makePill("Reset Pending", "dc"));
+          }
+
+          const pwMeta = document.createElement("span");
+          pwMeta.className = "admin-sub";
+          pwMeta.textContent = u.password_updated_ts
+            ? `Updated ${u.password_updated_time}`
+            : "Using .env fallback";
+
+          pwStack.append(pwPills, pwMeta);
+          tdPw.append(pwStack);
+
+          // 3. Recovery Email (view / inline edit)
+          const tdEmail = document.createElement("td");
+          if (editingEmailUser === u.username) {
+            const form = document.createElement("form");
+            form.className = "user-email-form";
+
+            const input = document.createElement("input");
+            input.type = "email";
+            input.className = "user-email-input";
+            input.value = u.email || "";
+            input.placeholder = "name@example.com";
+            input.autocomplete = "off";
+            input.setAttribute("aria-label", `Recovery email for ${u.username}`);
+
+            const btnSave = document.createElement("button");
+            btnSave.type = "submit";
+            btnSave.className = "btn-mini btn-mini-ok";
+            btnSave.textContent = "Save";
+
+            const btnCancel = document.createElement("button");
+            btnCancel.type = "button";
+            btnCancel.className = "btn-mini";
+            btnCancel.textContent = "Cancel";
+
+            const controls = [input, btnSave, btnCancel];
+            form.append(input, btnSave, btnCancel);
+
+            if (u.email) {
+              const btnClear = document.createElement("button");
+              btnClear.type = "button";
+              btnClear.className = "btn-mini btn-mini-warn";
+              btnClear.textContent = "Clear";
+              controls.push(btnClear);
+              btnClear.addEventListener("click", () => {
+                if (!window.confirm(`Clear recovery email for "${u.username}"?`)) return;
+                saveUserEmail(u.username, "", controls);
+              });
+              form.append(btnClear);
+            }
+
+            btnCancel.addEventListener("click", () => {
+              editingEmailUser = null;
+              if (lastSessionsSnapshot) {
+                renderConfiguredUsers(
+                  lastSessionsSnapshot.configured_users,
+                  lastSessionsSnapshot.config?.login_max_attempts,
+                  lastSessionsSnapshot.smtp
+                );
+              }
+            });
+
+            form.addEventListener("submit", (ev) => {
+              ev.preventDefault();
+              saveUserEmail(u.username, input.value.trim(), controls);
+            });
+
+            tdEmail.append(form);
+            window.setTimeout(() => input.focus(), 0);
+          } else {
+            const view = document.createElement("div");
+            view.className = "user-email-view";
+
+            if (u.email) {
+              const emailSpan = document.createElement("span");
+              emailSpan.className = "user-email-text";
+              emailSpan.textContent = u.email;
+              view.append(emailSpan);
+            } else {
+              const noneSpan = document.createElement("span");
+              noneSpan.className = "admin-sub";
+              noneSpan.textContent = "Not set";
+              view.append(noneSpan);
+            }
+
+            const btnEdit = document.createElement("button");
+            btnEdit.type = "button";
+            btnEdit.className = "btn-mini";
+            btnEdit.textContent = u.email ? "Edit" : "Set Email";
+            btnEdit.addEventListener("click", () => {
+              editingEmailUser = u.username;
+              if (lastSessionsSnapshot) {
+                renderConfiguredUsers(
+                  lastSessionsSnapshot.configured_users,
+                  lastSessionsSnapshot.config?.login_max_attempts,
+                  lastSessionsSnapshot.smtp
+                );
+              }
+            });
+            view.append(btnEdit);
+            tdEmail.append(view);
+          }
+
+          // 4. Last Login + IP + Failed (24h)
+          const tdLogin = document.createElement("td");
+          const loginStack = document.createElement("div");
+          loginStack.className = "user-cell-stack";
+
+          const loginTop = document.createElement("span");
           if (u.last_login_ts) {
-            tdLastLogin.textContent = u.last_login_time || "--";
+            loginTop.textContent = u.last_login_time || "--";
           } else {
-            const never = document.createElement("span");
-            never.className = "admin-sub";
-            never.textContent = "Never";
-            tdLastLogin.append(never);
+            loginTop.className = "admin-sub";
+            loginTop.textContent = "Never logged in";
           }
 
-          const tdIp = document.createElement("td");
-          tdIp.className = "mono admin-sub";
-          tdIp.textContent = u.last_login_ip || "--";
-
-          const tdFailed = document.createElement("td");
-          tdFailed.className = "num";
+          const loginSub = document.createElement("div");
+          loginSub.className = "user-pill-row";
+          if (u.last_login_ip) {
+            const ipSpan = document.createElement("span");
+            ipSpan.className = "admin-sub mono";
+            ipSpan.textContent = u.last_login_ip;
+            loginSub.append(ipSpan);
+          }
           const fails = Number(u.failed_24h || 0);
           if (fails > 0) {
-            const cls = fails >= failCritThreshold ? "crit" : "warn";
-            tdFailed.append(makePill(`${fails} failed`, cls));
-          } else {
+            loginSub.append(makePill(`${fails} failed (24h)`, fails >= failCritThreshold ? "crit" : "warn"));
+          } else if (!u.last_login_ip) {
             const zero = document.createElement("span");
             zero.className = "admin-sub";
-            zero.textContent = "0";
-            tdFailed.append(zero);
+            zero.textContent = "0 failed (24h)";
+            loginSub.append(zero);
           }
 
-          tr.append(tdAccount, tdRole, tdStatus, tdLastLogin, tdIp, tdFailed);
+          loginStack.append(loginTop, loginSub);
+          tdLogin.append(loginStack);
+
+          // 5. Reset Actions
+          const tdActions = document.createElement("td");
+          tdActions.className = "num";
+          const actGroup = document.createElement("div");
+          actGroup.className = "user-actions-group";
+
+          const btnEmailReset = document.createElement("button");
+          btnEmailReset.type = "button";
+          btnEmailReset.className = "btn-mini btn-mini-accent";
+          btnEmailReset.textContent = "Email Reset";
+          if (!smtpConfigured) {
+            btnEmailReset.disabled = true;
+            btnEmailReset.title = "SMTP is not configured in .env";
+          } else if (!u.email) {
+            btnEmailReset.disabled = true;
+            btnEmailReset.title = "Set a recovery email first";
+          } else {
+            btnEmailReset.title = `Email a single-use reset link to ${u.email}`;
+            btnEmailReset.addEventListener("click", () => triggerUserResetLink(u, true, btnEmailReset));
+          }
+
+          const btnCopyLink = document.createElement("button");
+          btnCopyLink.type = "button";
+          btnCopyLink.className = "btn-mini";
+          btnCopyLink.textContent = "Copy Link";
+          btnCopyLink.title = "Generate a copyable single-use reset link without emailing";
+          btnCopyLink.addEventListener("click", () => triggerUserResetLink(u, false, btnCopyLink));
+
+          actGroup.append(btnEmailReset, btnCopyLink);
+          tdActions.append(actGroup);
+
+          tr.append(tdAccount, tdPw, tdEmail, tdLogin, tdActions);
           configuredUsersTbody.append(tr);
         }
       }
@@ -1709,7 +2192,11 @@
           const wrap = document.createElement("div");
           wrap.className = "admin-user-cell";
           if (item.scope) {
-            wrap.append(makePill(item.scope === "admin" ? "Admin" : "User", item.scope === "admin" ? "warn" : "dc"));
+            const scopeLbl =
+              item.scope === "admin" ? "Admin" :
+              item.scope === "reset" ? "Reset" : "User";
+            const scopeCls = item.scope === "user" ? "dc" : "warn";
+            wrap.append(makePill(scopeLbl, scopeCls));
           }
           wrap.append(makePill(`${item.fail_count} failed`, "crit"));
           tdTries.append(wrap);
@@ -1785,6 +2272,16 @@
             tdType.append(makePill("Locked", "crit"));
           } else if (typeKey === "unlock") {
             tdType.append(makePill("Unlocked", "ok"));
+          } else if (typeKey.includes("password_change")) {
+            tdType.append(makePill("PW Changed", "ok"));
+          } else if (typeKey.includes("password_reset") || typeKey === "reset_complete") {
+            tdType.append(makePill("PW Reset", "ok"));
+          } else if (typeKey.includes("reset")) {
+            tdType.append(makePill("Reset Link", "warn"));
+          } else if (typeKey.includes("email")) {
+            tdType.append(makePill("Email", "dc"));
+          } else if (typeKey.includes("revoke")) {
+            tdType.append(makePill("Revoked", "warn"));
           } else {
             tdType.append(makePill(ev.event_type || "--", ""));
           }
@@ -2481,13 +2978,14 @@
         return data.generated_time;
       }
 
-      async function loadSessionsData() {
+      async function loadSessionsData(forceUsersRender = false) {
         const res = await fetch("/api/home/admin", {
           credentials: "same-origin",
           cache: "no-store",
         });
         if (!res.ok) throw new Error(`Audit HTTP ${res.status}`);
         const data = await res.json();
+        lastSessionsSnapshot = data;
 
         if (typeof data.generated_ts === "number") {
           serverOffsetSec = data.generated_ts - Math.floor(Date.now() / 1000);
@@ -2531,7 +3029,9 @@
         }
 
         renderActiveSessions(data.active_sessions);
-        renderConfiguredUsers(data.configured_users, cfg.login_max_attempts);
+        if (forceUsersRender || !editingEmailUser) {
+          renderConfiguredUsers(data.configured_users, cfg.login_max_attempts, data.smtp);
+        }
         renderLockedIps(data.locked_ips);
         renderEvents(data.recent_events);
         return data.generated_time;

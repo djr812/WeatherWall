@@ -1,17 +1,23 @@
-"""SQLite-backed cookie session store, per-IP scoped rate limiting, and audit log for /home."""
+"""SQLite-backed cookie sessions, Argon2id user credentials, password resets, rate limiting, and audit log for /home."""
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import ipaddress
 import os
+import re
 import secrets
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Mapping
+from urllib.parse import quote
+
+from argon2 import PasswordHasher, Type
+from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchError
 
 BRISBANE_TZ = timezone(timedelta(hours=10))
 
@@ -35,8 +41,36 @@ HOME_ADMIN_EXEMPT_CIDRS = os.getenv(
     "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
 )
 
+HOME_PASSWORD_MIN_LEN = max(8, int(os.getenv("HOME_PASSWORD_MIN_LEN", "12")))
+HOME_PASSWORD_MAX_LEN = max(64, int(os.getenv("HOME_PASSWORD_MAX_LEN", "128")))
+HOME_RESET_TTL_MIN = max(5, int(os.getenv("HOME_RESET_TTL_MIN", "30")))
+HOME_RESET_MAX_REQUESTS = max(1, int(os.getenv("HOME_RESET_MAX_REQUESTS", "5")))
+HOME_RESET_WINDOW_MIN = max(1, int(os.getenv("HOME_RESET_WINDOW_MIN", "15")))
+HOME_PUBLIC_BASE_URL = (
+    os.getenv("HOME_PUBLIC_BASE_URL", "https://weather.djrogers.net.au").strip().rstrip("/")
+    or "https://weather.djrogers.net.au"
+)
+
 _TOUCH_INTERVAL_SEC = 15
 _LOCKOUT_LOG_COOLDOWN_SEC = 60
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+_PH = PasswordHasher(
+    time_cost=3,
+    memory_cost=65536,
+    parallelism=2,
+    hash_len=32,
+    salt_len=16,
+    type=Type.ID,
+)
+_DUMMY_HASH: str | None = None
+
+
+def _get_dummy_hash() -> str:
+    global _DUMMY_HASH
+    if _DUMMY_HASH is None:
+        _DUMMY_HASH = _PH.hash("weatherwall-timing-dummy-secret")
+    return _DUMMY_HASH
 
 
 def _parse_cidrs(raw: str) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
@@ -89,6 +123,33 @@ def init_db() -> None:
                 duration_sec INTEGER,
                 ip_address   TEXT NOT NULL DEFAULT '',
                 detail       TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                username_lc         TEXT PRIMARY KEY,
+                username            TEXT NOT NULL UNIQUE,
+                password_hash       TEXT NOT NULL DEFAULT '',
+                email               TEXT NOT NULL DEFAULT '',
+                password_updated_ts INTEGER,
+                created_ts          INTEGER NOT NULL,
+                updated_ts          INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS password_resets (
+                token_hash   TEXT PRIMARY KEY,
+                username     TEXT NOT NULL,
+                username_lc  TEXT NOT NULL,
+                created_ts   INTEGER NOT NULL,
+                expires_ts   INTEGER NOT NULL,
+                used_ts      INTEGER,
+                requested_ip TEXT NOT NULL DEFAULT '',
+                created_by   TEXT NOT NULL DEFAULT 'self'
             )
             """
         )
@@ -148,6 +209,12 @@ def init_db() -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_ip_rate_limits_locked ON ip_rate_limits(locked_until)"
         )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_users_email ON users(LOWER(email))"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets(username_lc, expires_ts)"
+        )
 
 
 def _hash_token(raw_token: str) -> str:
@@ -159,12 +226,24 @@ def _normalize_ip(ip_address: str | None) -> str:
 
 
 def _normalize_scope(scope: str | None) -> str:
-    return "admin" if (scope or "").strip().lower() == "admin" else "user"
+    clean = (scope or "").strip().lower()
+    if clean in ("admin", "reset"):
+        return clean
+    return "user"
 
 
 def _normalize_attempted_user(username: str | None) -> str:
     clean = (username or "").strip()[:64]
     return clean if clean else "(blank)"
+
+
+def _normalize_email(email: str | None) -> str:
+    return (email or "").strip().lower()[:160]
+
+
+def is_valid_email(email: str | None) -> bool:
+    clean = _normalize_email(email)
+    return bool(clean and _EMAIL_RE.match(clean))
 
 
 def format_display_name(username: str) -> str:
@@ -239,6 +318,41 @@ def is_admin_exempt_ip(ip_address: str | None) -> bool:
     return any(addr in net for net in _ADMIN_EXEMPT_NETWORKS)
 
 
+def hash_password(password: str) -> str:
+    return _PH.hash(password)
+
+
+def verify_password_hash(password_hash: str, password: str) -> tuple[bool, bool]:
+    """Verify password against an Argon2id hash. Returns (is_valid, needs_rehash)."""
+    if not password_hash:
+        return False, False
+    try:
+        _PH.verify(password_hash, password)
+        return True, bool(_PH.check_needs_rehash(password_hash))
+    except (VerifyMismatchError, VerificationError, InvalidHash):
+        return False, False
+
+
+def validate_new_password(password: str, confirm: str | None = None) -> str | None:
+    """Validate password length and confirmation. Returns error message or None if valid."""
+    if not password:
+        return "Password cannot be blank."
+    if len(password) < HOME_PASSWORD_MIN_LEN:
+        return f"Password must be at least {HOME_PASSWORD_MIN_LEN} characters long."
+    if len(password) > HOME_PASSWORD_MAX_LEN:
+        return f"Password must be no more than {HOME_PASSWORD_MAX_LEN} characters long."
+    if not password.strip():
+        return "Password cannot consist only of whitespace."
+    if confirm is not None and not secrets.compare_digest(password, confirm):
+        return "New password and confirmation do not match."
+    return None
+
+
+def build_reset_url(raw_token: str, base_url: str | None = None) -> str:
+    root = (base_url or HOME_PUBLIC_BASE_URL).strip().rstrip("/")
+    return f"{root}/home/reset-password?token={quote(raw_token, safe='')}"
+
+
 def _trim_audit_log(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
@@ -254,7 +368,8 @@ def _trim_audit_log(conn: sqlite3.Connection) -> None:
 
 
 def _prune_stale_rate_limits_in_conn(conn: sqlite3.Connection, now_ts: int) -> None:
-    window_cutoff = now_ts - (HOME_LOGIN_WINDOW_MIN * 60)
+    max_window_min = max(HOME_LOGIN_WINDOW_MIN, HOME_RESET_WINDOW_MIN)
+    window_cutoff = now_ts - (max_window_min * 60)
     conn.execute(
         """
         DELETE FROM ip_rate_limits
@@ -262,6 +377,19 @@ def _prune_stale_rate_limits_in_conn(conn: sqlite3.Connection, now_ts: int) -> N
            OR (locked_until = 0 AND first_fail_ts < ?)
         """,
         (now_ts, window_cutoff),
+    )
+
+
+def _prune_expired_resets_in_conn(conn: sqlite3.Connection, now_ts: int) -> None:
+    # Retain expired/used rows briefly (7 days) for traceability, then purge
+    purge_cutoff = now_ts - (7 * 86400)
+    conn.execute(
+        """
+        DELETE FROM password_resets
+        WHERE (used_ts IS NOT NULL AND used_ts < ?)
+           OR expires_ts < ?
+        """,
+        (purge_cutoff, purge_cutoff),
     )
 
 
@@ -307,11 +435,697 @@ def _prune_expired_in_conn(conn: sqlite3.Connection, now_ts: int) -> int:
     return len(expired_rows)
 
 
+def _ensure_user_row_in_conn(
+    conn: sqlite3.Connection,
+    username: str,
+    now_ts: int,
+) -> sqlite3.Row:
+    clean_u = username.strip()
+    lc = clean_u.lower()
+    row = conn.execute(
+        "SELECT * FROM users WHERE username_lc = ?",
+        (lc,),
+    ).fetchone()
+    if row:
+        return row
+    conn.execute(
+        """
+        INSERT INTO users (username_lc, username, password_hash, email, password_updated_ts, created_ts, updated_ts)
+        VALUES (?, ?, '', '', NULL, ?, ?)
+        """,
+        (lc, clean_u, now_ts, now_ts),
+    )
+    return conn.execute(
+        "SELECT * FROM users WHERE username_lc = ?",
+        (lc,),
+    ).fetchone()
+
+
+def _find_env_user(
+    username: str,
+    env_users: Mapping[str, str] | None,
+) -> tuple[str, str] | None:
+    if not env_users:
+        return None
+    target_lc = username.strip().lower()
+    for u, pw in env_users.items():
+        if str(u).strip().lower() == target_lc:
+            return str(u).strip(), str(pw)
+    return None
+
+
+def sync_env_users(env_users: Mapping[str, str]) -> int:
+    """Ensure every username configured in .env has a metadata row in users (never overwrites DB hashes)."""
+    init_db()
+    now_ts = int(time.time())
+    created = 0
+    with _connect() as conn:
+        for raw_u in env_users.keys():
+            clean_u = str(raw_u or "").strip()
+            if not clean_u:
+                continue
+            lc = clean_u.lower()
+            exists = conn.execute(
+                "SELECT 1 FROM users WHERE username_lc = ?",
+                (lc,),
+            ).fetchone()
+            if not exists:
+                conn.execute(
+                    """
+                    INSERT INTO users (username_lc, username, password_hash, email, password_updated_ts, created_ts, updated_ts)
+                    VALUES (?, ?, '', '', NULL, ?, ?)
+                    """,
+                    (lc, clean_u, now_ts, now_ts),
+                )
+                created += 1
+    return created
+
+
+def authenticate_user(
+    username: str,
+    password: str,
+    env_users: Mapping[str, str] | None = None,
+) -> str | None:
+    """Authenticate username/password using DB Argon2id hash if set, else .env fallback."""
+    clean_u = (username or "").strip()
+    if not clean_u or not password:
+        verify_password_hash(_get_dummy_hash(), password or "x")
+        return None
+
+    init_db()
+    lc = clean_u.lower()
+    now_ts = int(time.time())
+
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT username, password_hash FROM users WHERE username_lc = ?",
+            (lc,),
+        ).fetchone()
+
+        if row and row["password_hash"]:
+            ok, needs_rehash = verify_password_hash(row["password_hash"], password)
+            if not ok:
+                return None
+            if needs_rehash:
+                new_hash = hash_password(password)
+                conn.execute(
+                    "UPDATE users SET password_hash = ?, updated_ts = ? WHERE username_lc = ?",
+                    (new_hash, now_ts, lc),
+                )
+            return str(row["username"])
+
+    env_match = _find_env_user(clean_u, env_users)
+    if env_match:
+        canonical_u, expected_pw = env_match
+        if secrets.compare_digest(password, expected_pw):
+            return canonical_u
+        return None
+
+    # Equalize response timing for unknown usernames
+    verify_password_hash(_get_dummy_hash(), password)
+    return None
+
+
+def get_user_record(
+    username: str,
+    env_users: Mapping[str, str] | None = None,
+) -> dict | None:
+    clean_u = (username or "").strip()
+    if not clean_u:
+        return None
+    init_db()
+    lc = clean_u.lower()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE username_lc = ?",
+            (lc,),
+        ).fetchone()
+
+    if row:
+        has_db_pw = bool(row["password_hash"])
+        return {
+            "username": row["username"],
+            "display_name": format_display_name(row["username"]),
+            "is_admin": is_admin_user(row["username"]),
+            "email": row["email"] or "",
+            "has_db_password": has_db_pw,
+            "password_source": "Argon2id" if has_db_pw else ".env",
+            "password_updated_ts": row["password_updated_ts"],
+            "password_updated_time": format_brisbane_ts(row["password_updated_ts"]),
+        }
+
+    env_match = _find_env_user(clean_u, env_users)
+    if env_match:
+        canonical_u, _ = env_match
+        return {
+            "username": canonical_u,
+            "display_name": format_display_name(canonical_u),
+            "is_admin": is_admin_user(canonical_u),
+            "email": "",
+            "has_db_password": False,
+            "password_source": ".env",
+            "password_updated_ts": None,
+            "password_updated_time": "--",
+        }
+    return None
+
+
+def find_user_for_reset(
+    identifier: str,
+    env_users: Mapping[str, str] | None = None,
+) -> dict | None:
+    """Locate an account by username OR recovery email (case-insensitive)."""
+    clean = (identifier or "").strip()
+    if not clean:
+        return None
+    init_db()
+    lc = clean.lower()
+
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE username_lc = ? OR (email != '' AND LOWER(email) = ?)",
+            (lc, lc),
+        ).fetchone()
+
+    if row:
+        has_db_pw = bool(row["password_hash"])
+        return {
+            "username": row["username"],
+            "display_name": format_display_name(row["username"]),
+            "is_admin": is_admin_user(row["username"]),
+            "email": row["email"] or "",
+            "has_db_password": has_db_pw,
+        }
+
+    env_match = _find_env_user(clean, env_users)
+    if env_match:
+        canonical_u, _ = env_match
+        return {
+            "username": canonical_u,
+            "display_name": format_display_name(canonical_u),
+            "is_admin": is_admin_user(canonical_u),
+            "email": "",
+            "has_db_password": False,
+        }
+    return None
+
+
+def set_user_email(
+    username: str,
+    email: str,
+    acted_by: str = "admin",
+    ip_address: str = "local",
+    env_users: Mapping[str, str] | None = None,
+) -> tuple[bool, str, dict | None]:
+    """Set or clear (pass empty string) a user's recovery email address."""
+    clean_u = (username or "").strip()
+    if not clean_u:
+        return False, "Username is required.", None
+
+    clean_email = _normalize_email(email)
+    if clean_email and not is_valid_email(clean_email):
+        return False, "Please enter a valid email address.", None
+
+    init_db()
+    now_ts = int(time.time())
+    lc = clean_u.lower()
+    clean_ip = _normalize_ip(ip_address)
+
+    with _connect() as conn:
+        existing = conn.execute(
+            "SELECT * FROM users WHERE username_lc = ?",
+            (lc,),
+        ).fetchone()
+
+        if not existing:
+            env_match = _find_env_user(clean_u, env_users)
+            if not env_match:
+                return False, f"Unknown user: {clean_u}", None
+            existing = _ensure_user_row_in_conn(conn, env_match[0], now_ts)
+
+        if clean_email:
+            dup = conn.execute(
+                "SELECT username FROM users WHERE LOWER(email) = ? AND username_lc != ?",
+                (clean_email, lc),
+            ).fetchone()
+            if dup:
+                return (
+                    False,
+                    f"Email is already assigned to account '{dup['username']}'.",
+                    None,
+                )
+
+        conn.execute(
+            "UPDATE users SET email = ?, updated_ts = ? WHERE username_lc = ?",
+            (clean_email, now_ts, lc),
+        )
+        detail = (
+            f"Recovery email set by {acted_by}"
+            if clean_email
+            else f"Recovery email cleared by {acted_by}"
+        )
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'email_updated', NULL, ?, ?)
+            """,
+            (now_ts, existing["username"], clean_ip, detail),
+        )
+        _trim_audit_log(conn)
+
+    return True, "Recovery email updated." if clean_email else "Recovery email cleared.", get_user_record(existing["username"], env_users=env_users)
+
+
+def revoke_all_user_sessions(
+    username: str,
+    exclude_raw_token: str | None = None,
+    acted_by: str = "system",
+) -> int:
+    """Revoke all active sessions for username, optionally preserving one current session."""
+    clean_u = (username or "").strip()
+    if not clean_u:
+        return 0
+    init_db()
+    now_ts = int(time.time())
+    lc = clean_u.lower()
+    exclude_hash = _hash_token(exclude_raw_token) if exclude_raw_token else None
+
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT token_hash, username, login_ts, ip_address
+            FROM sessions
+            WHERE LOWER(username) = ?
+            """,
+            (lc,),
+        ).fetchall()
+
+        revoked = 0
+        for row in rows:
+            if exclude_hash and secrets.compare_digest(row["token_hash"], exclude_hash):
+                continue
+            duration = max(0, now_ts - row["login_ts"])
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (row["token_hash"],))
+            conn.execute(
+                """
+                INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+                VALUES (?, ?, 'logout', ?, ?, ?)
+                """,
+                (now_ts, row["username"], duration, row["ip_address"], f"Revoked ({acted_by})"),
+            )
+            revoked += 1
+
+        if revoked:
+            _trim_audit_log(conn)
+    return revoked
+
+
+def change_user_password(
+    username: str,
+    current_password: str,
+    new_password: str,
+    confirm_password: str | None = None,
+    current_raw_token: str | None = None,
+    ip_address: str = "unknown",
+    env_users: Mapping[str, str] | None = None,
+) -> tuple[bool, str, int]:
+    """Self-service password change. Returns (ok, message, revoked_other_sessions)."""
+    clean_u = (username or "").strip()
+    if not clean_u:
+        return False, "Not signed in.", 0
+
+    matched = authenticate_user(clean_u, current_password, env_users=env_users)
+    if not matched:
+        init_db()
+        now_ts = int(time.time())
+        with _connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+                VALUES (?, ?, 'failed_login', NULL, ?, ?)
+                """,
+                (now_ts, clean_u, _normalize_ip(ip_address), "Password change rejected (wrong current password)"),
+            )
+            _trim_audit_log(conn)
+        return False, "Current password is incorrect.", 0
+
+    pw_err = validate_new_password(new_password, confirm_password)
+    if pw_err:
+        return False, pw_err, 0
+
+    if secrets.compare_digest(current_password, new_password):
+        return False, "New password must be different from your current password.", 0
+
+    new_hash = hash_password(new_password)
+    now_ts = int(time.time())
+    lc = matched.lower()
+    clean_ip = _normalize_ip(ip_address)
+
+    with _connect() as conn:
+        _ensure_user_row_in_conn(conn, matched, now_ts)
+        conn.execute(
+            """
+            UPDATE users
+            SET password_hash = ?, password_updated_ts = ?, updated_ts = ?
+            WHERE username_lc = ?
+            """,
+            (new_hash, now_ts, now_ts, lc),
+        )
+        # Invalidate any pending password reset links
+        conn.execute(
+            "UPDATE password_resets SET used_ts = ? WHERE username_lc = ? AND used_ts IS NULL",
+            (now_ts, lc),
+        )
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'password_change', NULL, ?, ?)
+            """,
+            (now_ts, matched, clean_ip, "Password changed (Argon2id)"),
+        )
+        _trim_audit_log(conn)
+
+    revoked = revoke_all_user_sessions(
+        matched,
+        exclude_raw_token=current_raw_token,
+        acted_by="password change",
+    )
+    return True, "Your password has been updated.", revoked
+
+
+def set_user_password_direct(
+    username: str,
+    new_password: str,
+    acted_by: str = "cli",
+    ip_address: str = "local",
+    revoke_sessions: bool = True,
+    env_users: Mapping[str, str] | None = None,
+) -> tuple[bool, str]:
+    """Administrative/CLI password set without requiring the previous password."""
+    clean_u = (username or "").strip()
+    if not clean_u:
+        return False, "Username is required."
+
+    pw_err = validate_new_password(new_password)
+    if pw_err:
+        return False, pw_err
+
+    init_db()
+    now_ts = int(time.time())
+    lc = clean_u.lower()
+    clean_ip = _normalize_ip(ip_address)
+
+    with _connect() as conn:
+        row = conn.execute("SELECT username FROM users WHERE username_lc = ?", (lc,)).fetchone()
+        if row:
+            canonical_u = row["username"]
+        else:
+            env_match = _find_env_user(clean_u, env_users)
+            canonical_u = env_match[0] if env_match else clean_u
+            _ensure_user_row_in_conn(conn, canonical_u, now_ts)
+
+        new_hash = hash_password(new_password)
+        conn.execute(
+            """
+            UPDATE users
+            SET password_hash = ?, password_updated_ts = ?, updated_ts = ?
+            WHERE username_lc = ?
+            """,
+            (new_hash, now_ts, now_ts, lc),
+        )
+        conn.execute(
+            "UPDATE password_resets SET used_ts = ? WHERE username_lc = ? AND used_ts IS NULL",
+            (now_ts, lc),
+        )
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'password_reset', NULL, ?, ?)
+            """,
+            (now_ts, canonical_u, clean_ip, f"Password set by {acted_by} (Argon2id)"),
+        )
+        _trim_audit_log(conn)
+
+    if revoke_sessions:
+        revoke_all_user_sessions(canonical_u, acted_by=f"password set by {acted_by}")
+    return True, f"Password updated for '{canonical_u}'."
+
+
+def check_and_record_reset_rate_limit(ip_address: str) -> dict | None:
+    """Enforce per-IP rate limiting on forgot-password requests. Returns lockout dict if blocked, else None."""
+    init_db()
+    now_ts = int(time.time())
+    clean_ip = _normalize_ip(ip_address)
+    window_sec = HOME_RESET_WINDOW_MIN * 60
+    lockout_sec = HOME_LOGIN_LOCKOUT_MIN * 60
+
+    with _connect() as conn:
+        _prune_stale_rate_limits_in_conn(conn, now_ts)
+        row = conn.execute(
+            """
+            SELECT fail_count, first_fail_ts, locked_until
+            FROM ip_rate_limits
+            WHERE ip_address = ? AND scope = 'reset'
+            """,
+            (clean_ip,),
+        ).fetchone()
+
+        if row and row["locked_until"] > now_ts:
+            retry_after = max(1, row["locked_until"] - now_ts)
+            return {
+                "locked": True,
+                "scope": "reset",
+                "ip_address": clean_ip,
+                "retry_after_sec": retry_after,
+                "retry_after_text": format_duration(retry_after),
+            }
+
+        if not row or (now_ts - row["first_fail_ts"] >= window_sec):
+            req_count = 1
+            first_ts = now_ts
+        else:
+            req_count = int(row["fail_count"]) + 1
+            first_ts = int(row["first_fail_ts"])
+
+        locked_until = 0
+        if req_count > HOME_RESET_MAX_REQUESTS:
+            locked_until = now_ts + lockout_sec
+
+        conn.execute(
+            """
+            INSERT INTO ip_rate_limits (
+                ip_address, scope, fail_count, first_fail_ts, last_fail_ts, locked_until, last_username
+            )
+            VALUES (?, 'reset', ?, ?, ?, ?, '(reset)')
+            ON CONFLICT(ip_address, scope) DO UPDATE SET
+                fail_count    = excluded.fail_count,
+                first_fail_ts = excluded.first_fail_ts,
+                last_fail_ts  = excluded.last_fail_ts,
+                locked_until  = excluded.locked_until,
+                last_username = excluded.last_username
+            """,
+            (clean_ip, req_count, first_ts, now_ts, locked_until),
+        )
+
+        if locked_until > 0:
+            retry_after = max(1, locked_until - now_ts)
+            return {
+                "locked": True,
+                "scope": "reset",
+                "ip_address": clean_ip,
+                "retry_after_sec": retry_after,
+                "retry_after_text": format_duration(retry_after),
+            }
+    return None
+
+
+def create_password_reset_token(
+    username: str,
+    requested_ip: str = "unknown",
+    created_by: str = "self",
+    ttl_min: int | None = None,
+    env_users: Mapping[str, str] | None = None,
+) -> dict:
+    """Issue a single-use 256-bit reset token (stored hashed) and invalidate any prior open token for username."""
+    clean_u = (username or "").strip()
+    if not clean_u:
+        raise ValueError("Username is required.")
+
+    init_db()
+    now_ts = int(time.time())
+    effective_ttl = max(5, int(ttl_min or HOME_RESET_TTL_MIN))
+    expires_ts = now_ts + (effective_ttl * 60)
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_token(raw_token)
+    lc = clean_u.lower()
+    clean_ip = _normalize_ip(requested_ip)
+
+    with _connect() as conn:
+        _prune_expired_resets_in_conn(conn, now_ts)
+        row = conn.execute("SELECT username, email FROM users WHERE username_lc = ?", (lc,)).fetchone()
+        if row:
+            canonical_u = row["username"]
+            email = row["email"] or ""
+        else:
+            env_match = _find_env_user(clean_u, env_users)
+            canonical_u = env_match[0] if env_match else clean_u
+            created_row = _ensure_user_row_in_conn(conn, canonical_u, now_ts)
+            email = created_row["email"] or ""
+
+        # Supersede any prior unused tokens for this user
+        conn.execute(
+            "UPDATE password_resets SET used_ts = ? WHERE username_lc = ? AND used_ts IS NULL",
+            (now_ts, lc),
+        )
+        conn.execute(
+            """
+            INSERT INTO password_resets (
+                token_hash, username, username_lc, created_ts, expires_ts, used_ts, requested_ip, created_by
+            )
+            VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+            """,
+            (token_hash, canonical_u, lc, now_ts, expires_ts, clean_ip, created_by),
+        )
+        detail = (
+            f"Reset link generated by {created_by} ({effective_ttl}m TTL)"
+            if created_by != "self"
+            else f"Password reset requested ({effective_ttl}m TTL)"
+        )
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'reset_requested', NULL, ?, ?)
+            """,
+            (now_ts, canonical_u, clean_ip, detail),
+        )
+        _trim_audit_log(conn)
+
+    return {
+        "raw_token": raw_token,
+        "reset_url": build_reset_url(raw_token),
+        "username": canonical_u,
+        "display_name": format_display_name(canonical_u),
+        "email": email,
+        "ttl_min": effective_ttl,
+        "expires_ts": expires_ts,
+        "expires_time": format_brisbane_ts(expires_ts),
+    }
+
+
+def peek_password_reset_token(raw_token: str | None) -> dict | None:
+    """Validate an unconsumed, unexpired reset token without consuming it."""
+    token = (raw_token or "").strip()
+    if not token or len(token) < 20:
+        return None
+    init_db()
+    now_ts = int(time.time())
+    token_hash = _hash_token(token)
+
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT username, username_lc, created_ts, expires_ts, used_ts, created_by
+            FROM password_resets
+            WHERE token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+        if not row or row["used_ts"] is not None or row["expires_ts"] <= now_ts:
+            return None
+
+    rem_sec = max(1, int(row["expires_ts"]) - now_ts)
+    return {
+        "username": row["username"],
+        "display_name": format_display_name(row["username"]),
+        "expires_ts": row["expires_ts"],
+        "expires_time": format_brisbane_ts(row["expires_ts"]),
+        "remaining_sec": rem_sec,
+        "remaining_text": format_duration(rem_sec),
+        "created_by": row["created_by"],
+    }
+
+
+def complete_password_reset(
+    raw_token: str,
+    new_password: str,
+    confirm_password: str | None = None,
+    ip_address: str = "unknown",
+) -> tuple[bool, str, dict | None]:
+    """Consume a valid reset token, store new Argon2id hash, and revoke all existing sessions."""
+    token = (raw_token or "").strip()
+    if not token:
+        return False, "Reset link is invalid or has expired.", None
+
+    pw_err = validate_new_password(new_password, confirm_password)
+    if pw_err:
+        return False, pw_err, None
+
+    init_db()
+    now_ts = int(time.time())
+    token_hash = _hash_token(token)
+    clean_ip = _normalize_ip(ip_address)
+
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            SELECT username, username_lc, expires_ts, used_ts, created_by
+            FROM password_resets
+            WHERE token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+        if not row or row["used_ts"] is not None or row["expires_ts"] <= now_ts:
+            return False, "This reset link is invalid or has expired. Please request a new one.", None
+
+        canonical_u = row["username"]
+        lc = row["username_lc"]
+        new_hash = hash_password(new_password)
+
+        _ensure_user_row_in_conn(conn, canonical_u, now_ts)
+        conn.execute(
+            """
+            UPDATE users
+            SET password_hash = ?, password_updated_ts = ?, updated_ts = ?
+            WHERE username_lc = ?
+            """,
+            (new_hash, now_ts, now_ts, lc),
+        )
+        # Mark this token and any other open tokens for this user as used
+        conn.execute(
+            "UPDATE password_resets SET used_ts = ? WHERE username_lc = ? AND used_ts IS NULL",
+            (now_ts, lc),
+        )
+        conn.execute(
+            """
+            INSERT INTO auth_events (event_ts, username, event_type, duration_sec, ip_address, detail)
+            VALUES (?, ?, 'password_reset', NULL, ?, ?)
+            """,
+            (now_ts, canonical_u, clean_ip, "Password reset via one-time link (Argon2id)"),
+        )
+        _trim_audit_log(conn)
+
+        user_row = conn.execute("SELECT email FROM users WHERE username_lc = ?", (lc,)).fetchone()
+        email = user_row["email"] if user_row else ""
+
+    revoked = revoke_all_user_sessions(canonical_u, acted_by="password reset")
+    return (
+        True,
+        "Your password has been reset. Please sign in with your new password.",
+        {
+            "username": canonical_u,
+            "display_name": format_display_name(canonical_u),
+            "email": email or "",
+            "revoked_sessions": revoked,
+        },
+    )
+
+
 def prune_expired_sessions() -> int:
     init_db()
     now_ts = int(time.time())
     with _connect() as conn:
         _prune_stale_rate_limits_in_conn(conn, now_ts)
+        _prune_expired_resets_in_conn(conn, now_ts)
         return _prune_expired_in_conn(conn, now_ts)
 
 
@@ -563,7 +1377,7 @@ def create_session(
     with _connect() as conn:
         _prune_expired_in_conn(conn, now_ts)
         _prune_stale_rate_limits_in_conn(conn, now_ts)
-        # Clear only this login's own scope so admin can still inspect & unlock a locked 'user' IP
+        _prune_expired_resets_in_conn(conn, now_ts)
         conn.execute(
             "DELETE FROM ip_rate_limits WHERE ip_address = ? AND scope = ?",
             (clean_ip, scope),
@@ -727,6 +1541,7 @@ def get_admin_snapshot(
     with _connect() as conn:
         _prune_expired_in_conn(conn, now_ts)
         _prune_stale_rate_limits_in_conn(conn, now_ts)
+        _prune_expired_resets_in_conn(conn, now_ts)
         session_rows = conn.execute(
             """
             SELECT token_hash, session_id, username, login_ts, last_seen_ts, ip_address, user_agent
@@ -777,6 +1592,23 @@ def get_admin_snapshot(
             """,
             (now_ts - 86400,),
         ).fetchall()
+        user_rows = conn.execute(
+            """
+            SELECT username_lc, username, password_hash, email, password_updated_ts
+            FROM users
+            """
+        ).fetchall()
+        pending_reset_rows = conn.execute(
+            """
+            SELECT DISTINCT username_lc
+            FROM password_resets
+            WHERE used_ts IS NULL AND expires_ts > ?
+            """,
+            (now_ts,),
+        ).fetchall()
+
+    users_by_lc = {row["username_lc"]: row for row in user_rows}
+    pending_reset_set = {row["username_lc"] for row in pending_reset_rows}
 
     active_sessions = []
     active_by_user: dict[str, dict] = {}
@@ -833,26 +1665,30 @@ def get_admin_snapshot(
     }
 
     configured_users = []
+    combined_names: list[str] = []
+    seen_lc: set[str] = set()
     if configured_usernames is not None:
-        deduped: list[str] = []
-        seen_lc: set[str] = set()
         for raw_u in configured_usernames:
             clean_u = str(raw_u or "").strip()
-            if not clean_u:
-                continue
-            lc = clean_u.lower()
-            if lc in seen_lc:
-                continue
-            seen_lc.add(lc)
-            deduped.append(clean_u)
+            if clean_u and clean_u.lower() not in seen_lc:
+                seen_lc.add(clean_u.lower())
+                combined_names.append(clean_u)
+    for row in user_rows:
+        if row["username_lc"] not in seen_lc:
+            seen_lc.add(row["username_lc"])
+            combined_names.append(row["username"])
 
-        deduped.sort(key=lambda u: (not is_admin_user(u), u.lower()))
+    if configured_usernames is not None or combined_names:
+        combined_names.sort(key=lambda u: (not is_admin_user(u), u.lower()))
 
-        for uname in deduped:
+        for uname in combined_names:
             lc = uname.lower()
             adm = is_admin_user(uname)
             act = active_by_user.get(lc)
             act_count = int(act["count"]) if act else 0
+            u_row = users_by_lc.get(lc)
+            has_db_pw = bool(u_row and u_row["password_hash"])
+            pw_updated_ts = u_row["password_updated_ts"] if u_row else None
 
             last_ts: int | None = None
             last_ip: str | None = None
@@ -870,6 +1706,12 @@ def get_admin_snapshot(
                     "display_name": format_display_name(uname),
                     "is_admin": adm,
                     "role": "Admin" if adm else "User",
+                    "email": (u_row["email"] or "") if u_row else "",
+                    "has_db_password": has_db_pw,
+                    "password_source": "Argon2id" if has_db_pw else ".env",
+                    "password_updated_ts": pw_updated_ts,
+                    "password_updated_time": format_brisbane_ts(pw_updated_ts),
+                    "has_pending_reset": lc in pending_reset_set,
                     "active_sessions": act_count,
                     "is_online": act_count > 0,
                     "last_login_ts": last_ts,
@@ -935,15 +1777,33 @@ def get_admin_snapshot(
             "login_max_attempts": HOME_LOGIN_MAX_ATTEMPTS,
             "login_window_min": HOME_LOGIN_WINDOW_MIN,
             "login_lockout_min": HOME_LOGIN_LOCKOUT_MIN,
+            "password_min_len": HOME_PASSWORD_MIN_LEN,
+            "reset_ttl_min": HOME_RESET_TTL_MIN,
         },
     }
 
 
 def _main() -> None:
-    parser = argparse.ArgumentParser(description="WeatherWall /home auth & lockout CLI")
+    parser = argparse.ArgumentParser(description="WeatherWall /home auth, password, and lockout CLI")
     parser.add_argument("--status", action="store_true", help="Show active sessions and locked IPs")
     parser.add_argument("--unlock", metavar="IP", help="Unlock a specific IP address")
     parser.add_argument("--unlock-all", action="store_true", help="Unlock all locked IP addresses")
+    parser.add_argument(
+        "--set-email",
+        nargs=2,
+        metavar=("USERNAME", "EMAIL"),
+        help="Set recovery email for USERNAME (pass '' to clear)",
+    )
+    parser.add_argument(
+        "--set-password",
+        metavar="USERNAME",
+        help="Interactively set an Argon2id password for USERNAME",
+    )
+    parser.add_argument(
+        "--create-reset",
+        metavar="USERNAME",
+        help="Generate a one-time password reset link for USERNAME",
+    )
     args = parser.parse_args()
 
     if args.unlock:
@@ -956,6 +1816,33 @@ def _main() -> None:
     if args.unlock_all:
         count = unlock_all(acted_by="cli")
         print(f"Cleared {count} IP lockout(s)")
+        return
+
+    if args.set_email:
+        uname, email = args.set_email
+        ok, msg, _rec = set_user_email(uname, email, acted_by="cli", ip_address="local")
+        print(msg)
+        if not ok:
+            raise SystemExit(1)
+        return
+
+    if args.set_password:
+        pw1 = getpass.getpass(f"New password for {args.set_password} (min {HOME_PASSWORD_MIN_LEN} chars): ")
+        pw2 = getpass.getpass("Confirm new password: ")
+        err = validate_new_password(pw1, pw2)
+        if err:
+            print(f"Error: {err}")
+            raise SystemExit(1)
+        ok, msg = set_user_password_direct(args.set_password, pw1, acted_by="cli")
+        print(msg)
+        if not ok:
+            raise SystemExit(1)
+        return
+
+    if args.create_reset:
+        info = create_password_reset_token(args.create_reset, requested_ip="local", created_by="cli")
+        print(f"Reset link for {info['username']} (expires {info['expires_time']} AEST):")
+        print(info["reset_url"])
         return
 
     snap = get_admin_snapshot(event_limit=10)

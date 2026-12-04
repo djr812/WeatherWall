@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Forgot Password — WeatherWall Home</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/home.css" />
+  <style>
+    .login-note {
+      margin: 0 0 16px;
+      font-size: 0.88rem;
+      line-height: 1.5;
+      color: #94a3b8;
+    }
+    .login-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <main class="login-shell">
+    <section class="login-card" aria-labelledby="forgot-title">
+      <div class="login-head">
+        <span class="pill dc">Account Recovery</span>
+        <h1 id="forgot-title">Reset Your Password</h1>
+        <p class="login-sub">Enter your WeatherWall username or recovery email</p>
+      </div>
+
+      {{FORGOT_BANNER}}
+
+      <p class="login-note">
+        If a matching account has a recovery email on file, a single-use reset link valid for
+        <strong>{{RESET_TTL_MIN}} minutes</strong> will be emailed to you. If you have not set up a
+        recovery email yet, ask an administrator for a one-time reset link.
+      </p>
+
+      <form class="login-form" method="post" action="/home/forgot-password" autocomplete="on">
+        <div class="login-field">
+          <label for="identifier">Username or Recovery Email</label>
+          <input
+            id="identifier"
+            name="identifier"
+            type="text"
+            value="{{LAST_IDENTIFIER}}"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            placeholder="e.g. dave or name@example.com"
+            required
+            autofocus
+          />
+        </div>
+
+        <button class="login-submit" type="submit">Send Reset Link</button>
+      </form>
+
+      <div class="login-foot">
+        <a class="btn" href="/home/login">&larr; Back to Sign In</a>
+        <a class="btn" href="/">Public Dashboard</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
