@@ -157,10 +157,19 @@
 
     <section class="card" id="solar-forecast-card">
       <div class="card-header">
-        <span class="card-title">Solar Yield Forecast &amp; Appliance Advisor</span>
-        <div class="chart-controls">
-          <button class="tab-btn sforecast-day-btn active" data-day="today" type="button">Today</button>
-          <button class="tab-btn sforecast-day-btn" data-day="tomorrow" type="button">Tomorrow</button>
+        <div class="sforecast-title-wrap">
+          <span class="card-title">Solar Yield Forecast &amp; Appliance Advisor</span>
+          <span class="fronius-est-badge" id="sforecast-est-badge" title="Combines calibrated GoodWe 5 kW forecast with estimated Fronius 5 kW array scaled from HK1000 exports">10 kW Est.</span>
+        </div>
+        <div class="solar-controls">
+          <div class="chart-controls">
+            <button class="tab-btn sforecast-scope-btn active" data-scope="combined" type="button">Combined 10 kW</button>
+            <button class="tab-btn sforecast-scope-btn" data-scope="goodwe" type="button">GoodWe 5 kW</button>
+          </div>
+          <div class="chart-controls">
+            <button class="tab-btn sforecast-day-btn active" data-day="today" type="button">Today</button>
+            <button class="tab-btn sforecast-day-btn" data-day="tomorrow" type="button">Tomorrow</button>
+          </div>
         </div>
       </div>
 
@@ -748,6 +757,8 @@
       }
     }
 
+    let activeForecastScope = "combined";
+
     function renderSolarForecastChart() {
       if (!latestSolarForecast?.available || typeof Chart === "undefined") return;
       const canvas = document.getElementById("solar-forecast-chart");
@@ -755,19 +766,74 @@
       if (solarForecastChart) solarForecastChart.destroy();
 
       const isToday = activeForecastDay === "today";
+      const isCombined =
+        activeForecastScope === "combined" && Boolean(latestSolarForecast.today?.combined);
       const dayObj = isToday ? latestSolarForecast.today : latestSolarForecast.tomorrow;
       const hours = dayObj?.hourly || [];
+      const est = latestSolarForecast.estimator || {};
+      const baseloadKw = Number(est.baseload_kw || 0);
 
       const labels = hours.map((h) => h.label);
-      const predKw = hours.map((h) => h.pred_kw);
-      const actualKw = hours.map((h) => h.actual_kw);
+      const gwPredKw = hours.map((h) => h.pred_kw);
+      const frPredKw = hours.map((h) => h.fronius_pred_kw ?? 0);
+      const combPredKw = hours.map((h) => h.combined_pred_kw ?? h.pred_kw);
+      const actualKw = hours.map((h) => (isCombined ? h.combined_actual_kw : h.actual_kw));
       const cloudPct = hours.map((h) => h.cloud_pct);
 
-      const datasets = [
-        {
+      const datasets = [];
+
+      if (isCombined) {
+        datasets.push(
+          {
+            type: "bar",
+            label: "GoodWe Forecast (kW)",
+            data: gwPredKw,
+            yAxisID: "y",
+            stack: "solar-forecast",
+            backgroundColor: "rgba(251, 146, 60, 0.42)",
+            borderColor: "#fb923c",
+            borderWidth: 1.2,
+            borderRadius: 0,
+            maxBarThickness: 32,
+            order: 3,
+          },
+          {
+            type: "bar",
+            label: "Est. Fronius Forecast (kW)",
+            data: frPredKw,
+            yAxisID: "y",
+            stack: "solar-forecast",
+            backgroundColor: "rgba(34, 211, 238, 0.34)",
+            borderColor: "#22d3ee",
+            borderWidth: 1.2,
+            borderRadius: { topLeft: 5, topRight: 5 },
+            maxBarThickness: 32,
+            order: 3,
+          }
+        );
+
+        if (baseloadKw > 0) {
+          datasets.push({
+            type: "line",
+            label: `Baseload (${baseloadKw.toFixed(2)} kW)`,
+            data: hours.map(() => baseloadKw),
+            yAxisID: "y",
+            stack: "line-baseload",
+            borderColor: "rgba(192, 132, 252, 0.72)",
+            backgroundColor: "transparent",
+            borderWidth: 1.3,
+            borderDash: [4, 4],
+            pointRadius: 0,
+            pointHoverRadius: 0,
+            fill: false,
+            order: 2,
+          });
+        }
+      } else {
+        datasets.push({
           type: "bar",
           label: "Forecast Output (kW)",
-          data: predKw,
+          data: gwPredKw,
           yAxisID: "y",
           backgroundColor: "rgba(56, 189, 248, 0.34)",
           borderColor: "#38bdf8",
@@ -775,32 +841,35 @@
           borderRadius: 5,
           maxBarThickness: 32,
           order: 2,
-        },
-        {
-          type: "line",
-          label: "Cloud Cover (%)",
-          data: cloudPct,
-          yAxisID: "y1",
-          borderColor: "rgba(148, 163, 184, 0.72)",
-          backgroundColor: "transparent",
-          borderWidth: 1.6,
-          borderDash: [5, 4],
-          tension: 0.3,
-          fill: false,
-          pointRadius: 0,
-          pointHoverRadius: 3,
-          order: 3,
-        },
-      ];
+        });
+      }
+
+      datasets.push({
+        type: "line",
+        label: "Cloud Cover (%)",
+        data: cloudPct,
+        yAxisID: "y1",
+        stack: "line-cloud",
+        borderColor: "rgba(148, 163, 184, 0.72)",
+        backgroundColor: "transparent",
+        borderWidth: 1.6,
+        borderDash: [5, 4],
+        tension: 0.3,
+        fill: false,
+        pointRadius: 0,
+        pointHoverRadius: 3,
+        order: 4,
+      });
 
       if (isToday && actualKw.some((v) => v !== null && v !== undefined)) {
         datasets.unshift({
           type: "line",
-          label: "Actual Output (kW)",
+          label: isCombined ? "Combined Actual/Est (kW)" : "Actual Output (kW)",
           data: actualKw,
           yAxisID: "y",
-          borderColor: "#34d399",
-          backgroundColor: "rgba(52, 211, 153, 0.14)",
+          stack: "line-actual",
+          borderColor: isCombined ? "#fbbf24" : "#34d399",
+          backgroundColor: isCombined ? "rgba(251, 191, 36, 0.14)" : "rgba(52, 211, 153, 0.14)",
           borderWidth: 2.3,
           tension: 0.25,
           fill: false,
@@ -811,8 +880,11 @@
         });
       }
 
-      const capKw = Number(latestSolarForecast.calibration?.cap_kw || 5);
-      const yMax = Math.ceil(Math.max(capKw * 1.08, ...predKw, 1));
+      const capKw = isCombined
+        ? Number(est.combined_cap_kw || 10)
+        : Number(latestSolarForecast.calibration?.cap_kw || 5);
+      const peakSeries = isCombined ? combPredKw : gwPredKw;
+      const yMax = Math.ceil(Math.max(capKw * 1.06, ...peakSeries, 1));
 
       solarForecastChart = new Chart(canvas, {
         type: "bar",
@@ -831,7 +903,7 @@
                 usePointStyle: true,
                 boxWidth: 8,
                 padding: 12,
-                font: { size: 12, weight: "600" },
+                font: { size: 11.5, weight: "600" },
               },
             },
             tooltip: {
@@ -848,27 +920,37 @@
                   if (ctx.dataset.yAxisID === "y1") {
                     return `Cloud Cover: ${Math.round(v)}%`;
                   }
-                  return `${ctx.dataset.label}: ${Number(v).toFixed(2)} kW`;
+                  const pfx = ctx.dataset.label.startsWith("Est.") && v > 0.005 ? "~" : "";
+                  return `${ctx.dataset.label}: ${pfx}${Number(v).toFixed(2)} kW`;
                 },
                 afterBody: (items) => {
                   const idx = items[0]?.dataIndex;
                   const h = idx !== undefined ? hours[idx] : null;
                   if (!h) return "";
+                  const lines = [];
+                  if (isCombined && h.combined_pred_kw !== undefined) {
+                    const tot = Number(h.combined_pred_kw || 0).toFixed(2);
+                    const sur = Number(h.surplus_kw || 0).toFixed(2);
+                    lines.push(`Combined: ~${tot} kW · Net surplus: ~${sur} kW`);
+                  }
                   const parts = [`${h.condition}`, `Sun: ${h.rad_wm2} W/m²`];
                   if (h.rain_chance >= 10) parts.push(`Rain: ${h.rain_chance}%`);
-                  return `\n${parts.join(" · ")}`;
+                  lines.push(parts.join(" · "));
+                  return `\n${lines.join("\n")}`;
                 },
               },
             },
           },
           scales: {
             x: {
+              stacked: isCombined,
               grid: { display: false },
               ticks: { color: "#94a3b8", font: { size: 11 }, maxRotation: 0 },
             },
             y: {
               type: "linear",
               position: "left",
+              stacked: isCombined,
               beginAtZero: true,
               suggestedMax: yMax,
               title: { display: true, text: "Power (kW)", color: "#94a3b8", font: { size: 11 } },
@@ -893,40 +975,92 @@
       });
     }
 
-    async function loadSolarForecast() {
-      try {
-        const res = await fetch("/api/home/solar/forecast", {
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const d = await res.json();
-        latestSolarForecast = d;
+    function renderSolarForecastCard() {
+      const d = latestSolarForecast;
+      if (!d?.available) return;
 
-        if (!d.available) return;
+      const isCombined = activeForecastScope === "combined" && Boolean(d.today?.combined);
+      const estBadge = document.getElementById("sforecast-est-badge");
+      if (estBadge) estBadge.hidden = !isCombined;
 
-        const adv = d.advisor || {};
-        const strip = document.getElementById("sforecast-adv-strip");
-        const badge = document.getElementById("sforecast-adv-badge");
-        strip.className = `solar-adv-strip ${adv.state || ""}`.trim();
-        badge.className = `pill ${adv.state || ""}`.trim();
-        badge.textContent = adv.badge || "--";
-        document.getElementById("sforecast-adv-headline").textContent = adv.headline || "--";
-        document.getElementById("sforecast-adv-detail").textContent = adv.detail || "--";
+      const adv = (isCombined ? d.advisor_combined : d.advisor) || d.advisor || {};
+      const strip = document.getElementById("sforecast-adv-strip");
+      const badge = document.getElementById("sforecast-adv-badge");
+      strip.className = `solar-adv-strip ${adv.state || ""}`.trim();
+      badge.className = `pill ${adv.state || ""}`.trim();
+      badge.textContent = adv.badge || "--";
+      document.getElementById("sforecast-adv-headline").textContent = adv.headline || "--";
+      document.getElementById("sforecast-adv-detail").textContent = adv.detail || "--";
 
-        const cal = d.calibration || {};
-        const modeTxt =
-          cal.mode === "calibrated"
-            ? `Calibrated (${cal.samples} pts)`
-            : cal.mode === "learning"
-            ? `Learning (${cal.samples} pts)`
-            : "Estimated";
-        document.getElementById("sforecast-calib").innerHTML =
-          `<strong>${modeTxt}</strong> · Cap ${Number(cal.cap_kw || 0).toFixed(2)} kW · ${Number(cal.yield_per_100wm2 || 0).toFixed(2)} kW/100W`;
+      const cal = d.calibration || {};
+      const est = d.estimator || {};
+      const modeTxt =
+        cal.mode === "calibrated"
+          ? `Calibrated (${cal.samples} pts)`
+          : cal.mode === "learning"
+          ? `Learning (${cal.samples} pts)`
+          : "Estimated";
+      const calibEl = document.getElementById("sforecast-calib");
+      calibEl.textContent = "";
+      const strong = document.createElement("strong");
+      strong.textContent = modeTxt;
+      calibEl.appendChild(strong);
+      if (isCombined) {
+        const capTxt = Number(est.combined_cap_kw || 10).toFixed(2);
+        const scaleTxt = Number(est.scale_factor || 1).toFixed(2);
+        const baseW = Math.round(Number(est.baseload_w || 0));
+        calibEl.appendChild(
+          document.createTextNode(` · Cap ${capTxt} kW · Fr ${scaleTxt}× · Base ${baseW} W`)
+        );
+      } else {
+        calibEl.appendChild(
+          document.createTextNode(
+            ` · Cap ${Number(cal.cap_kw || 0).toFixed(2)} kW · ${Number(cal.yield_per_100wm2 || 0).toFixed(2)} kW/100W`
+          )
+        );
+      }
 
-        const t = d.today || {};
-        const tm = d.tomorrow || {};
+      const t = d.today || {};
+      const tm = d.tomorrow || {};
 
+      if (isCombined) {
+        const tc = t.combined || {};
+        const tmc = tm.combined || {};
+
+        document.getElementById("sf-today-label").textContent = `Today (${t.date_label || "--"}) · Est.`;
+        document.getElementById("sf-today-kwh").textContent = `~${Number(tc.expected_kwh || 0).toFixed(1)} kWh`;
+        document.getElementById("sf-today-sub").textContent =
+          `GW ${Number(t.expected_kwh || 0).toFixed(1)} + Fr ~${Number(tc.fronius_expected_kwh || 0).toFixed(1)} · ~${Number(tc.remaining_kwh || 0).toFixed(1)} left`;
+
+        document.getElementById("sf-tmrw-label").textContent = `Tomorrow (${tm.date_label || "--"}) · Est.`;
+        const tmEl = document.getElementById("sf-tmrw-kwh");
+        tmEl.textContent = `~${Number(tmc.expected_kwh || 0).toFixed(1)} kWh`;
+        tmEl.className = `solar-kpi-val ${tmc.rating?.code || "ok"}`.trim();
+        const cloudTxt = tmc.avg_cloud_pct !== null && tmc.avg_cloud_pct !== undefined ? `${tmc.avg_cloud_pct}% cloud` : "";
+        const splitTxt = `GW ${Number(tm.expected_kwh || 0).toFixed(1)} + Fr ~${Number(tmc.fronius_expected_kwh || 0).toFixed(1)}`;
+        document.getElementById("sf-tmrw-sub").textContent =
+          [tmc.rating?.label, cloudTxt, splitTxt].filter(Boolean).join(" · ") || "--";
+
+        const tw = tc.best_window;
+        if (tw) {
+          document.getElementById("sf-today-win").textContent = tw.range_label;
+          document.getElementById("sf-today-win-sub").textContent =
+            `~${Number(tw.avg_kw).toFixed(1)} kW avg (~${Number(tw.avg_surplus_kw ?? tw.avg_kw).toFixed(1)} net) · ~${Number(tw.window_kwh).toFixed(1)} kWh`;
+        } else {
+          document.getElementById("sf-today-win").textContent = "Sunset";
+          document.getElementById("sf-today-win-sub").textContent = "No daylight window left";
+        }
+
+        const tmw = tmc.best_window;
+        if (tmw) {
+          document.getElementById("sf-tmrw-win").textContent = tmw.range_label;
+          document.getElementById("sf-tmrw-win-sub").textContent =
+            `~${Number(tmw.avg_kw).toFixed(1)} kW avg (~${Number(tmw.avg_surplus_kw ?? tmw.avg_kw).toFixed(1)} net) · Peak ~${Number(tmw.peak_kw).toFixed(1)} kW`;
+        } else {
+          document.getElementById("sf-tmrw-win").textContent = "--";
+          document.getElementById("sf-tmrw-win-sub").textContent = "--";
+        }
+      } else {
         document.getElementById("sf-today-label").textContent = `Today (${t.date_label || "--"})`;
         document.getElementById("sf-today-kwh").textContent = `${Number(t.expected_kwh || 0).toFixed(1)} kWh`;
         document.getElementById("sf-today-sub").textContent =
@@ -959,8 +1093,22 @@
           document.getElementById("sf-tmrw-win").textContent = "--";
           document.getElementById("sf-tmrw-win-sub").textContent = "--";
         }
+      }
 
-        renderSolarForecastChart();
+      renderSolarForecastChart();
+    }
+
+    async function loadSolarForecast() {
+      try {
+        const res = await fetch("/api/home/solar/forecast", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        latestSolarForecast = d;
+        if (!d.available) return;
+        renderSolarForecastCard();
       } catch (err) {
         document.getElementById("sforecast-adv-headline").textContent =
           `Solar forecast error (${err.message})`;
@@ -1229,6 +1377,17 @@
           document.querySelectorAll(".solar-view-btn").forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
           renderSolarChart();
+        });
+      });
+
+      document.querySelectorAll(".sforecast-scope-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.scope;
+          if (!next || next === activeForecastScope) return;
+          activeForecastScope = next;
+          document.querySelectorAll(".sforecast-scope-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderSolarForecastCard();
         });
       });
 

@@ -7526,7 +7526,23 @@ async def get_home_solar_forecast(
                     """,
                     (tz_offset_sec, midnight_epoch),
                 ) or {}
-            return solar_rows, wx_rows, today_row
+
+                try:
+                    cur.execute(
+                        """
+                        SELECT dateTime, gen_w, grid_export_w
+                        FROM meter_archive
+                        WHERE dateTime >= %s
+                          AND gen_w IS NOT NULL
+                          AND grid_export_w IS NOT NULL
+                        ORDER BY dateTime ASC
+                        """,
+                        (calib_since_epoch,),
+                    )
+                    meter_rows = cur.fetchall() or []
+                except pymysql.MySQLError:
+                    meter_rows = []
+            return solar_rows, wx_rows, today_row, meter_rows
         finally:
             conn.close()
 
@@ -7538,10 +7554,28 @@ async def get_home_solar_forecast(
     except pymysql.MySQLError as exc:
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
 
-    solar_rows, wx_rows, today_row = db_res
+    solar_rows, wx_rows, today_row, meter_rows = db_res
     calib = _calibrate_solar_model(solar_rows, wx_rows)
     cap_kw = calib["cap_kw"]
     slope = calib["slope_kw_per_wm2"]
+
+    from energy_metrics import (
+        _agl_config,
+        _calibrate_estimator,
+        _estimate_point,
+        _fronius_geo_ratio,
+    )
+
+    em_cfg = _agl_config()
+    meter_tuples = [
+        (int(r["dateTime"]), int(r["gen_w"]), int(r["grid_export_w"]))
+        for r in meter_rows
+    ]
+    fr_cal = _calibrate_estimator(meter_tuples, em_cfg)
+    fronius_cap_kw = round(float(em_cfg["fronius_max_ac_w"]) / 1000.0, 2)
+    combined_cap_kw = round(float(cap_kw) + fronius_cap_kw, 2)
+    baseload_kw = round(float(fr_cal["baseload_w"]) / 1000.0, 2)
+    fr_scale = float(fr_cal["scale_factor"])
 
     # Group today's actual GoodWe output by local hour (0..23) for chart overlay
     today_actual_buckets: dict[int, list[float]] = {}
@@ -7557,12 +7591,43 @@ async def get_home_solar_forecast(
         for hr, vals in today_actual_buckets.items()
     }
 
+    # Integrate today's estimated Fronius & combined output from HK1000 meter_archive
+    actual_fronius_today_kwh = 0.0
+    prev_today_ts: int | None = None
+    fronius_actual_buckets: dict[int, list[float]] = {}
+    combined_actual_buckets: dict[int, list[float]] = {}
+    for ts, gen_w, grid_w in meter_tuples:
+        if ts < midnight_epoch:
+            continue
+        pt = _estimate_point(ts, gen_w, grid_w, fr_cal, em_cfg)
+        dt_hr = (
+            min(ts - prev_today_ts, 300) / 3600.0
+            if (prev_today_ts is not None and ts > prev_today_ts)
+            else (60.0 / 3600.0)
+        )
+        prev_today_ts = ts
+        actual_fronius_today_kwh += (pt["fronius_est_w"] * dt_hr) / 1000.0
+        hr = datetime.fromtimestamp(ts, tz=TIMEZONE).hour
+        fronius_actual_buckets.setdefault(hr, []).append(pt["fronius_est_w"] / 1000.0)
+        combined_actual_buckets.setdefault(hr, []).append(pt["total_solar_est_w"] / 1000.0)
+
+    fronius_actual_by_hour = {
+        hr: round(sum(vals) / len(vals), 2)
+        for hr, vals in fronius_actual_buckets.items()
+    }
+    combined_actual_by_hour = {
+        hr: round(sum(vals) / len(vals), 2)
+        for hr, vals in combined_actual_buckets.items()
+    }
+
     e_day = float(today_row["e_day_kwh"]) if today_row.get("e_day_kwh") is not None else None
     est_day = float(today_row["est_kwh"]) if today_row.get("est_kwh") is not None else 0.0
     actual_today_kwh = round(
         e_day if (e_day is not None and e_day > 0) else (est_day if est_day > 0 else 0.0),
         1,
     )
+    actual_fronius_today_kwh = round(actual_fronius_today_kwh, 1)
+    actual_combined_today_kwh = round(actual_today_kwh + actual_fronius_today_kwh, 1)
 
     hourly = om_data.get("hourly") or {}
     times = hourly.get("time") or []
@@ -7575,6 +7640,7 @@ async def get_home_solar_forecast(
     def _build_day_hours(target_iso: str, include_actual: bool) -> list[dict]:
         items: list[dict] = []
         n = len(times)
+        y_i, m_i, d_i = int(target_iso[0:4]), int(target_iso[5:7]), int(target_iso[8:10])
         for i, ts_str in enumerate(times):
             if not ts_str.startswith(target_iso):
                 continue
@@ -7592,9 +7658,25 @@ async def get_home_solar_forecast(
             # Mild thermal derating above 25°C ambient (~0.35%/°C)
             temp_factor = max(0.84, 1.0 - max(0.0, temp_c - 25.0) * 0.0035)
 
-            pred_kw = min(cap_kw, rad_wm2 * slope * temp_factor)
-            if rad_wm2 < 15.0:
-                pred_kw = 0.0
+            unclipped_gw_kw = (rad_wm2 * slope * temp_factor) if rad_wm2 >= 15.0 else 0.0
+            pred_kw = min(cap_kw, unclipped_gw_kw)
+
+            # Scale unclipped GoodWe model by solar geometry ratio and cap each inverter independently
+            mid_ts = int(datetime(y_i, m_i, d_i, hr, 30, tzinfo=TIMEZONE).timestamp())
+            geo_r = _fronius_geo_ratio(
+                mid_ts,
+                em_cfg["fronius_roof_tilt_deg"],
+                em_cfg["fronius_east_share"],
+                em_cfg["fronius_west_share"],
+                em_cfg["fronius_north_share"],
+            )
+            fronius_pred_kw = (
+                min(fronius_cap_kw, unclipped_gw_kw * geo_r * fr_scale)
+                if rad_wm2 >= 15.0
+                else 0.0
+            )
+            combined_pred_kw = pred_kw + fronius_pred_kw
+            surplus_kw = max(0.0, combined_pred_kw - baseload_kw)
 
             cloud_val = _safe_idx(clouds, i)
             rain_p = _safe_idx(rain_probs, i)
@@ -7607,7 +7689,13 @@ async def get_home_solar_forecast(
                 "label": lbl,
                 "rad_wm2": int(round(rad_wm2)),
                 "pred_kw": round(pred_kw, 2),
+                "fronius_pred_kw": round(fronius_pred_kw, 2),
+                "combined_pred_kw": round(combined_pred_kw, 2),
+                "surplus_kw": round(surplus_kw, 2),
+                "geo_ratio": round(geo_r, 3),
                 "actual_kw": actual_by_hour.get(hr) if include_actual else None,
+                "fronius_actual_kw": fronius_actual_by_hour.get(hr) if include_actual else None,
+                "combined_actual_kw": combined_actual_by_hour.get(hr) if include_actual else None,
                 "cloud_pct": int(round(float(cloud_val))) if cloud_val is not None else None,
                 "temp_c": round(temp_c, 1),
                 "rain_chance": int(round(float(rain_p))) if rain_p is not None else 0,
@@ -7622,16 +7710,29 @@ async def get_home_solar_forecast(
     cur_frac_remaining = max(0.0, (60 - now_local.minute) / 60.0)
 
     remaining_today_kwh = 0.0
+    remaining_fronius_today_kwh = 0.0
     for h in today_hours:
         if h["hour"] == cur_hour:
             remaining_today_kwh += h["pred_kw"] * cur_frac_remaining
+            remaining_fronius_today_kwh += h["fronius_pred_kw"] * cur_frac_remaining
         elif h["hour"] > cur_hour:
             remaining_today_kwh += h["pred_kw"]
+            remaining_fronius_today_kwh += h["fronius_pred_kw"]
     remaining_today_kwh = round(remaining_today_kwh, 1)
+    remaining_fronius_today_kwh = round(remaining_fronius_today_kwh, 1)
+    remaining_combined_today_kwh = round(remaining_today_kwh + remaining_fronius_today_kwh, 1)
 
     today_model_total_kwh = round(sum(h["pred_kw"] for h in today_hours), 1)
     today_expected_total_kwh = round(actual_today_kwh + remaining_today_kwh, 1)
     tomorrow_expected_kwh = round(sum(h["pred_kw"] for h in tomorrow_hours), 1)
+
+    today_fronius_model_kwh = round(sum(h["fronius_pred_kw"] for h in today_hours), 1)
+    today_fronius_expected_kwh = round(actual_fronius_today_kwh + remaining_fronius_today_kwh, 1)
+    tomorrow_fronius_expected_kwh = round(sum(h["fronius_pred_kw"] for h in tomorrow_hours), 1)
+
+    today_combined_model_kwh = round(sum(h["combined_pred_kw"] for h in today_hours), 1)
+    today_combined_expected_kwh = round(actual_combined_today_kwh + remaining_combined_today_kwh, 1)
+    tomorrow_combined_expected_kwh = round(sum(h["combined_pred_kw"] for h in tomorrow_hours), 1)
 
     def _day_stats(hours: list[dict], expected_kwh: float) -> dict:
         daylight = [h for h in hours if h["rad_wm2"] >= 50]
@@ -7651,16 +7752,60 @@ async def get_home_solar_forecast(
             "rating": _rate_solar_day(expected_kwh, cap_kw),
         }
 
+    def _combined_day_stats(hours: list[dict], expected_kwh: float) -> dict:
+        base = _day_stats(hours, expected_kwh)
+        peak_h = max(hours, key=lambda h: h["combined_pred_kw"]) if hours else None
+        peak_kw = peak_h["combined_pred_kw"] if peak_h else 0.0
+        return {
+            "expected_kwh": expected_kwh,
+            "avg_cloud_pct": base["avg_cloud_pct"],
+            "max_rain_chance": base["max_rain_chance"],
+            "peak_kw": peak_kw,
+            "peak_surplus_kw": round(max(0.0, peak_kw - baseload_kw), 2),
+            "peak_label": peak_h["label"] if peak_h and peak_kw > 0 else "--",
+            "rating": _rate_solar_day(expected_kwh, combined_cap_kw),
+        }
+
+    def _enrich_combined_window(win: dict | None) -> dict | None:
+        if not win:
+            return None
+        out = dict(win)
+        out["avg_surplus_kw"] = round(max(0.0, float(win.get("avg_kw") or 0.0) - baseload_kw), 2)
+        out["peak_surplus_kw"] = round(max(0.0, float(win.get("peak_kw") or 0.0) - baseload_kw), 2)
+        return out
+
+    def _load_tip(avg_surplus_kw: float) -> str:
+        if avg_surplus_kw >= 6.0:
+            return "Headroom for 2 heavy loads together (e.g. hot water + laundry/dishwasher or A/C)."
+        if avg_surplus_kw >= 3.8:
+            return "Covers hot water (~3.9 kW) or two medium appliances together."
+        if avg_surplus_kw >= 2.0:
+            return "Good for one medium appliance (dishwasher, washer, or dryer)."
+        return "Stagger high-draw appliances to minimise grid import."
+
     today_best_full = _find_best_window(today_hours, cap_kw, min_hour=0, now_hour=cur_hour)
     today_best_rem = _find_best_window(today_hours, cap_kw, min_hour=cur_hour, now_hour=cur_hour)
     tomorrow_best = _find_best_window(tomorrow_hours, cap_kw, min_hour=0, now_hour=None)
 
-    # Practical appliance timing advisor headline
+    today_comb_hours_proxy = [{**h, "pred_kw": h["combined_pred_kw"]} for h in today_hours]
+    tmrw_comb_hours_proxy = [{**h, "pred_kw": h["combined_pred_kw"]} for h in tomorrow_hours]
+    today_comb_best_full = _enrich_combined_window(
+        _find_best_window(today_comb_hours_proxy, combined_cap_kw, min_hour=0, now_hour=cur_hour)
+    )
+    today_comb_best_rem = _enrich_combined_window(
+        _find_best_window(today_comb_hours_proxy, combined_cap_kw, min_hour=cur_hour, now_hour=cur_hour)
+    )
+    tomorrow_comb_best = _enrich_combined_window(
+        _find_best_window(tmrw_comb_hours_proxy, combined_cap_kw, min_hour=0, now_hour=None)
+    )
+
+    # GoodWe 5 kW appliance timing advisor headline (unchanged)
     if today_best_rem and today_best_rem["active_now"] and today_best_rem["tier"] == "prime":
+        end_lbl = today_best_rem["range_label"].split("–")[-1].split("-")[-1].strip()
         advisor = {
             "state": "ok",
             "badge": "Run Now",
-            "headline": f"Prime solar window active until {today_best_rem['range_label'].split('–')[-1].strip()}",
+            "headline": f"Prime solar window active until {end_lbl}",
             "detail": (
                 f"Est. {remaining_today_kwh:.1f} kWh still to generate today "
                 f"(avg ~{today_best_rem['avg_kw']:.1f} kW in window). Good time for dishwasher, laundry, or hot water."
@@ -7692,6 +7837,58 @@ async def get_home_solar_forecast(
             "detail": f"Est. {remaining_today_kwh:.1f} kWh left today; stagger high-draw appliances to maximise self-consumption.",
         }
 
+    # Combined 10 kW (Est.) appliance timing advisor headline using net surplus after baseload
+    if today_comb_best_rem and today_comb_best_rem["active_now"] and today_comb_best_rem["tier"] == "prime":
+        end_lbl = today_comb_best_rem["range_label"].split("–")[-1].split("-")[-1].strip()
+        net_s = today_comb_best_rem["avg_surplus_kw"]
+        advisor_combined = {
+            "state": "ok",
+            "badge": "Run Now",
+            "headline": f"Prime 10 kW window active until {end_lbl} (~{net_s:.1f} kW net surplus)",
+            "detail": (
+                f"Est. ~{remaining_combined_today_kwh:.1f} kWh left today "
+                f"(avg ~{today_comb_best_rem['avg_kw']:.1f} kW gross − {baseload_kw:.2f} kW base). "
+                f"{_load_tip(net_s)}"
+            ),
+        }
+    elif today_comb_best_rem and today_comb_best_rem["tier"] == "prime" and remaining_combined_today_kwh >= 5.0:
+        net_s = today_comb_best_rem["avg_surplus_kw"]
+        advisor_combined = {
+            "state": "dc",
+            "badge": "Later Today",
+            "headline": (
+                f"Best 10 kW window today: {today_comb_best_rem['range_label']} "
+                f"(~{net_s:.1f} kW net surplus)"
+            ),
+            "detail": (
+                f"Est. ~{remaining_combined_today_kwh:.1f} kWh left today · Total ~{today_combined_expected_kwh:.1f} kWh "
+                f"(GW {today_expected_total_kwh:.1f} + Fr ~{today_fronius_expected_kwh:.1f}). {_load_tip(net_s)}"
+            ),
+        }
+    elif tomorrow_comb_best and tomorrow_comb_best["tier"] == "prime":
+        net_s = tomorrow_comb_best["avg_surplus_kw"]
+        advisor_combined = {
+            "state": "dc",
+            "badge": "Plan Tomorrow",
+            "headline": f"Today's peak has passed — best 10 kW window tomorrow is {tomorrow_comb_best['range_label']}",
+            "detail": (
+                f"Tomorrow forecast: ~{tomorrow_combined_expected_kwh:.1f} kWh "
+                f"(avg ~{net_s:.1f} kW net surplus, peak ~{tomorrow_comb_best['peak_kw']:.1f} kW). "
+                f"~{remaining_combined_today_kwh:.1f} kWh left today. {_load_tip(net_s)}"
+            ),
+        }
+    else:
+        tmrw_win = tomorrow_comb_best["range_label"] if tomorrow_comb_best else "midday"
+        advisor_combined = {
+            "state": "warn",
+            "badge": "Stagger Loads",
+            "headline": f"Cloudy stretch ahead — target {tmrw_win} tomorrow (~{tomorrow_combined_expected_kwh:.1f} kWh)",
+            "detail": (
+                f"Est. ~{remaining_combined_today_kwh:.1f} kWh left today across both inverters; "
+                f"stagger high-draw loads above {baseload_kw:.2f} kW baseload."
+            ),
+        }
+
     # Trim hourly arrays to daylight hours (05:00–19:00) for a clean chart
     today_chart_hours = [h for h in today_hours if 5 <= h["hour"] <= 19]
     tomorrow_chart_hours = [h for h in tomorrow_hours if 5 <= h["hour"] <= 19]
@@ -7700,7 +7897,16 @@ async def get_home_solar_forecast(
         "available": True,
         "updated_at": now_local.strftime("%I:%M %p").lstrip("0"),
         "calibration": calib,
+        "estimator": {
+            **fr_cal,
+            "goodwe_cap_kw": round(float(cap_kw), 2),
+            "fronius_cap_kw": fronius_cap_kw,
+            "combined_cap_kw": combined_cap_kw,
+            "baseload_kw": baseload_kw,
+            "meter_samples": len(meter_tuples),
+        },
         "advisor": advisor,
+        "advisor_combined": advisor_combined,
         "today": {
             "date_label": now_local.strftime("%a %d %b").lstrip("0"),
             "actual_kwh": actual_today_kwh,
@@ -7708,12 +7914,28 @@ async def get_home_solar_forecast(
             "model_full_day_kwh": today_model_total_kwh,
             "best_window": today_best_rem or today_best_full,
             **_day_stats(today_hours, today_expected_total_kwh),
+            "combined": {
+                "actual_kwh": actual_combined_today_kwh,
+                "remaining_kwh": remaining_combined_today_kwh,
+                "model_full_day_kwh": today_combined_model_kwh,
+                "fronius_actual_kwh": actual_fronius_today_kwh,
+                "fronius_remaining_kwh": remaining_fronius_today_kwh,
+                "fronius_model_full_day_kwh": today_fronius_model_kwh,
+                "fronius_expected_kwh": today_fronius_expected_kwh,
+                "best_window": today_comb_best_rem or today_comb_best_full,
+                **_combined_day_stats(today_hours, today_combined_expected_kwh),
+            },
             "hourly": today_chart_hours,
         },
         "tomorrow": {
             "date_label": tomorrow_date.strftime("%a %d %b").lstrip("0"),
             "best_window": tomorrow_best,
             **_day_stats(tomorrow_hours, tomorrow_expected_kwh),
+            "combined": {
+                "fronius_expected_kwh": tomorrow_fronius_expected_kwh,
+                "best_window": tomorrow_comb_best,
+                **_combined_day_stats(tomorrow_hours, tomorrow_combined_expected_kwh),
+            },
             "hourly": tomorrow_chart_hours,
         },
     }
