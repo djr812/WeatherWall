@@ -102,6 +102,59 @@
       </div>
     </section>
 
+    <section class="card" id="fronius-card">
+      <div class="card-header">
+        <div class="fronius-title-wrap">
+          <span class="card-title">Fronius 5 kW &amp; Combined Array</span>
+          <span class="fronius-est-badge" id="fronius-est-badge" title="Unmetered inverter estimated from HK1000 switchboard export and solar geometry">Estimated</span>
+        </div>
+        <div class="solar-controls">
+          <div class="chart-controls">
+            <button class="tab-btn fronius-range-btn active" data-range="today" type="button">Today</button>
+            <button class="tab-btn fronius-range-btn" data-range="24h" type="button">24h</button>
+            <button class="tab-btn fronius-range-btn" data-range="7d" type="button">7d</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="solar-status-line">
+        <span class="pill" id="fronius-status-pill">--</span>
+        <span id="fronius-status-detail">Loading HK1000 &amp; Fronius estimate...</span>
+      </div>
+
+      <div class="solar-kpis">
+        <div class="solar-kpi">
+          <span class="sub-label">Fronius Live (Est.)</span>
+          <span class="solar-kpi-val fronius" id="fronius-ac-now">--</span>
+          <span class="solar-kpi-sub" id="fronius-floor-now">Exact floor: --</span>
+        </div>
+        <div class="solar-kpi">
+          <span class="sub-label">Fronius Today (Est.)</span>
+          <span class="solar-kpi-val fronius" id="fronius-eday">--</span>
+          <span class="solar-kpi-sub" id="fronius-peak">Peak: --</span>
+        </div>
+        <div class="solar-kpi">
+          <span class="sub-label">Fronius MTD (Est.)</span>
+          <span class="solar-kpi-val" id="fronius-mtd">--</span>
+          <span class="solar-kpi-sub" id="fronius-mtd-sub">--</span>
+        </div>
+        <div class="solar-kpi">
+          <span class="sub-label">Combined Array (Est.)</span>
+          <span class="solar-kpi-val total" id="fronius-total-now">--</span>
+          <span class="solar-kpi-sub" id="fronius-total-sub">Today: --</span>
+        </div>
+      </div>
+
+      <div class="fronius-chart-wrap">
+        <canvas id="fronius-chart"></canvas>
+      </div>
+
+      <div class="fronius-cal-footer">
+        <span id="fronius-cal-meta">Calibration: --</span>
+        <span>Bounded by exact HK1000 export floor (export &minus; GoodWe). Full ledger on <a href="/home/energy">Energy &amp; Grid</a>.</span>
+      </div>
+    </section>
+
     <section class="card" id="solar-forecast-card">
       <div class="card-header">
         <span class="card-title">Solar Yield Forecast &amp; Appliance Advisor</span>
@@ -1209,6 +1262,269 @@
       setInterval(loadSolarForecast, 900000);
       setInterval(loadSolarLedger, 300000);
     });
+
+    (() => {
+      let activeFroniusRange = "today";
+      let froniusChart = null;
+      let froniusAbort = null;
+
+      function setTxt(id, text) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+      }
+
+      function numOrNull(v) {
+        if (v === null || v === undefined || v === "") return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      }
+
+      function fmtKw(v, isEst) {
+        const n = numOrNull(v);
+        if (n === null) return "--";
+        const pfx = isEst && n > 0.005 ? "~" : "";
+        return `${pfx}${n.toFixed(2)} kW`;
+      }
+
+      function fmtKwh(v, isEst) {
+        const n = numOrNull(v);
+        if (n === null) return "--";
+        const pfx = isEst && n > 0.05 ? "~" : "";
+        return `${pfx}${n.toFixed(1)} kWh`;
+      }
+
+      function renderFroniusChart(d) {
+        if (typeof Chart === "undefined") return;
+        const canvas = document.getElementById("fronius-chart");
+        if (!canvas) return;
+        const series = d.series || {};
+        const labels = Array.isArray(series.labels) ? series.labels : [];
+        const gw = Array.isArray(series.goodwe_kw) ? series.goodwe_kw : [];
+        const fr = Array.isArray(series.fronius_est_kw) ? series.fronius_est_kw : [];
+        const tot = Array.isArray(series.total_solar_est_kw) ? series.total_solar_est_kw : [];
+
+        if (froniusChart) {
+          froniusChart.destroy();
+          froniusChart = null;
+        }
+
+        froniusChart = new Chart(canvas.getContext("2d"), {
+          type: "line",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "Est. Total Solar (kW)",
+                data: tot,
+                borderColor: "#fbbf24",
+                backgroundColor: "rgba(251, 191, 36, 0.06)",
+                borderWidth: 2,
+                borderDash: [3, 3],
+                pointRadius: 0,
+                tension: 0.25,
+                fill: false,
+              },
+              {
+                label: "Est. Fronius (kW)",
+                data: fr,
+                borderColor: "#22d3ee",
+                backgroundColor: "rgba(34, 211, 238, 0.14)",
+                borderWidth: 2,
+                borderDash: [5, 4],
+                pointRadius: 0,
+                tension: 0.25,
+                fill: true,
+              },
+              {
+                label: "GoodWe Actual (kW)",
+                data: gw,
+                borderColor: "#fb923c",
+                backgroundColor: "rgba(251, 146, 60, 0.08)",
+                borderWidth: 1.8,
+                pointRadius: 0,
+                tension: 0.25,
+                fill: false,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: {
+                position: "top",
+                labels: {
+                  color: "#cbd5e1",
+                  boxWidth: 14,
+                  font: { size: 11 },
+                },
+              },
+              tooltip: {
+                callbacks: {
+                  label(ctx) {
+                    const val = ctx.parsed.y;
+                    if (val === null || val === undefined || !Number.isFinite(val)) {
+                      return `${ctx.dataset.label}: --`;
+                    }
+                    const est = ctx.dataset.label.startsWith("Est.") && val > 0.005 ? "~" : "";
+                    return `${ctx.dataset.label}: ${est}${val.toFixed(2)} kW`;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: {
+                ticks: { color: "#94a3b8", maxTicksLimit: 10, font: { size: 11 } },
+                grid: { color: "rgba(148, 163, 184, 0.08)" },
+              },
+              y: {
+                beginAtZero: true,
+                ticks: {
+                  color: "#94a3b8",
+                  font: { size: 11 },
+                  callback(v) { return `${v} kW`; },
+                },
+                grid: { color: "rgba(148, 163, 184, 0.12)" },
+              },
+            },
+          },
+        });
+      }
+
+      async function loadFroniusData() {
+        if (froniusAbort) froniusAbort.abort();
+        froniusAbort = new AbortController();
+        const pill = document.getElementById("fronius-status-pill");
+        const badge = document.getElementById("fronius-est-badge");
+
+        try {
+          const res = await fetch(`/api/home/energy?range=${encodeURIComponent(activeFroniusRange)}`, {
+            credentials: "same-origin",
+            cache: "no-store",
+            signal: froniusAbort.signal,
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const d = await res.json();
+
+          if (!d || !d.available || !d.current) {
+            if (pill) { pill.textContent = "Unavailable"; pill.className = "pill warn"; }
+            setTxt("fronius-status-detail", d && d.error ? d.error : "Waiting for HK1000 telemetry.");
+            return;
+          }
+
+          const cur = d.current || {};
+          const tod = d.today || {};
+          const mtd = d.month || {};
+          const est = d.estimator || {};
+          const series = d.series || {};
+
+          const ageSec = numOrNull(d.age_sec);
+          const isStale = ageSec !== null && ageSec > 600;
+          const capKw = est.fronius_max_ac_w ? (Number(est.fronius_max_ac_w) / 1000).toFixed(1) : "5.0";
+          const orient = est.fronius_orientation || "E 50% / W 50% / N 0%";
+          const tilt = numOrNull(est.roof_tilt_deg);
+          const tiltTxt = tilt !== null ? ` (${tilt.toFixed(0)}° tilt)` : "";
+
+          if (badge) {
+            badge.classList.toggle("is-stale", isStale);
+            badge.textContent = isStale ? "Estimated · Stale" : "Estimated";
+          }
+          if (pill) {
+            if (isStale) {
+              const mins = Math.round(ageSec / 60);
+              pill.textContent = `Stale (${mins}m)`;
+              pill.className = "pill warn";
+            } else {
+              const frNowVal = numOrNull(cur.fronius_est_kw) || 0;
+              pill.textContent = frNowVal > 0.02 ? "Generating (Est.)" : "Idle / Night";
+              pill.className = frNowVal > 0.02 ? "pill ok" : "pill";
+            }
+          }
+          setTxt(
+            "fronius-status-detail",
+            `HK1000 updated ${d.updated_at || "--"} · Model: ${orient}${tiltTxt} · Cap ${capKw} kW AC`
+          );
+
+          const frMinKw = numOrNull(cur.fronius_min_kw);
+          setTxt("fronius-ac-now", fmtKw(cur.fronius_est_kw, true));
+          setTxt(
+            "fronius-floor-now",
+            frMinKw !== null && frMinKw > 0.005
+              ? `Exact floor: ≥ ${frMinKw.toFixed(2)} kW`
+              : "Exact floor: 0.00 kW (load hides surplus)"
+          );
+
+          const frSeries = (Array.isArray(series.fronius_est_kw) ? series.fronius_est_kw : [])
+            .map(Number)
+            .filter(Number.isFinite);
+          const peakFr = frSeries.length ? Math.max(0, ...frSeries) : null;
+          const peakLabel = activeFroniusRange === "today" ? "Peak today" : `Peak (${activeFroniusRange})`;
+          setTxt("fronius-eday", fmtKwh(tod.fronius_est_kwh, true));
+          setTxt("fronius-peak", peakFr !== null ? `${peakLabel}: ${fmtKw(peakFr, true)}` : `${peakLabel}: --`);
+
+          const mtdFr = numOrNull(mtd.fronius_est_kwh);
+          const mtdTot = numOrNull(mtd.total_solar_est_kwh);
+          const mtdGw = mtdFr !== null && mtdTot !== null ? Math.max(0, mtdTot - mtdFr) : null;
+          const daysLogged = mtd.days_logged != null ? `${mtd.days_logged}d logged` : (mtd.month || "MTD");
+          setTxt("fronius-mtd", fmtKwh(mtdFr, true));
+          setTxt(
+            "fronius-mtd-sub",
+            mtdGw !== null ? `${daysLogged} · GW ${mtdGw.toFixed(1)} kWh` : daysLogged
+          );
+
+          const gwTod = numOrNull(tod.goodwe_gen_kwh);
+          const frTod = numOrNull(tod.fronius_est_kwh);
+          const totTod = numOrNull(tod.total_solar_est_kwh);
+          setTxt("fronius-total-now", fmtKw(cur.total_solar_est_kw, true));
+          if (totTod !== null && gwTod !== null && frTod !== null) {
+            setTxt(
+              "fronius-total-sub",
+              `Today ~${totTod.toFixed(1)} kWh (GW ${gwTod.toFixed(1)} + Fr ~${frTod.toFixed(1)})`
+            );
+          } else {
+            setTxt("fronius-total-sub", `Today: ${fmtKwh(totTod, true)}`);
+          }
+
+          const scaleTxt = numOrNull(est.scale_factor) !== null ? `${Number(est.scale_factor).toFixed(2)}×` : "--";
+          const baseTxt = numOrNull(est.baseload_w) !== null ? `${Math.round(Number(est.baseload_w))} W` : "--";
+          const calSrc = est.calibration_source || "auto";
+          const baseSrc = est.baseload_source ? ` [${est.baseload_source}]` : "";
+          setTxt(
+            "fronius-cal-meta",
+            `Calibration: ${calSrc} · Scale ${scaleTxt} · Baseload ${baseTxt}${baseSrc}`
+          );
+
+          renderFroniusChart(d);
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          if (pill) { pill.textContent = "Error"; pill.className = "pill warn"; }
+          setTxt("fronius-status-detail", `Could not load /api/home/energy (${err.message || err})`);
+        }
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        document.querySelectorAll(".fronius-range-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const next = btn.dataset.range;
+            if (!next || next === activeFroniusRange) return;
+            activeFroniusRange = next;
+            document.querySelectorAll(".fronius-range-btn").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            loadFroniusData();
+          });
+        });
+
+        const refreshBtn = document.getElementById("btn-refresh");
+        if (refreshBtn) {
+          refreshBtn.addEventListener("click", () => loadFroniusData());
+        }
+
+        loadFroniusData();
+        setInterval(loadFroniusData, 60000);
+      });
+    })();
   </script>
 </body>
 </html>

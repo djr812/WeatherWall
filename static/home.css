@@ -1229,3 +1229,57 @@ header {
 @media (max-width: 580px) {
   .agl-kpis { grid-template-columns: 1fr; }
 }
+
+/* Fronius Estimated Solar Card */
+#fronius-card .fronius-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+#fronius-card .fronius-est-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(34, 211, 238, 0.16);
+  color: #67e8f9;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+}
+#fronius-card .fronius-est-badge.is-stale {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.55);
+}
+#fronius-card .solar-kpi-val.fronius { color: #22d3ee; }
+#fronius-card .solar-kpi-val.total   { color: #fbbf24; }
+#fronius-card .fronius-chart-wrap {
+  position: relative;
+  height: 245px;
+}
+#fronius-card .fronius-cal-footer {
+  margin-top: 0.7rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+#fronius-card .fronius-cal-footer a {
+  color: #7dd3fc;
+  text-decoration: none;
+}
+#fronius-card .fronius-cal-footer a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 720px) {
+  #fronius-card .fronius-chart-wrap { height: 210px; }
+}
