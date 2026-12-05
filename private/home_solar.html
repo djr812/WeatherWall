@@ -153,6 +153,137 @@
         <span id="fronius-cal-meta">Calibration: --</span>
         <span>Bounded by exact HK1000 export floor (export &minus; GoodWe). Full ledger on <a href="/home/energy">Energy &amp; Grid</a>.</span>
       </div>
+
+      <details class="fronius-lcd-panel" id="fronius-lcd-panel">
+        <summary class="fronius-lcd-summary-bar">
+          <span class="fronius-lcd-summary-left">
+            <span class="fronius-lcd-caret" aria-hidden="true">&#9656;</span>
+            <span class="fronius-lcd-title">Manual LCD Checkpoints</span>
+            <span class="fronius-lcd-count-pill" id="fronius-lcd-count-pill">0 logged</span>
+            <span class="fronius-lcd-bias-pill" id="fronius-lcd-bias-pill" hidden></span>
+          </span>
+          <span class="fronius-lcd-summary-hint">Compare front-panel readings vs estimator</span>
+        </summary>
+
+        <div class="fronius-lcd-body">
+          <div class="fronius-lcd-stats-bar" id="fronius-lcd-stats-bar">
+            <span class="fronius-lcd-stat-chip" id="fronius-lcd-stage-chip">Loading checkpoints...</span>
+            <span class="fronius-lcd-legend">&Delta; = Est &minus; LCD (&minus; under-count, + over-count)</span>
+          </div>
+
+          <div class="fronius-lcd-form-wrap" id="fronius-lcd-form-wrap" hidden>
+            <form id="fronius-lcd-form" autocomplete="off">
+              <div class="fronius-lcd-form-top">
+                <div class="chart-controls" role="group" aria-label="Reading type">
+                  <button class="tab-btn fronius-lcd-kind-btn active" data-kind="snapshot" type="button">Mid-Day Snapshot</button>
+                  <button class="tab-btn fronius-lcd-kind-btn" data-kind="eod" type="button">End-of-Day</button>
+                </div>
+                <div class="fronius-lcd-dt-group">
+                  <label class="fronius-lcd-inline-lbl">
+                    <span>Date (AEST)</span>
+                    <input type="date" id="flcd-date" required />
+                  </label>
+                  <label class="fronius-lcd-inline-lbl">
+                    <span>Time</span>
+                    <input type="time" id="flcd-time" required />
+                  </label>
+                  <button type="button" class="btn fronius-lcd-now-btn" id="flcd-now-btn" title="Set to current Brisbane time">Now</button>
+                </div>
+              </div>
+
+              <div class="fronius-lcd-kind-hint" id="flcd-kind-hint">
+                Compares live P_AC to nearest HK1000 minute (&plusmn;3m) and E-Day cumulatively up to the entered time. Enter at least one core value.
+              </div>
+
+              <div class="fronius-lcd-grid-core">
+                <label class="fronius-lcd-field">
+                  <span>Live P_AC <em>(W)</em></span>
+                  <input type="number" id="flcd-pac" inputmode="numeric" min="0" max="6500" step="1" placeholder="e.g. 3420" />
+                </label>
+                <label class="fronius-lcd-field">
+                  <span>Daily E-Day <em>(kWh)</em></span>
+                  <input type="number" id="flcd-eday" inputmode="decimal" min="0" max="100" step="0.001" placeholder="e.g. 26.4" />
+                </label>
+                <label class="fronius-lcd-field">
+                  <span>Lifetime E-Total <em>(kWh)</em></span>
+                  <input type="number" id="flcd-etotal" inputmode="decimal" min="0" max="999999.999" step="0.001" placeholder="e.g. 41285.6" />
+                </label>
+              </div>
+
+              <details class="fronius-lcd-more" id="flcd-more">
+                <summary>More LCD stats (optional &mdash; Ppk-Day, dual-MPPT DC, temp, notes)</summary>
+                <div class="fronius-lcd-grid-more">
+                  <label class="fronius-lcd-field">
+                    <span title="Daily peak AC power (Ppk-Day on LCD, not lifetime Ppk)">Ppk-Day <em>(W, daily)</em></span>
+                    <input type="number" id="flcd-pmax" inputmode="numeric" min="0" max="6500" step="1" placeholder="Daily peak, not Ppk" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>Grid V <em>(V)</em></span>
+                    <input type="number" id="flcd-vgrid" inputmode="decimal" min="150" max="300" step="0.1" placeholder="e.g. 244.2" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>Inv Temp <em>(&deg;C)</em></span>
+                    <input type="number" id="flcd-temp" inputmode="decimal" min="-20" max="120" step="0.1" placeholder="e.g. 46.5" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>Op Hours <em>(h)</em></span>
+                    <input type="number" id="flcd-ophours" inputmode="decimal" min="0" max="999999.9" step="0.1" placeholder="e.g. 18420" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>MPPT1 V <em>(V)</em></span>
+                    <input type="number" id="flcd-vdc1" inputmode="decimal" min="0" max="700" step="0.1" placeholder="Vin1" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>MPPT1 I <em>(A)</em></span>
+                    <input type="number" id="flcd-idc1" inputmode="decimal" min="0" max="30" step="0.01" placeholder="Iin1" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>MPPT2 V <em>(V)</em></span>
+                    <input type="number" id="flcd-vdc2" inputmode="decimal" min="0" max="700" step="0.1" placeholder="Vin2" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>MPPT2 I <em>(A)</em></span>
+                    <input type="number" id="flcd-idc2" inputmode="decimal" min="0" max="30" step="0.01" placeholder="Iin2" />
+                  </label>
+                  <label class="fronius-lcd-field">
+                    <span>Error / Code</span>
+                    <input type="text" id="flcd-err" maxlength="32" placeholder="e.g. E031" />
+                  </label>
+                  <label class="fronius-lcd-field fronius-lcd-field-wide">
+                    <span>Notes</span>
+                    <input type="text" id="flcd-notes" maxlength="255" placeholder="e.g. clear sky, HWS running, afternoon shade" />
+                  </label>
+                </div>
+              </details>
+
+              <div class="fronius-lcd-actions">
+                <button type="submit" class="btn fronius-lcd-save-btn" id="flcd-save-btn">Save Checkpoint</button>
+                <span class="fronius-lcd-msg" id="fronius-lcd-msg" role="status" aria-live="polite"></span>
+              </div>
+            </form>
+          </div>
+
+          <div class="ledger-table-wrap fronius-lcd-table-wrap">
+            <table class="ledger-table fronius-lcd-table">
+              <thead>
+                <tr>
+                  <th>When (AEST)</th>
+                  <th class="num">Live P_AC</th>
+                  <th class="num" title="Estimator minus LCD reading">P_AC &Delta;</th>
+                  <th class="num" title="Exact house load = GoodWe + LCD P_AC - grid export">Exact Load</th>
+                  <th class="num">E-Day</th>
+                  <th class="num" title="Estimator minus LCD E-Day">E-Day &Delta;</th>
+                  <th class="num">E-Total / &Delta;Span</th>
+                  <th class="num" id="flcd-act-th" hidden></th>
+                </tr>
+              </thead>
+              <tbody id="fronius-lcd-tbody">
+                <tr><td colspan="7" class="fronius-lcd-empty">Loading checkpoints...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </details>
     </section>
 
     <section class="card" id="solar-forecast-card">
@@ -2057,6 +2188,599 @@
 
         loadFroniusData();
         setInterval(loadFroniusData, 60000);
+      });
+    })();
+
+    (() => {
+      let activeKind = "snapshot";
+      let timeManuallyEdited = false;
+      let canEdit = false;
+      let fetchController = null;
+      let confirmTimers = new Map();
+
+      function el(tag, opts, ...children) {
+        const node = document.createElement(tag);
+        if (opts) {
+          if (opts.className) node.className = opts.className;
+          if (opts.text !== undefined && opts.text !== null) node.textContent = String(opts.text);
+          if (opts.title) node.title = opts.title;
+          if (opts.type) node.type = opts.type;
+          if (opts.colSpan) node.colSpan = opts.colSpan;
+          if (opts.disabled) node.disabled = true;
+          if (opts.on) {
+            for (const [ev, fn] of Object.entries(opts.on)) {
+              node.addEventListener(ev, fn);
+            }
+          }
+        }
+        for (const ch of children) {
+          if (ch === null || ch === undefined || ch === false) continue;
+          node.appendChild(typeof ch === "string" ? document.createTextNode(ch) : ch);
+        }
+        return node;
+      }
+
+      function brisbaneNowParts() {
+        const parts = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Australia/Brisbane",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).formatToParts(new Date());
+        const map = {};
+        for (const p of parts) map[p.type] = p.value;
+        const hh = map.hour === "24" ? "00" : map.hour;
+        return {
+          date: `${map.year}-${map.month}-${map.day}`,
+          time: `${hh}:${map.minute}`,
+        };
+      }
+
+      function setNowDateTime(forceTimeForKind) {
+        const dIn = document.getElementById("flcd-date");
+        const tIn = document.getElementById("flcd-time");
+        if (!dIn || !tIn) return;
+        const now = brisbaneNowParts();
+        dIn.value = now.date;
+        dIn.max = now.date;
+        tIn.value = (forceTimeForKind && activeKind === "eod") ? "23:59" : now.time;
+        timeManuallyEdited = false;
+      }
+
+      function fmtSigned(val, decimals, suffix) {
+        if (val === null || val === undefined || !Number.isFinite(Number(val))) return "—";
+        const n = Number(val);
+        const abs = Math.abs(n).toFixed(decimals);
+        if (Math.abs(n) < Math.pow(10, -decimals) * 0.5) return `0${decimals > 0 ? "." + "0".repeat(decimals) : ""}${suffix}`;
+        const sign = n > 0 ? "+" : "\u2212";
+        return `${sign}${abs}${suffix}`;
+      }
+
+      function fmtSignedPct(val) {
+        if (val === null || val === undefined || !Number.isFinite(Number(val))) return null;
+        return fmtSigned(val, 1, "%");
+      }
+
+      function deltaTone(pct, absVal, okAbs, warnAbs) {
+        if (pct !== null && pct !== undefined && Number.isFinite(Number(pct))) {
+          const ap = Math.abs(Number(pct));
+          if (ap <= 8) return "delta-ok";
+          if (ap <= 18) return "delta-warn";
+          return "delta-bad";
+        }
+        if (absVal !== null && absVal !== undefined && Number.isFinite(Number(absVal))) {
+          const av = Math.abs(Number(absVal));
+          if (av <= okAbs) return "delta-ok";
+          if (av <= warnAbs) return "delta-warn";
+          return "delta-bad";
+        }
+        return "";
+      }
+
+      function setMsg(text, tone) {
+        const box = document.getElementById("fronius-lcd-msg");
+        if (!box) return;
+        box.textContent = text || "";
+        box.className = "fronius-lcd-msg" + (tone ? ` is-${tone}` : "");
+      }
+
+      function setKind(nextKind) {
+        activeKind = nextKind === "eod" ? "eod" : "snapshot";
+        document.querySelectorAll(".fronius-lcd-kind-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.kind === activeKind);
+        });
+        const hint = document.getElementById("flcd-kind-hint");
+        if (hint) {
+          hint.textContent = activeKind === "eod"
+            ? "Compares E-Day against the full local calendar day (00:00–23:59 AEST). Enter at least one core value."
+            : "Compares live P_AC to nearest HK1000 minute (±3m) and E-Day cumulatively up to the entered time. Enter at least one core value.";
+        }
+        const tIn = document.getElementById("flcd-time");
+        if (tIn && !timeManuallyEdited) {
+          tIn.value = activeKind === "eod" ? "23:59" : brisbaneNowParts().time;
+        }
+      }
+
+      function renderSummary(data) {
+        const countPill = document.getElementById("fronius-lcd-count-pill");
+        const biasPill = document.getElementById("fronius-lcd-bias-pill");
+        const statsBar = document.getElementById("fronius-lcd-stats-bar");
+        const total = Number(data?.total_count || 0);
+        const target = Number(data?.stage2_target || 8);
+        const s = data?.summary || {};
+
+        if (countPill) {
+          countPill.textContent = `${total} logged`;
+        }
+
+        if (biasPill) {
+          let pillText = "";
+          let pillTone = "";
+          if (s.dtot_total_delta_kwh !== null && s.dtot_total_delta_kwh !== undefined) {
+            const p = fmtSignedPct(s.dtot_total_bias_pct);
+            pillText = `\u0394E-Tot ${fmtSigned(s.dtot_total_delta_kwh, 1, " kWh")}${p ? ` (${p})` : ""}`;
+            pillTone = deltaTone(s.dtot_total_bias_pct, s.dtot_total_delta_kwh, 1.5, 4.0);
+          } else if (s.e_day_mean_delta_kwh !== null && s.e_day_mean_delta_kwh !== undefined) {
+            const p = fmtSignedPct(s.e_day_mean_bias_pct);
+            pillText = `Avg E-Day ${fmtSigned(s.e_day_mean_delta_kwh, 1, " kWh")}${p ? ` (${p})` : ""}`;
+            pillTone = deltaTone(s.e_day_mean_bias_pct, s.e_day_mean_delta_kwh, 1.5, 4.0);
+          } else if (s.p_ac_mean_delta_w !== null && s.p_ac_mean_delta_w !== undefined) {
+            const p = fmtSignedPct(s.p_ac_mean_bias_pct);
+            pillText = `Avg P_AC ${fmtSigned(s.p_ac_mean_delta_w, 0, " W")}${p ? ` (${p})` : ""}`;
+            pillTone = deltaTone(s.p_ac_mean_bias_pct, s.p_ac_mean_delta_w, 150, 350);
+          }
+          if (pillText) {
+            biasPill.textContent = pillText;
+            biasPill.className = `fronius-lcd-bias-pill ${pillTone}`;
+            biasPill.hidden = false;
+          } else {
+            biasPill.hidden = true;
+          }
+        }
+
+        if (!statsBar) return;
+        statsBar.replaceChildren();
+        const stageDone = total >= target;
+        statsBar.appendChild(
+          el("span", {
+            className: `fronius-lcd-stat-chip${stageDone ? " is-ready" : ""}`,
+            text: stageDone
+              ? `Stage 2 ready: ${total} checkpoints logged`
+              : `Stage 2 target: ${total} / ${target} checkpoints`,
+          })
+        );
+
+        if (s.p_ac_count > 0 && s.p_ac_mean_delta_w !== null) {
+          const pct = fmtSignedPct(s.p_ac_mean_bias_pct);
+          statsBar.appendChild(
+            el("span", {
+              className: `fronius-lcd-stat-chip ${deltaTone(s.p_ac_mean_bias_pct, s.p_ac_mean_delta_w, 150, 350)}`,
+              text: `P_AC (n=${s.p_ac_count}): mean ${fmtSigned(s.p_ac_mean_delta_w, 0, " W")} · MAE ${s.p_ac_mean_abs_w} W${pct ? ` (${pct})` : ""}`,
+            })
+          );
+        }
+
+        if (s.e_day_count > 0 && s.e_day_mean_delta_kwh !== null) {
+          const pct = fmtSignedPct(s.e_day_mean_bias_pct);
+          statsBar.appendChild(
+            el("span", {
+              className: `fronius-lcd-stat-chip ${deltaTone(s.e_day_mean_bias_pct, s.e_day_mean_delta_kwh, 1.5, 4.0)}`,
+              text: `E-Day (n=${s.e_day_count}): mean ${fmtSigned(s.e_day_mean_delta_kwh, 2, " kWh")}${pct ? ` (${pct})` : ""}`,
+            })
+          );
+        }
+
+        if (s.dtot_span_count > 0 && s.dtot_total_delta_kwh !== null) {
+          const pct = fmtSignedPct(s.dtot_total_bias_pct);
+          statsBar.appendChild(
+            el("span", {
+              className: `fronius-lcd-stat-chip ${deltaTone(s.dtot_total_bias_pct, s.dtot_total_delta_kwh, 2.0, 5.0)}`,
+              text: `\u0394E-Total (${s.dtot_span_count} span${s.dtot_span_count === 1 ? "" : "s"}): ${fmtSigned(s.dtot_total_delta_kwh, 2, " kWh")}${pct ? ` (${pct})` : ""}`,
+            })
+          );
+        }
+
+        statsBar.appendChild(
+          el("span", {
+            className: "fronius-lcd-legend",
+            text: "\u0394 = Est \u2212 LCD (\u2212 under-count, + over-count)",
+          })
+        );
+      }
+
+      function buildExtrasText(r) {
+        const bits = [];
+        if (r.p_max_w !== null) bits.push(`Ppk-Day ${r.p_max_w} W`);
+        if (r.v_grid_v !== null) bits.push(`Grid ${r.v_grid_v.toFixed(1)} V`);
+        if (r.inverter_temp_c !== null) bits.push(`${r.inverter_temp_c.toFixed(1)} °C`);
+        if (r.v_dc1_v !== null || r.i_dc1_a !== null) {
+          bits.push(`MPPT1 ${r.v_dc1_v !== null ? r.v_dc1_v.toFixed(0) + "V" : "?"}/${r.i_dc1_a !== null ? r.i_dc1_a.toFixed(1) + "A" : "?"}`);
+        }
+        if (r.v_dc2_v !== null || r.i_dc2_a !== null) {
+          bits.push(`MPPT2 ${r.v_dc2_v !== null ? r.v_dc2_v.toFixed(0) + "V" : "?"}/${r.i_dc2_a !== null ? r.i_dc2_a.toFixed(1) + "A" : "?"}`);
+        }
+        if (r.op_hours !== null) bits.push(`${r.op_hours.toFixed(0)} h`);
+        if (r.error_code) bits.push(`Code: ${r.error_code}`);
+        if (r.notes) bits.push(r.notes);
+        return bits.join(" · ");
+      }
+
+      async function handleDelete(readingId, btn) {
+        if (!btn.dataset.armed) {
+          btn.dataset.armed = "1";
+          btn.textContent = "Sure?";
+          btn.classList.add("is-confirm");
+          const old = confirmTimers.get(readingId);
+          if (old) clearTimeout(old);
+          const t = setTimeout(() => {
+            delete btn.dataset.armed;
+            btn.textContent = "Del";
+            btn.classList.remove("is-confirm");
+            confirmTimers.delete(readingId);
+          }, 4000);
+          confirmTimers.set(readingId, t);
+          return;
+        }
+        const old = confirmTimers.get(readingId);
+        if (old) clearTimeout(old);
+        confirmTimers.delete(readingId);
+        btn.disabled = true;
+        btn.textContent = "...";
+        try {
+          const resp = await fetch(`/api/home/solar/fronius-readings/${encodeURIComponent(readingId)}`, {
+            method: "DELETE",
+            credentials: "same-origin",
+          });
+          if (!resp.ok) {
+            let detail = `HTTP ${resp.status}`;
+            try {
+              const errJson = await resp.json();
+              if (errJson?.detail) detail = errJson.detail;
+            } catch (_e) {}
+            setMsg(`Delete failed: ${detail}`, "err");
+            btn.disabled = false;
+            delete btn.dataset.armed;
+            btn.textContent = "Del";
+            btn.classList.remove("is-confirm");
+            return;
+          }
+          setMsg(`Deleted checkpoint #${readingId}.`, "ok");
+          await loadFroniusReadings();
+        } catch (err) {
+          setMsg(`Delete failed: ${err.message || err}`, "err");
+          btn.disabled = false;
+          delete btn.dataset.armed;
+          btn.textContent = "Del";
+          btn.classList.remove("is-confirm");
+        }
+      }
+
+      function renderTable(data) {
+        const tbody = document.getElementById("fronius-lcd-tbody");
+        const actTh = document.getElementById("flcd-act-th");
+        if (!tbody) return;
+
+        canEdit = Boolean(data?.can_edit);
+        const formWrap = document.getElementById("fronius-lcd-form-wrap");
+        if (formWrap) formWrap.hidden = !canEdit;
+        if (actTh) actTh.hidden = !canEdit;
+
+        const cols = canEdit ? 8 : 7;
+        tbody.replaceChildren();
+
+        if (data?.table_missing) {
+          tbody.appendChild(
+            el("tr", null, el("td", { colSpan: cols, className: "fronius-lcd-empty", text: data.message || "Table not initialized." }))
+          );
+          return;
+        }
+
+        const rows = Array.isArray(data?.readings) ? data.readings : [];
+        if (!rows.length) {
+          tbody.appendChild(
+            el(
+              "tr",
+              null,
+              el("td", {
+                colSpan: cols,
+                className: "fronius-lcd-empty",
+                text: canEdit
+                  ? "No LCD checkpoints logged yet. Enter a front-panel reading above to start tracking estimator bias."
+                  : "No LCD checkpoints logged yet.",
+              })
+            )
+          );
+          return;
+        }
+
+        for (const r of rows) {
+          const cmp = r.compare || {};
+          const extras = buildExtrasText(r);
+
+          // Col 1: When + badge + optional extras subline
+          const whenCell = el(
+            "td",
+            null,
+            el(
+              "div",
+              { className: "flcd-when-main" },
+              el("span", { text: r.reading_label }),
+              el("span", {
+                className: `ledger-tag flcd-kind-tag ${r.reading_kind === "eod" ? "is-eod" : "is-snap"}`,
+                text: r.reading_kind === "eod" ? "EOD" : "Snap",
+              })
+            ),
+            extras ? el("div", { className: "flcd-sub flcd-extras", text: extras, title: extras }) : null
+          );
+
+          // Col 2: Live P_AC
+          let pacCell;
+          if (r.p_ac_w !== null) {
+            const pc = cmp.p_ac;
+            const subTxt = pc && pc.matched
+              ? `Est ${pc.est_w} W · Flr ${pc.floor_w} W${pc.clamped ? " (clamp)" : ""}`
+              : "No HK1000 sample (±3m)";
+            pacCell = el(
+              "td",
+              { className: "num" },
+              el("div", { className: "flcd-val", text: `${r.p_ac_w.toLocaleString()} W` }),
+              el("div", { className: "flcd-sub", text: subTxt })
+            );
+          } else {
+            pacCell = el("td", { className: "num ledger-muted-cell", text: "—" });
+          }
+
+          // Col 3: P_AC Delta
+          let pacDeltaCell;
+          if (r.p_ac_w !== null && cmp.p_ac && cmp.p_ac.matched) {
+            const pc = cmp.p_ac;
+            const tone = deltaTone(pc.delta_pct, pc.delta_w, 150, 350);
+            const pctStr = fmtSignedPct(pc.delta_pct);
+            const subBits = [];
+            if (pctStr) subBits.push(pctStr);
+            if (pc.gap_sec > 30) subBits.push(`Δt ${pc.gap_sec}s`);
+            if (pc.below_floor) subBits.push("below floor");
+            pacDeltaCell = el(
+              "td",
+              { className: "num" },
+              el("div", { className: `flcd-val ${tone}`, text: fmtSigned(pc.delta_w, 0, " W") }),
+              subBits.length ? el("div", { className: "flcd-sub", text: subBits.join(" · ") }) : null
+            );
+          } else {
+            pacDeltaCell = el("td", { className: "num ledger-muted-cell", text: "—" });
+          }
+
+          // Col 4: Exact House Load
+          let loadCell;
+          if (r.p_ac_w !== null && cmp.p_ac && cmp.p_ac.matched) {
+            const pc = cmp.p_ac;
+            const gridTxt = pc.export_w >= 0 ? `Exp ${pc.export_w}` : `Imp ${Math.abs(pc.export_w)}`;
+            loadCell = el(
+              "td",
+              { className: "num" },
+              el("div", { className: "flcd-val", text: `${pc.house_load_exact_w.toLocaleString()} W` }),
+              el("div", { className: "flcd-sub", text: `GW ${pc.gw_w} · ${gridTxt}` })
+            );
+          } else {
+            loadCell = el("td", { className: "num ledger-muted-cell", text: "—" });
+          }
+
+          // Col 5: E-Day
+          let edayCell;
+          if (r.e_day_kwh !== null) {
+            const ec = cmp.e_day;
+            let subTxt = "No HK1000 data";
+            if (ec && ec.coverage !== "none") {
+              subTxt = `Est ${ec.est_kwh.toFixed(2)} (${ec.window_label})`;
+              if (ec.coverage === "partial") subTxt += " · Partial";
+              else if (ec.in_progress) subTxt += " · In prog";
+            }
+            edayCell = el(
+              "td",
+              { className: "num" },
+              el("div", { className: "flcd-val ledger-val-fr", text: `${r.e_day_kwh.toFixed(2)} kWh` }),
+              el("div", { className: "flcd-sub", text: subTxt })
+            );
+          } else {
+            edayCell = el("td", { className: "num ledger-muted-cell", text: "—" });
+          }
+
+          // Col 6: E-Day Delta
+          let edayDeltaCell;
+          if (r.e_day_kwh !== null && cmp.e_day && cmp.e_day.coverage !== "none") {
+            const ec = cmp.e_day;
+            const tone = (ec.coverage === "full" && !ec.in_progress)
+              ? deltaTone(ec.delta_pct, ec.delta_kwh, 1.5, 4.0)
+              : "";
+            const pctStr = fmtSignedPct(ec.delta_pct);
+            edayDeltaCell = el(
+              "td",
+              { className: "num" },
+              el("div", { className: `flcd-val ${tone}`, text: fmtSigned(ec.delta_kwh, 2, " kWh") }),
+              pctStr ? el("div", { className: "flcd-sub", text: pctStr }) : null
+            );
+          } else {
+            edayDeltaCell = el("td", { className: "num ledger-muted-cell", text: "—" });
+          }
+
+          // Col 7: E-Total / ΔSpan
+          let etotCell;
+          if (r.e_total_kwh !== null) {
+            const sp = cmp.e_total_span;
+            let subNode = el("div", { className: "flcd-sub", text: "Baseline total" });
+            if (sp) {
+              if (!sp.valid) {
+                subNode = el("div", {
+                  className: "flcd-sub delta-warn",
+                  text: `\u0394 ${sp.actual_kwh.toFixed(1)} kWh vs ${sp.prev_date} (check entry)`,
+                });
+              } else if (sp.est_kwh !== null) {
+                const p = fmtSignedPct(sp.delta_pct);
+                const covNote = sp.coverage_pct < 90 ? ` · ${sp.coverage_pct.toFixed(0)}% HK` : "";
+                const tone = sp.coverage_pct >= 90 ? deltaTone(sp.delta_pct, sp.delta_kwh, 2.0, 5.0) : "";
+                subNode = el(
+                  "div",
+                  { className: `flcd-sub ${tone}` },
+                  `+${sp.actual_kwh.toFixed(1)} vs ~${sp.est_kwh.toFixed(1)} (${fmtSigned(sp.delta_kwh, 1, "")}${p ? `, ${p}` : ""}${covNote})`
+                );
+              } else {
+                subNode = el("div", { className: "flcd-sub", text: `+${sp.actual_kwh.toFixed(1)} kWh (no HK1000)` });
+              }
+            }
+            etotCell = el(
+              "td",
+              { className: "num" },
+              el("div", {
+                className: "flcd-val",
+                text: `${r.e_total_kwh.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 3 })} kWh`,
+              }),
+              subNode
+            );
+          } else {
+            etotCell = el("td", { className: "num ledger-muted-cell", text: "—" });
+          }
+
+          const tr = el("tr", null, whenCell, pacCell, pacDeltaCell, loadCell, edayCell, edayDeltaCell, etotCell);
+          if (canEdit) {
+            const delBtn = el("button", {
+              type: "button",
+              className: "btn-revoke flcd-del-btn",
+              text: "Del",
+              title: `Delete checkpoint #${r.id}`,
+              on: { click: (ev) => handleDelete(r.id, ev.currentTarget) },
+            });
+            tr.appendChild(el("td", { className: "num" }, delBtn));
+          }
+          tbody.appendChild(tr);
+        }
+      }
+
+      async function loadFroniusReadings() {
+        if (fetchController) fetchController.abort();
+        fetchController = new AbortController();
+        try {
+          const resp = await fetch("/api/home/solar/fronius-readings?limit=50", {
+            credentials: "same-origin",
+            signal: fetchController.signal,
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = await resp.json();
+          renderSummary(data);
+          renderTable(data);
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          const tbody = document.getElementById("fronius-lcd-tbody");
+          if (tbody) {
+            tbody.replaceChildren(
+              el("tr", null, el("td", { colSpan: 7, className: "fronius-lcd-empty", text: `Could not load LCD checkpoints (${err.message || err})` }))
+            );
+          }
+        }
+      }
+
+      function valOrNull(id) {
+        const node = document.getElementById(id);
+        if (!node) return null;
+        const s = String(node.value || "").trim();
+        return s === "" ? null : s;
+      }
+
+      async function handleSubmit(ev) {
+        ev.preventDefault();
+        setMsg("", "");
+        const payload = {
+          reading_kind: activeKind,
+          reading_date: valOrNull("flcd-date"),
+          reading_time: valOrNull("flcd-time"),
+          p_ac_w: valOrNull("flcd-pac"),
+          e_day_kwh: valOrNull("flcd-eday"),
+          e_total_kwh: valOrNull("flcd-etotal"),
+          p_max_w: valOrNull("flcd-pmax"),
+          v_grid_v: valOrNull("flcd-vgrid"),
+          inverter_temp_c: valOrNull("flcd-temp"),
+          op_hours: valOrNull("flcd-ophours"),
+          v_dc1_v: valOrNull("flcd-vdc1"),
+          i_dc1_a: valOrNull("flcd-idc1"),
+          v_dc2_v: valOrNull("flcd-vdc2"),
+          i_dc2_a: valOrNull("flcd-idc2"),
+          error_code: valOrNull("flcd-err"),
+          notes: valOrNull("flcd-notes"),
+        };
+
+        if (payload.p_ac_w === null && payload.e_day_kwh === null && payload.e_total_kwh === null) {
+          setMsg("Enter at least one of Live P_AC, E-Day, or E-Total.", "err");
+          return;
+        }
+
+        const saveBtn = document.getElementById("flcd-save-btn");
+        if (saveBtn) saveBtn.disabled = true;
+        try {
+          const resp = await fetch("/api/home/solar/fronius-readings", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const body = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            setMsg(body?.detail || `Save failed (HTTP ${resp.status})`, "err");
+            return;
+          }
+          [
+            "flcd-pac", "flcd-eday", "flcd-etotal",
+            "flcd-pmax", "flcd-vgrid", "flcd-temp", "flcd-ophours",
+            "flcd-vdc1", "flcd-idc1", "flcd-vdc2", "flcd-idc2",
+            "flcd-err", "flcd-notes",
+          ].forEach((id) => {
+            const n = document.getElementById(id);
+            if (n) n.value = "";
+          });
+          setNowDateTime(true);
+          setMsg(`Saved checkpoint #${body.id}.`, "ok");
+          await loadFroniusReadings();
+        } catch (err) {
+          setMsg(`Save failed: ${err.message || err}`, "err");
+        } finally {
+          if (saveBtn) saveBtn.disabled = false;
+        }
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        setNowDateTime(false);
+
+        document.querySelectorAll(".fronius-lcd-kind-btn").forEach((btn) => {
+          btn.addEventListener("click", () => setKind(btn.dataset.kind));
+        });
+
+        const tIn = document.getElementById("flcd-time");
+        if (tIn) {
+          tIn.addEventListener("input", () => { timeManuallyEdited = true; });
+        }
+
+        const nowBtn = document.getElementById("flcd-now-btn");
+        if (nowBtn) {
+          nowBtn.addEventListener("click", () => {
+            setNowDateTime(false);
+            setMsg("", "");
+          });
+        }
+
+        const form = document.getElementById("fronius-lcd-form");
+        if (form) form.addEventListener("submit", handleSubmit);
+
+        const refreshBtn = document.getElementById("btn-refresh");
+        if (refreshBtn) {
+          refreshBtn.addEventListener("click", () => loadFroniusReadings());
+        }
+
+        const panel = document.getElementById("fronius-lcd-panel");
+        loadFroniusReadings();
+        setInterval(() => {
+          if (panel && panel.open) loadFroniusReadings();
+        }, 60000);
       });
     })();
   </script>

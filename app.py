@@ -7427,6 +7427,683 @@ def get_home_solar_ledger(
 
     return payload
 
+
+# ---------------------------------------------------------------------------
+# Manual Secondary Inverter (LCD) Checkpoint Logger (Stage 1: Measure First)
+# ---------------------------------------------------------------------------
+
+def _unlink_solar_ledger_cache() -> None:
+    try:
+        SOLAR_LEDGER_CACHE_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _parse_opt_int(raw, label: str, lo: int, hi: int) -> int | None:
+    if isinstance(raw, bool):
+        raise ValueError(f"{label} must be a whole number")
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        v = float(s)
+    except ValueError as exc:
+        raise ValueError(f"{label} must be a whole number") from exc
+    if not math.isfinite(v) or abs(v - round(v)) > 1e-6:
+        raise ValueError(f"{label} must be a whole number")
+    iv = int(round(v))
+    if iv < lo or iv > hi:
+        raise ValueError(f"{label} must be between {lo} and {hi}")
+    return iv
+
+
+def _parse_opt_float(raw, label: str, lo: float, hi: float, decimals: int) -> float | None:
+    if isinstance(raw, bool):
+        raise ValueError(f"{label} must be a number")
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        v = float(s)
+    except ValueError as exc:
+        raise ValueError(f"{label} must be a number") from exc
+    if not math.isfinite(v):
+        raise ValueError(f"{label} must be a finite number")
+    if v < lo or v > hi:
+        raise ValueError(f"{label} must be between {lo} and {hi}")
+    return round(v, decimals)
+
+
+def _parse_opt_text(raw, label: str, max_len: int) -> str | None:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    if len(s) > max_len:
+        raise ValueError(f"{label} must be {max_len} characters or fewer")
+    return s
+
+
+def _parse_lcd_reading_payload(data: dict, now_local: datetime) -> dict:
+    from datetime import date as _date
+
+    kind = str(data.get("reading_kind") or "snapshot").strip().lower()
+    if kind not in ("snapshot", "eod"):
+        raise ValueError("reading_kind must be 'snapshot' or 'eod'")
+
+    date_str = str(data.get("reading_date") or "").strip() or now_local.date().isoformat()
+    try:
+        r_date = _date.fromisoformat(date_str)
+    except ValueError as exc:
+        raise ValueError("reading_date must be YYYY-MM-DD") from exc
+
+    if r_date < _date(2020, 1, 1):
+        raise ValueError("reading_date must be on or after 2020-01-01")
+    if r_date > now_local.date():
+        raise ValueError("reading_date cannot be in the future")
+
+    time_str = str(data.get("reading_time") or "").strip()
+    if not time_str:
+        time_str = "23:59" if kind == "eod" else now_local.strftime("%H:%M")
+
+    parts = time_str.split(":")
+    if len(parts) not in (2, 3):
+        raise ValueError("reading_time must be HH:MM or HH:MM:SS")
+    try:
+        hh = int(parts[0])
+        mm = int(parts[1])
+        ss = int(parts[2]) if len(parts) == 3 else 0
+        r_dt = datetime(r_date.year, r_date.month, r_date.day, hh, mm, ss, tzinfo=TIMEZONE)
+    except ValueError as exc:
+        raise ValueError("reading_time is not a valid 24-hour time") from exc
+
+    if kind == "snapshot" and r_dt.timestamp() > now_local.timestamp() + 900:
+        raise ValueError("Snapshot time cannot be more than 15 minutes in the future")
+
+    p_ac_w = _parse_opt_int(data.get("p_ac_w"), "Live Power (W)", 0, 6500)
+    e_day_kwh = _parse_opt_float(data.get("e_day_kwh"), "E-Day (kWh)", 0.0, 100.0, 3)
+    e_total_kwh = _parse_opt_float(data.get("e_total_kwh"), "E-Total (kWh)", 0.0, 999999.999, 3)
+
+    if p_ac_w is None and e_day_kwh is None and e_total_kwh is None:
+        raise ValueError("Enter at least one of Live Power (W), E-Day (kWh), or E-Total (kWh).")
+
+    return {
+        "reading_ts": int(r_dt.timestamp()),
+        "reading_date": r_date.isoformat(),
+        "reading_kind": kind,
+        "p_ac_w": p_ac_w,
+        "e_day_kwh": e_day_kwh,
+        "e_total_kwh": e_total_kwh,
+        "p_max_w": _parse_opt_int(data.get("p_max_w"), "P-Peak (W)", 0, 6500),
+        "v_grid_v": _parse_opt_float(data.get("v_grid_v"), "Grid Voltage (V)", 150.0, 300.0, 1),
+        "v_dc1_v": _parse_opt_float(data.get("v_dc1_v"), "MPPT1 Voltage (V)", 0.0, 700.0, 1),
+        "i_dc1_a": _parse_opt_float(data.get("i_dc1_a"), "MPPT1 Current (A)", 0.0, 30.0, 2),
+        "v_dc2_v": _parse_opt_float(data.get("v_dc2_v"), "MPPT2 Voltage (V)", 0.0, 700.0, 1),
+        "i_dc2_a": _parse_opt_float(data.get("i_dc2_a"), "MPPT2 Current (A)", 0.0, 30.0, 2),
+        "op_hours": _parse_opt_float(data.get("op_hours"), "Operating Hours", 0.0, 999999.9, 1),
+        "inverter_temp_c": _parse_opt_float(data.get("inverter_temp_c"), "Inverter Temp (°C)", -20.0, 120.0, 1),
+        "error_code": _parse_opt_text(data.get("error_code"), "Error Code", 32),
+        "notes": _parse_opt_text(data.get("notes"), "Notes", 255),
+    }
+
+
+def _fnum(val, decimals: int | None = None):
+    if val is None:
+        return None
+    f = float(val)
+    return round(f, decimals) if decimals is not None else f
+
+
+def _serialize_lcd_row(row: dict) -> dict:
+    r_ts = int(row["reading_ts"])
+    r_dt = datetime.fromtimestamp(r_ts, TIMEZONE)
+    r_date = row["reading_date"]
+    r_date_iso = r_date.isoformat() if hasattr(r_date, "isoformat") else str(r_date)
+    created = row.get("created_at")
+    return {
+        "id": int(row["id"]),
+        "reading_ts": r_ts,
+        "reading_date": r_date_iso,
+        "reading_time": r_dt.strftime("%H:%M"),
+        "reading_label": r_dt.strftime("%d %b %Y %H:%M"),
+        "reading_kind": str(row["reading_kind"]),
+        "p_ac_w": int(row["p_ac_w"]) if row["p_ac_w"] is not None else None,
+        "e_day_kwh": _fnum(row["e_day_kwh"], 3),
+        "e_total_kwh": _fnum(row["e_total_kwh"], 3),
+        "p_max_w": int(row["p_max_w"]) if row["p_max_w"] is not None else None,
+        "v_grid_v": _fnum(row["v_grid_v"], 1),
+        "v_dc1_v": _fnum(row["v_dc1_v"], 1),
+        "i_dc1_a": _fnum(row["i_dc1_a"], 2),
+        "v_dc2_v": _fnum(row["v_dc2_v"], 1),
+        "i_dc2_a": _fnum(row["i_dc2_a"], 2),
+        "op_hours": _fnum(row["op_hours"], 1),
+        "inverter_temp_c": _fnum(row["inverter_temp_c"], 1),
+        "error_code": row.get("error_code"),
+        "notes": row.get("notes"),
+        "entered_by": str(row.get("entered_by") or ""),
+        "created_at": created.isoformat() if hasattr(created, "isoformat") else (str(created) if created else None),
+    }
+
+
+def _build_fronius_readings_payload(can_edit: bool, limit: int = 50) -> dict:
+    from bisect import bisect_left, bisect_right
+    from datetime import timedelta as _td
+    from energy_metrics import _agl_config, _calibrate_estimator, _estimate_point
+
+    limit = max(1, min(200, int(limit)))
+    now_local = datetime.now(TIMEZONE)
+    now_ts = int(now_local.timestamp())
+    today_start_dt = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_iso = today_start_dt.date().isoformat()
+    cal_since_ts = int((today_start_dt - _td(days=35)).timestamp())
+    cfg = _agl_config()
+
+    conn = get_db()
+    try:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) AS n FROM fronius_manual_readings")
+                total_count = int((cur.fetchone() or {}).get("n") or 0)
+                cur.execute(
+                    """
+                    SELECT id, reading_ts, reading_date, reading_kind,
+                           p_ac_w, e_day_kwh, e_total_kwh,
+                           p_max_w, v_grid_v, v_dc1_v, i_dc1_a, v_dc2_v, i_dc2_a,
+                           op_hours, inverter_temp_c, error_code, notes,
+                           entered_by, created_at
+                    FROM fronius_manual_readings
+                    ORDER BY reading_ts DESC, id DESC
+                    LIMIT %s
+                    """,
+                    (limit,),
+                )
+                raw_rows = cur.fetchall() or []
+
+                prior_tot_row = None
+                if raw_rows:
+                    oldest_ts = int(raw_rows[-1]["reading_ts"])
+                    oldest_id = int(raw_rows[-1]["id"])
+                    cur.execute(
+                        """
+                        SELECT id, reading_ts, reading_date, e_total_kwh
+                        FROM fronius_manual_readings
+                        WHERE e_total_kwh IS NOT NULL
+                          AND (reading_ts < %s OR (reading_ts = %s AND id < %s))
+                        ORDER BY reading_ts DESC, id DESC
+                        LIMIT 1
+                        """,
+                        (oldest_ts, oldest_ts, oldest_id),
+                    )
+                    prior_tot_row = cur.fetchone()
+        except pymysql.err.ProgrammingError as exc:
+            if exc.args and exc.args[0] == 1146:
+                return {
+                    "ok": False,
+                    "table_missing": True,
+                    "can_edit": can_edit,
+                    "total_count": 0,
+                    "stage2_target": 8,
+                    "calibration": None,
+                    "summary": {},
+                    "readings": [],
+                    "message": "Table fronius_manual_readings does not exist yet.",
+                }
+            raise
+
+        items = [_serialize_lcd_row(r) for r in raw_rows]
+
+        # Determine meter_archive time bounds for calibration + comparison windows
+        span_min_ts = cal_since_ts
+        span_max_ts = now_ts + 300
+        if items:
+            day_starts = []
+            for it in items:
+                d_dt = datetime.fromisoformat(it["reading_date"]).replace(tzinfo=TIMEZONE)
+                day_starts.append(int(d_dt.timestamp()))
+            if prior_tot_row is not None:
+                day_starts.append(int(prior_tot_row["reading_ts"]))
+            earliest_needed = min(day_starts) - 300
+            span_min_ts = min(cal_since_ts, earliest_needed)
+            est_window_min = earliest_needed
+            est_window_max = max(
+                int((datetime.fromisoformat(it["reading_date"]).replace(tzinfo=TIMEZONE) + _td(days=1)).timestamp())
+                for it in items
+            ) + 300
+        else:
+            est_window_min = now_ts
+            est_window_max = now_ts
+
+        with conn.cursor(pymysql.cursors.Cursor) as tcur:
+            tcur.execute(
+                """
+                SELECT dateTime, gen_w, grid_export_w
+                FROM meter_archive
+                WHERE dateTime >= %s AND dateTime <= %s
+                ORDER BY dateTime ASC
+                """,
+                (span_min_ts, max(span_max_ts, est_window_max)),
+            )
+            all_meter = tcur.fetchall() or []
+    finally:
+        conn.close()
+
+    cal_rows = [r for r in all_meter if r[0] >= cal_since_ts]
+    cal = _calibrate_estimator(cal_rows, cfg) if cal_rows else {
+        "fronius_max_ac_w": int(round(cfg["fronius_max_ac_w"])),
+        "roof_tilt_deg": round(cfg["fronius_roof_tilt_deg"], 1),
+        "baseload_w": int(round(cfg["house_baseload_w"])),
+        "baseload_source": "default (.env)",
+        "scale_factor": round(cfg["fronius_scale_factor"], 3),
+        "calibration_source": "default (.env)",
+    }
+
+    # Precompute point estimates & prefix sums only over the span touched by readings
+    m_ts: list[int] = []
+    m_gw: list[int] = []
+    m_exp: list[int] = []
+    m_est: list[int] = []
+    m_min: list[int] = []
+    m_clamped: list[bool] = []
+    pref_est = [0.0]
+    pref_min = [0.0]
+    pref_gw = [0.0]
+    pref_sec = [0]
+
+    if items and all_meter:
+        prev_ts: int | None = None
+        for ts_raw, gw_raw, exp_raw in all_meter:
+            ts_i = int(ts_raw)
+            if ts_i < est_window_min or ts_i > est_window_max:
+                prev_ts = ts_i
+                continue
+            gw_i = int(gw_raw or 0)
+            exp_i = int(exp_raw or 0)
+            pt = _estimate_point(ts_i, gw_i, exp_i, cal, cfg)
+            dt_s = (ts_i - prev_ts) if (prev_ts is not None and 0 < (ts_i - prev_ts) <= 600) else 60
+            prev_ts = ts_i
+
+            model_w = gw_i * pt["geo_ratio"] * cal["scale_factor"]
+            base_floor_w = max(0, exp_i - gw_i + cal["baseload_w"]) if exp_i > 0 else 0
+            floor_w = max(pt["fronius_min_w"], base_floor_w)
+            is_clamped = (gw_i >= 25 or pt["fronius_min_w"] > 0) and (floor_w > model_w + 1.0)
+
+            m_ts.append(ts_i)
+            m_gw.append(gw_i)
+            m_exp.append(exp_i)
+            m_est.append(int(pt["fronius_est_w"]))
+            m_min.append(int(pt["fronius_min_w"]))
+            m_clamped.append(is_clamped)
+            pref_est.append(pref_est[-1] + (pt["fronius_est_w"] * dt_s) / 3_600_000.0)
+            pref_min.append(pref_min[-1] + (pt["fronius_min_w"] * dt_s) / 3_600_000.0)
+            pref_gw.append(pref_gw[-1] + (gw_i * dt_s) / 3_600_000.0)
+            pref_sec.append(pref_sec[-1] + dt_s)
+
+    def _integrate(start_ts: int, end_ts: int, inc_start: bool = True, inc_end: bool = True):
+        if not m_ts or end_ts < start_ts:
+            return 0, 0.0, 0.0, 0.0, 0
+        lo = bisect_left(m_ts, start_ts) if inc_start else bisect_right(m_ts, start_ts)
+        hi = bisect_right(m_ts, end_ts) if inc_end else bisect_left(m_ts, end_ts)
+        if hi <= lo:
+            return 0, 0.0, 0.0, 0.0, 0
+        return (
+            hi - lo,
+            pref_est[hi] - pref_est[lo],
+            pref_min[hi] - pref_min[lo],
+            pref_gw[hi] - pref_gw[lo],
+            pref_sec[hi] - pref_sec[lo],
+        )
+
+    def _nearest_idx(target_ts: int, max_gap_sec: int = 180) -> tuple[int | None, int | None]:
+        if not m_ts:
+            return None, None
+        pos = bisect_left(m_ts, target_ts)
+        best_i = None
+        best_gap = None
+        for cand in (pos - 1, pos):
+            if 0 <= cand < len(m_ts):
+                gap = abs(m_ts[cand] - target_ts)
+                if best_gap is None or gap < best_gap:
+                    best_gap = gap
+                    best_i = cand
+        if best_gap is not None and best_gap <= max_gap_sec:
+            return best_i, best_gap
+        return None, best_gap
+
+    # Walk chronologically for consecutive ΔE-Total spans
+    chrono = list(reversed(items))
+    prev_tot = None
+    if prior_tot_row is not None:
+        prev_tot = {
+            "id": int(prior_tot_row["id"]),
+            "reading_ts": int(prior_tot_row["reading_ts"]),
+            "reading_date": (
+                prior_tot_row["reading_date"].isoformat()
+                if hasattr(prior_tot_row["reading_date"], "isoformat")
+                else str(prior_tot_row["reading_date"])
+            ),
+            "e_total_kwh": float(prior_tot_row["e_total_kwh"]),
+        }
+
+    pac_deltas_w: list[int] = []
+    pac_pcts: list[float] = []
+    eday_deltas_kwh: list[float] = []
+    eday_pcts: list[float] = []
+    dtot_span_count = 0
+    dtot_sum_actual = 0.0
+    dtot_sum_est = 0.0
+
+    for it in chrono:
+        cmp_obj: dict = {}
+
+        # 1) Live P_AC comparison + exact house load
+        if it["p_ac_w"] is not None:
+            idx, gap_s = _nearest_idx(it["reading_ts"], max_gap_sec=180)
+            if idx is not None:
+                gw_w = m_gw[idx]
+                exp_w = m_exp[idx]
+                est_w = m_est[idx]
+                min_w = m_min[idx]
+                delta_w = est_w - it["p_ac_w"]
+                delta_pct = round((delta_w / it["p_ac_w"]) * 100.0, 1) if it["p_ac_w"] >= 50 else None
+                exact_load_w = max(0, gw_w + it["p_ac_w"] - exp_w)
+                est_load_w = max(0, gw_w + est_w - exp_w)
+                cmp_obj["p_ac"] = {
+                    "matched": True,
+                    "meter_ts": m_ts[idx],
+                    "gap_sec": gap_s,
+                    "gw_w": gw_w,
+                    "export_w": exp_w,
+                    "est_w": est_w,
+                    "floor_w": min_w,
+                    "clamped": m_clamped[idx],
+                    "below_floor": it["p_ac_w"] < min_w,
+                    "delta_w": delta_w,
+                    "delta_pct": delta_pct,
+                    "house_load_exact_w": exact_load_w,
+                    "house_load_est_w": est_load_w,
+                }
+                pac_deltas_w.append(delta_w)
+                if delta_pct is not None:
+                    pac_pcts.append(delta_pct)
+            else:
+                cmp_obj["p_ac"] = {"matched": False, "gap_sec": gap_s}
+
+        # 2) E-Day comparison (cumulative for snapshot, full day for eod)
+        if it["e_day_kwh"] is not None:
+            day_start_dt = datetime.fromisoformat(it["reading_date"]).replace(tzinfo=TIMEZONE)
+            day_start_ts = int(day_start_dt.timestamp())
+            if it["reading_kind"] == "eod":
+                win_end_ts = day_start_ts + 86400
+                cnt, est_k, min_k, gw_k, _cov_s = _integrate(day_start_ts, win_end_ts, inc_start=True, inc_end=False)
+                if it["reading_date"] < today_iso:
+                    cov = "none" if cnt == 0 else ("full" if cnt >= 1200 else "partial")
+                    in_prog = False
+                else:
+                    elapsed_min = max(1, (now_ts - day_start_ts) // 60)
+                    cov = "none" if cnt == 0 else ("full" if cnt >= max(30, int(elapsed_min * 0.85)) else "partial")
+                    in_prog = now_local.hour < 18
+                mode_lbl = "full day"
+            else:
+                win_end_ts = it["reading_ts"]
+                cnt, est_k, min_k, gw_k, _cov_s = _integrate(day_start_ts, win_end_ts, inc_start=True, inc_end=True)
+                elapsed_min = max(1, (win_end_ts - day_start_ts) // 60)
+                cov = "none" if cnt == 0 else ("full" if cnt >= max(1, int(elapsed_min * 0.85)) else "partial")
+                in_prog = False
+                mode_lbl = f"to {it['reading_time']}"
+
+            if cnt > 0:
+                est_r = round(est_k, 2)
+                delta_k = round(est_k - it["e_day_kwh"], 2)
+                delta_pct = round((delta_k / it["e_day_kwh"]) * 100.0, 1) if it["e_day_kwh"] >= 0.5 else None
+                cmp_obj["e_day"] = {
+                    "coverage": cov,
+                    "in_progress": in_prog,
+                    "window_label": mode_lbl,
+                    "samples": cnt,
+                    "est_kwh": est_r,
+                    "floor_kwh": round(min_k, 2),
+                    "gw_kwh": round(gw_k, 2),
+                    "delta_kwh": delta_k,
+                    "delta_pct": delta_pct,
+                }
+                if cov == "full" and not in_prog:
+                    eday_deltas_kwh.append(delta_k)
+                    if delta_pct is not None:
+                        eday_pcts.append(delta_pct)
+            else:
+                cmp_obj["e_day"] = {"coverage": "none", "window_label": mode_lbl, "samples": 0}
+
+        # 3) Consecutive ΔE-Total span comparison
+        if it["e_total_kwh"] is not None:
+            if prev_tot is not None and it["reading_ts"] > prev_tot["reading_ts"]:
+                span_sec = it["reading_ts"] - prev_tot["reading_ts"]
+                actual_delta = round(it["e_total_kwh"] - prev_tot["e_total_kwh"], 3)
+                if actual_delta < 0:
+                    cmp_obj["e_total_span"] = {
+                        "valid": False,
+                        "reason": "decreased",
+                        "prev_date": prev_tot["reading_date"],
+                        "actual_kwh": actual_delta,
+                        "span_hours": round(span_sec / 3600.0, 1),
+                    }
+                else:
+                    cnt, est_k, min_k, gw_k, cov_s = _integrate(
+                        prev_tot["reading_ts"], it["reading_ts"], inc_start=False, inc_end=True
+                    )
+                    cov_pct = min(100.0, round((cov_s / max(1, span_sec)) * 100.0, 1)) if cnt > 0 else 0.0
+                    est_r = round(est_k, 2) if cnt > 0 else None
+                    delta_k = round(est_k - actual_delta, 2) if cnt > 0 else None
+                    delta_pct = (
+                        round((delta_k / actual_delta) * 100.0, 1)
+                        if (delta_k is not None and actual_delta >= 0.5)
+                        else None
+                    )
+                    cmp_obj["e_total_span"] = {
+                        "valid": True,
+                        "prev_id": prev_tot["id"],
+                        "prev_date": prev_tot["reading_date"],
+                        "span_hours": round(span_sec / 3600.0, 1),
+                        "actual_kwh": actual_delta,
+                        "est_kwh": est_r,
+                        "floor_kwh": round(min_k, 2) if cnt > 0 else None,
+                        "gw_kwh": round(gw_k, 2) if cnt > 0 else None,
+                        "delta_kwh": delta_k,
+                        "delta_pct": delta_pct,
+                        "coverage_pct": cov_pct,
+                    }
+                    if cnt > 0 and cov_pct >= 90.0:
+                        dtot_span_count += 1
+                        dtot_sum_actual += actual_delta
+                        dtot_sum_est += est_k
+            prev_tot = {
+                "id": it["id"],
+                "reading_ts": it["reading_ts"],
+                "reading_date": it["reading_date"],
+                "e_total_kwh": it["e_total_kwh"],
+            }
+
+        it["compare"] = cmp_obj
+
+    dtot_total_delta = round(dtot_sum_est - dtot_sum_actual, 2) if dtot_span_count > 0 else None
+    dtot_total_pct = (
+        round((dtot_total_delta / dtot_sum_actual) * 100.0, 1)
+        if (dtot_total_delta is not None and dtot_sum_actual >= 0.5)
+        else None
+    )
+
+    summary = {
+        "total_readings": total_count,
+        "p_ac_count": len(pac_deltas_w),
+        "p_ac_mean_delta_w": int(round(sum(pac_deltas_w) / len(pac_deltas_w))) if pac_deltas_w else None,
+        "p_ac_mean_abs_w": int(round(sum(abs(x) for x in pac_deltas_w) / len(pac_deltas_w))) if pac_deltas_w else None,
+        "p_ac_mean_bias_pct": round(sum(pac_pcts) / len(pac_pcts), 1) if pac_pcts else None,
+        "e_day_count": len(eday_deltas_kwh),
+        "e_day_mean_delta_kwh": round(sum(eday_deltas_kwh) / len(eday_deltas_kwh), 2) if eday_deltas_kwh else None,
+        "e_day_mean_bias_pct": round(sum(eday_pcts) / len(eday_pcts), 1) if eday_pcts else None,
+        "dtot_span_count": dtot_span_count,
+        "dtot_total_actual_kwh": round(dtot_sum_actual, 2) if dtot_span_count > 0 else None,
+        "dtot_total_est_kwh": round(dtot_sum_est, 2) if dtot_span_count > 0 else None,
+        "dtot_total_delta_kwh": dtot_total_delta,
+        "dtot_total_bias_pct": dtot_total_pct,
+    }
+
+    return {
+        "ok": True,
+        "can_edit": can_edit,
+        "total_count": total_count,
+        "stage2_target": 8,
+        "calibration": {
+            "scale_factor": cal["scale_factor"],
+            "baseload_w": cal["baseload_w"],
+            "calibration_source": cal["calibration_source"],
+        },
+        "summary": summary,
+        "readings": items,
+    }
+
+
+@app.get("/api/home/solar/fronius-readings", include_in_schema=False)
+def get_home_solar_fronius_readings(
+    response: Response,
+    limit: int = 50,
+    user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    can_edit = bool(home_auth.is_admin_user(user))
+    try:
+        return _build_fronius_readings_payload(can_edit=can_edit, limit=limit)
+    except pymysql.MySQLError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Database error loading LCD checkpoints ({exc.args[0] if exc.args else 'db'})",
+        ) from exc
+
+
+@app.post("/api/home/solar/fronius-readings", include_in_schema=False)
+async def post_home_solar_fronius_reading(
+    request: Request,
+    admin_user: str = Depends(require_home_admin),
+):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = None
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid JSON payload",
+        )
+
+    now_local = datetime.now(TIMEZONE)
+    try:
+        parsed = _parse_lcd_reading_payload(payload, now_local)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO fronius_manual_readings (
+                    reading_ts, reading_date, reading_kind,
+                    p_ac_w, e_day_kwh, e_total_kwh,
+                    p_max_w, v_grid_v, v_dc1_v, i_dc1_a, v_dc2_v, i_dc2_a,
+                    op_hours, inverter_temp_c, error_code, notes, entered_by
+                ) VALUES (
+                    %s, %s, %s,
+                    %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    parsed["reading_ts"],
+                    parsed["reading_date"],
+                    parsed["reading_kind"],
+                    parsed["p_ac_w"],
+                    parsed["e_day_kwh"],
+                    parsed["e_total_kwh"],
+                    parsed["p_max_w"],
+                    parsed["v_grid_v"],
+                    parsed["v_dc1_v"],
+                    parsed["i_dc1_a"],
+                    parsed["v_dc2_v"],
+                    parsed["i_dc2_a"],
+                    parsed["op_hours"],
+                    parsed["inverter_temp_c"],
+                    parsed["error_code"],
+                    parsed["notes"],
+                    admin_user,
+                ),
+            )
+            new_id = int(cur.lastrowid)
+        conn.commit()
+    except pymysql.MySQLError as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Database error saving LCD checkpoint ({exc.args[0] if exc.args else 'db'})",
+        ) from exc
+    finally:
+        conn.close()
+
+    _unlink_solar_ledger_cache()
+    return JSONResponse(
+        content={"ok": True, "id": new_id},
+        status_code=status.HTTP_201_CREATED,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+@app.delete("/api/home/solar/fronius-readings/{reading_id}", include_in_schema=False)
+def delete_home_solar_fronius_reading(
+    reading_id: int,
+    _admin: str = Depends(require_home_admin),
+):
+    if reading_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid reading_id",
+        )
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM fronius_manual_readings WHERE id = %s", (reading_id,))
+            deleted = cur.rowcount
+        conn.commit()
+    except pymysql.MySQLError as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Database error deleting LCD checkpoint ({exc.args[0] if exc.args else 'db'})",
+        ) from exc
+    finally:
+        conn.close()
+
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Checkpoint #{reading_id} not found",
+        )
+
+    _unlink_solar_ledger_cache()
+    return JSONResponse(
+        content={"ok": True, "deleted_id": reading_id},
+        status_code=status.HTTP_200_OK,
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
 async def _fetch_openmeteo_solar_48h(today_iso: str) -> dict:
     now_epoch = time.time()
     stale = None
