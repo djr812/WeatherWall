@@ -1304,3 +1304,44 @@ header {
   color: #67e8f9;
   border: 1px solid rgba(34, 211, 238, 0.45);
 }
+
+/* Solar Ledger Combined (HK1000 Est.) Styles */
+#solar-ledger-card .ledger-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+#solar-ledger-card .fronius-est-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(34, 211, 238, 0.16);
+  color: #67e8f9;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+}
+#solar-ledger-card .solar-kpi-val.fronius { color: #22d3ee; }
+#solar-ledger-card .solar-kpi-val.total   { color: #fbbf24; }
+.ledger-val-gw   { font-weight: 600; color: #fb923c; }
+.ledger-val-fr   { font-weight: 600; color: #22d3ee; }
+.ledger-val-comb { font-weight: 700; color: #fbbf24; }
+.ledger-muted-cell { color: var(--muted); opacity: 0.45; }
+.ledger-tag.hk-partial {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.42);
+}
+.ledger-tag.hk-none {
+  background: rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.32);
+}
+#solar-ledger-card .ledger-scope-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

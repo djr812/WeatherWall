@@ -6989,7 +6989,8 @@ def get_home_solar_ledger(
         try:
             cached = json.loads(SOLAR_LEDGER_CACHE_FILE.read_text(encoding="utf-8"))
             if (
-                cached.get("date_iso") == today_iso
+                cached.get("schema_version") == 2
+                and cached.get("date_iso") == today_iso
                 and now_epoch - cached.get("fetched_epoch", 0) < SOLAR_LEDGER_CACHE_TTL
             ):
                 return cached
@@ -7092,6 +7093,20 @@ def get_home_solar_ledger(
                     lum_rows = cur.fetchall() or []
                 except pymysql.MySQLError:
                     lum_rows = []
+
+            meter_rows = []
+            try:
+                cur.execute(
+                    """
+                    SELECT dateTime, gen_w, grid_export_w
+                    FROM meter_archive
+                    WHERE gen_w IS NOT NULL AND grid_export_w IS NOT NULL
+                    ORDER BY dateTime ASC
+                    """
+                )
+                meter_rows = cur.fetchall() or []
+            except pymysql.MySQLError:
+                meter_rows = []
         conn.close()
     except pymysql.MySQLError as exc:
         raise HTTPException(status_code=503, detail=f"Database error: {exc}")
@@ -7119,6 +7134,53 @@ def get_home_solar_ledger(
         val = int(round(float(r["max"]) / LUX_TO_WM2))
         rad_max_by_date[d] = max(rad_max_by_date[d], val) if d in rad_max_by_date else val
 
+    # Integrate HK1000-backed Fronius floor (exact) and calibrated estimate per local day
+    meter_by_date: dict = {}
+    fr_cal: dict | None = None
+    if meter_rows:
+        from energy_metrics import (
+            _agl_config,
+            _calibrate_estimator,
+            _estimate_point,
+        )
+
+        em_cfg = _agl_config()
+        meter_tuples = [
+            (int(r["dateTime"]), int(r["gen_w"]), int(r["grid_export_w"]))
+            for r in meter_rows
+        ]
+        cal_cutoff = int((now_local - timedelta(days=30)).timestamp())
+        cal_tuples = [t for t in meter_tuples if t[0] >= cal_cutoff]
+        fr_cal = _calibrate_estimator(cal_tuples if len(cal_tuples) >= 30 else meter_tuples, em_cfg)
+
+        prev_ts_by_day: dict = {}
+        for ts, gen_w, grid_w in meter_tuples:
+            md = datetime.fromtimestamp(ts, tz=TIMEZONE).date()
+            if md > today_date:
+                continue
+            prev_ts = prev_ts_by_day.get(md)
+            dt_hr = (
+                min(ts - prev_ts, 300) / 3600.0
+                if (prev_ts is not None and ts > prev_ts)
+                else (60.0 / 3600.0)
+            )
+            prev_ts_by_day[md] = ts
+            pt = _estimate_point(ts, gen_w, grid_w, fr_cal, em_cfg)
+            acc = meter_by_date.setdefault(
+                md,
+                {
+                    "samples": 0,
+                    "fronius_min_kwh": 0.0,
+                    "fronius_est_kwh": 0.0,
+                    "peak_combined_w": 0,
+                },
+            )
+            acc["samples"] += 1
+            acc["fronius_min_kwh"] += (pt["fronius_min_w"] * dt_hr) / 1000.0
+            acc["fronius_est_kwh"] += (pt["fronius_est_w"] * dt_hr) / 1000.0
+            if pt["total_solar_est_w"] > acc["peak_combined_w"]:
+                acc["peak_combined_w"] = int(pt["total_solar_est_w"])
+
     all_days: list[dict] = []
     by_date: dict = {}
 
@@ -7130,6 +7192,7 @@ def get_home_solar_ledger(
         e_day = float(row["e_day_kwh"]) if row["e_day_kwh"] is not None else None
         est = float(row["est_kwh"]) if row["est_kwh"] is not None else 0.0
         kwh = e_day if (e_day is not None and e_day > 0) else (est if est > 0 else (e_day or 0.0))
+        kwh_r = round(kwh, 1)
 
         peak_kw = (
             round(float(row["peak_ac_w"]) / 1000.0, 2)
@@ -7148,12 +7211,20 @@ def get_home_solar_ledger(
         )
         gen_hours = round((int(row["active_buckets"] or 0) * 5) / 60.0, 1)
 
+        m_acc = meter_by_date.get(d)
+        has_hk = m_acc is not None and m_acc["samples"] > 0
+        fr_min_r = round(m_acc["fronius_min_kwh"], 1) if has_hk else None
+        fr_est_r = round(m_acc["fronius_est_kwh"], 1) if has_hk else None
+        comb_est_r = round(kwh_r + fr_est_r, 1) if has_hk else None
+        peak_comb_r = round(m_acc["peak_combined_w"] / 1000.0, 2) if has_hk else None
+        m_samples = int(m_acc["samples"]) if has_hk else 0
+
         entry = {
             "date": d.isoformat(),
             "label": d.strftime("%d %b").lstrip("0"),
             "dow": d.strftime("%a"),
             "is_today": d == today_date,
-            "kwh": round(kwh, 1),
+            "kwh": kwh_r,
             "peak_kw": peak_kw,
             "gen_hours": gen_hours,
             "max_vgrid": max_vgrid,
@@ -7161,6 +7232,13 @@ def get_home_solar_ledger(
             "rain_mm": round(rain_by_date[d], 1) if d in rain_by_date else None,
             "peak_rad_wm2": rad_max_by_date.get(d),
             "out_max_c": temp_max_by_date.get(d),
+            "has_hk1000": has_hk,
+            "meter_samples": m_samples,
+            "hk1000_partial_day": has_hk and (d != today_date) and (m_samples < 1200),
+            "fronius_min_kwh": fr_min_r,
+            "fronius_est_kwh": fr_est_r,
+            "combined_est_kwh": comb_est_r,
+            "peak_combined_kw": peak_comb_r,
         }
         all_days.append(entry)
         by_date[d] = entry
@@ -7168,7 +7246,7 @@ def get_home_solar_ledger(
     if not all_days:
         return {"available": False}
 
-    # Summary KPIs
+    # Summary KPIs (exact GoodWe)
     yesterday_date = today_date - timedelta(days=1)
     seven_day_cutoff = today_date - timedelta(days=6)
 
@@ -7177,7 +7255,6 @@ def get_home_solar_ledger(
 
     last_7d_entries = [by_date[d] for d in sorted(by_date) if seven_day_cutoff <= d <= today_date]
     last_7d_kwh = round(sum(e["kwh"] for e in last_7d_entries), 1)
-    # Exclude partial today from 7d daily average when completed prior days exist
     completed_7d = [e for e in last_7d_entries if not e["is_today"]]
     avg_7d_pool = completed_7d if completed_7d else last_7d_entries
     avg_7d_kwh = round(sum(e["kwh"] for e in avg_7d_pool) / len(avg_7d_pool), 1) if avg_7d_pool else None
@@ -7196,6 +7273,56 @@ def get_home_solar_ledger(
 
     best_entry = max(all_days, key=lambda e: (e["kwh"], e["date"]))
 
+    # Summary KPIs (HK1000-backed combined days only — never mixed with pre-HK1000 rows)
+    hk_all = [e for e in all_days if e["has_hk1000"]]
+    hk_7d = [e for e in last_7d_entries if e["has_hk1000"]]
+    hk_7d_done = [e for e in hk_7d if not e["is_today"]]
+    hk_7d_pool = hk_7d_done if hk_7d_done else hk_7d
+    hk_mtd = [e for e in mtd_entries if e["has_hk1000"]]
+    hk_mtd_done = [e for e in hk_mtd if not e["is_today"]]
+    hk_mtd_pool = hk_mtd_done if hk_mtd_done else hk_mtd
+    best_hk = max(hk_all, key=lambda e: (e["combined_est_kwh"], e["date"])) if hk_all else None
+
+    combined_summary = {
+        "available": bool(hk_all),
+        "days_covered": len(hk_all),
+        "first_date": hk_all[0]["date"] if hk_all else None,
+        "first_date_label": f"{hk_all[0]['label']} {hk_all[0]['date'][:4]}" if hk_all else None,
+        "last_7d_days": len(hk_7d),
+        "last_7d_goodwe_kwh": round(sum(e["kwh"] for e in hk_7d), 1) if hk_7d else None,
+        "last_7d_fronius_min_kwh": round(sum(e["fronius_min_kwh"] for e in hk_7d), 1) if hk_7d else None,
+        "last_7d_fronius_est_kwh": round(sum(e["fronius_est_kwh"] for e in hk_7d), 1) if hk_7d else None,
+        "last_7d_combined_kwh": round(sum(e["combined_est_kwh"] for e in hk_7d), 1) if hk_7d else None,
+        "avg_7d_combined_kwh": (
+            round(sum(e["combined_est_kwh"] for e in hk_7d_pool) / len(hk_7d_pool), 1)
+            if hk_7d_pool else None
+        ),
+        "mtd_days": len(hk_mtd),
+        "mtd_goodwe_kwh": round(sum(e["kwh"] for e in hk_mtd), 1) if hk_mtd else None,
+        "mtd_fronius_min_kwh": round(sum(e["fronius_min_kwh"] for e in hk_mtd), 1) if hk_mtd else None,
+        "mtd_fronius_est_kwh": round(sum(e["fronius_est_kwh"] for e in hk_mtd), 1) if hk_mtd else None,
+        "mtd_combined_kwh": round(sum(e["combined_est_kwh"] for e in hk_mtd), 1) if hk_mtd else None,
+        "mtd_avg_daily_kwh": (
+            round(sum(e["combined_est_kwh"] for e in hk_mtd_pool) / len(hk_mtd_pool), 1)
+            if hk_mtd_pool else None
+        ),
+        "all_goodwe_kwh": round(sum(e["kwh"] for e in hk_all), 1) if hk_all else None,
+        "all_fronius_min_kwh": round(sum(e["fronius_min_kwh"] for e in hk_all), 1) if hk_all else None,
+        "all_fronius_est_kwh": round(sum(e["fronius_est_kwh"] for e in hk_all), 1) if hk_all else None,
+        "all_combined_kwh": round(sum(e["combined_est_kwh"] for e in hk_all), 1) if hk_all else None,
+        "best_day": (
+            {
+                "date": best_hk["date"],
+                "label": best_hk["label"],
+                "kwh": best_hk["combined_est_kwh"],
+                "goodwe_kwh": best_hk["kwh"],
+                "fronius_est_kwh": best_hk["fronius_est_kwh"],
+                "peak_kw": best_hk["peak_combined_kw"],
+            }
+            if best_hk else None
+        ),
+    }
+
     # Monthly rollup (newest first)
     month_groups: dict[tuple[int, int], list[dict]] = {}
     for d, entry in by_date.items():
@@ -7212,6 +7339,20 @@ def get_home_solar_ledger(
         expected_days = calendar.monthrange(y, m)[1]
         is_current = (y == today_date.year and m == today_date.month)
 
+        hk_m = [e for e in entries if e["has_hk1000"]]
+        hk_m_gw = round(sum(e["kwh"] for e in hk_m), 1) if hk_m else None
+        hk_m_fmin = round(sum(e["fronius_min_kwh"] for e in hk_m), 1) if hk_m else None
+        hk_m_fest = round(sum(e["fronius_est_kwh"] for e in hk_m), 1) if hk_m else None
+        hk_m_comb = round(sum(e["combined_est_kwh"] for e in hk_m), 1) if hk_m else None
+        hk_m_done = [e for e in hk_m if not e["is_today"]]
+        hk_m_avg_pool = hk_m_done if hk_m_done else hk_m
+        hk_m_avg = (
+            round(sum(e["combined_est_kwh"] for e in hk_m_avg_pool) / len(hk_m_avg_pool), 1)
+            if hk_m_avg_pool else None
+        )
+        hk_m_best = max(hk_m, key=lambda e: (e["combined_est_kwh"], e["date"])) if hk_m else None
+        hk_m_peaks = [e["peak_combined_kw"] for e in hk_m if e["peak_combined_kw"] is not None]
+
         monthly_out.append({
             "month_key": f"{y:04d}-{m:02d}",
             "label": f"{calendar.month_abbr[m]} {y}",
@@ -7225,6 +7366,17 @@ def get_home_solar_ledger(
             "days_recorded": len(entries),
             "expected_days": expected_days,
             "rain_mm": round(sum(rains), 1) if rains else None,
+            "has_hk1000": bool(hk_m),
+            "hk1000_days": len(hk_m),
+            "hk1000_partial": 0 < len(hk_m) < len(entries),
+            "hk_goodwe_kwh": hk_m_gw,
+            "fronius_min_kwh": hk_m_fmin,
+            "fronius_est_kwh": hk_m_fest,
+            "combined_est_kwh": hk_m_comb,
+            "combined_avg_daily_kwh": hk_m_avg,
+            "combined_best_day_kwh": hk_m_best["combined_est_kwh"] if hk_m_best else None,
+            "combined_best_day_label": hk_m_best["label"] if hk_m_best else None,
+            "combined_peak_kw": round(max(hk_m_peaks), 2) if hk_m_peaks else None,
         })
 
     lifetime_kwh = (
@@ -7234,10 +7386,12 @@ def get_home_solar_ledger(
     )
 
     payload = {
+        "schema_version": 2,
         "available": True,
         "date_iso": today_iso,
         "fetched_epoch": now_epoch,
         "updated_at": now_local.strftime("%I:%M %p").lstrip("0"),
+        "estimator": fr_cal,
         "summary": {
             "today_kwh": today_entry["kwh"] if today_entry else 0.0,
             "today_peak_kw": today_entry["peak_kw"] if today_entry else None,
@@ -7260,6 +7414,7 @@ def get_home_solar_ledger(
                 "kwh": best_entry["kwh"],
                 "peak_kw": best_entry["peak_kw"],
             },
+            "combined": combined_summary,
         },
         "daily": all_days[-30:],
         "monthly": monthly_out,

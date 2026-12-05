@@ -214,10 +214,19 @@
 
     <section class="card" id="solar-ledger-card">
       <div class="card-header">
-        <span class="card-title">Daily &amp; Monthly Generation Ledger</span>
-        <div class="chart-controls">
-          <button class="tab-btn ledger-view-btn active" data-view="daily" type="button">Daily (30d)</button>
-          <button class="tab-btn ledger-view-btn" data-view="monthly" type="button">Monthly</button>
+        <div class="ledger-title-wrap">
+          <span class="card-title">Daily &amp; Monthly Generation Ledger</span>
+          <span class="fronius-est-badge" id="ledger-est-badge" hidden title="Combines exact GoodWe yield with HK1000-calibrated Fronius estimates on days with meter_archive coverage only">HK1000 Est.</span>
+        </div>
+        <div class="solar-controls">
+          <div class="chart-controls">
+            <button class="tab-btn ledger-scope-btn active" data-scope="goodwe" type="button">GoodWe (Exact)</button>
+            <button class="tab-btn ledger-scope-btn" data-scope="combined" type="button">Combined (Est.)</button>
+          </div>
+          <div class="chart-controls">
+            <button class="tab-btn ledger-view-btn active" data-view="daily" type="button">Daily (30d)</button>
+            <button class="tab-btn ledger-view-btn" data-view="monthly" type="button">Monthly</button>
+          </div>
         </div>
       </div>
 
@@ -228,7 +237,7 @@
 
       <div class="solar-kpis">
         <div class="solar-kpi">
-          <span class="sub-label">Last 7 Days</span>
+          <span class="sub-label" id="ledger-7d-label">Last 7 Days</span>
           <span class="solar-kpi-val ok" id="ledger-7d">--</span>
           <span class="solar-kpi-sub" id="ledger-7d-sub">Daily avg: --</span>
         </div>
@@ -238,12 +247,12 @@
           <span class="solar-kpi-sub" id="ledger-mtd-sub">--</span>
         </div>
         <div class="solar-kpi">
-          <span class="sub-label">Best Recorded Day</span>
+          <span class="sub-label" id="ledger-best-label">Best Recorded Day</span>
           <span class="solar-kpi-val" id="ledger-best">--</span>
           <span class="solar-kpi-sub" id="ledger-best-sub">--</span>
         </div>
         <div class="solar-kpi">
-          <span class="sub-label">Lifetime Output</span>
+          <span class="sub-label" id="ledger-lifetime-label">Lifetime Output</span>
           <span class="solar-kpi-val" id="ledger-lifetime">--</span>
           <span class="solar-kpi-sub" id="ledger-ytd-sub">--</span>
         </div>
@@ -273,6 +282,7 @@
     let ledgerChart = null;
     let latestLedgerData = null;
     let activeLedgerView = "daily";
+    let activeLedgerScope = "goodwe";
 
     let solarForecastChart = null;
     let latestSolarForecast = null;
@@ -1115,6 +1125,27 @@
       }
     }
 
+    function isLedgerCombinedActive() {
+      return (
+        activeLedgerScope === "combined" &&
+        Boolean(latestLedgerData?.summary?.combined?.available)
+      );
+    }
+
+    function _mkLedgerCell(text, cls = "") {
+      const td = document.createElement("td");
+      if (cls) td.className = cls;
+      td.textContent = text;
+      return td;
+    }
+
+    function _mkLedgerTag(text, extraCls = "") {
+      const sp = document.createElement("span");
+      sp.className = `ledger-tag${extraCls ? ` ${extraCls}` : ""}`;
+      sp.textContent = text;
+      return sp;
+    }
+
     function renderSolarLedgerChart() {
       if (!latestLedgerData?.available || typeof Chart === "undefined") return;
       const canvas = document.getElementById("ledger-chart");
@@ -1122,20 +1153,109 @@
       if (ledgerChart) ledgerChart.destroy();
 
       const isDaily = activeLedgerView === "daily";
+      const isCombined = isLedgerCombinedActive();
       const rows = isDaily
         ? (latestLedgerData.daily || [])
         : [...(latestLedgerData.monthly || [])].reverse();
 
       const labels = rows.map((r) => (isDaily ? `${r.dow} ${r.label}` : r.label));
-      const values = rows.map((r) => (isDaily ? r.kwh : r.total_kwh));
-      const bgColors = rows.map((r) => {
-        const cur = isDaily ? r.is_today : r.is_current;
-        return cur ? "rgba(56, 189, 248, 0.55)" : "rgba(52, 211, 153, 0.52)";
+
+      if (!isCombined) {
+        const values = rows.map((r) => (isDaily ? r.kwh : r.total_kwh));
+        const bgColors = rows.map((r) => {
+          const cur = isDaily ? r.is_today : r.is_current;
+          return cur ? "rgba(56, 189, 248, 0.55)" : "rgba(52, 211, 153, 0.52)";
+        });
+        const borderColors = rows.map((r) => {
+          const cur = isDaily ? r.is_today : r.is_current;
+          return cur ? "#38bdf8" : "#34d399";
+        });
+
+        ledgerChart = new Chart(canvas, {
+          type: "bar",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: isDaily ? "Daily Yield (kWh)" : "Monthly Yield (kWh)",
+                data: values,
+                backgroundColor: bgColors,
+                borderColor: borderColors,
+                borderWidth: 1.5,
+                borderRadius: 6,
+                maxBarThickness: isDaily ? 40 : 52,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                backgroundColor: "rgba(15, 23, 42, 0.94)",
+                borderColor: "rgba(148, 163, 184, 0.25)",
+                borderWidth: 1,
+                titleColor: "#f1f5f9",
+                bodyColor: "#e2e8f0",
+                padding: 10,
+                callbacks: {
+                  label: (ctx) => {
+                    const r = rows[ctx.dataIndex];
+                    if (!r) return "";
+                    if (isDaily) {
+                      const lines = [`Yield: ${Number(r.kwh).toFixed(1)} kWh`];
+                      if (r.peak_kw !== null && r.peak_kw !== undefined) {
+                        lines.push(`Peak AC: ${Number(r.peak_kw).toFixed(2)} kW`);
+                      }
+                      if (r.peak_rad_wm2 !== null && r.peak_rad_wm2 !== undefined) {
+                        lines.push(`Peak Sun: ${r.peak_rad_wm2} W/m²`);
+                      }
+                      if (r.rain_mm !== null && r.rain_mm !== undefined && r.rain_mm > 0) {
+                        lines.push(`Rain: ${Number(r.rain_mm).toFixed(1)} mm`);
+                      }
+                      return lines;
+                    }
+                    const lines = [
+                      `Total: ${Number(r.total_kwh).toFixed(1)} kWh (${r.days_recorded}d)`,
+                      `Daily Avg: ${Number(r.avg_daily_kwh).toFixed(1)} kWh/day`,
+                    ];
+                    if (r.best_day_kwh !== null && r.best_day_kwh !== undefined) {
+                      lines.push(`Best Day: ${Number(r.best_day_kwh).toFixed(1)} kWh (${r.best_day_label})`);
+                    }
+                    return lines;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: {
+                grid: { display: false },
+                ticks: { color: "#94a3b8", font: { size: 11 }, maxRotation: 0, autoSkip: true },
+              },
+              y: {
+                beginAtZero: true,
+                title: { display: true, text: "Generation (kWh)", color: "#94a3b8", font: { size: 11 } },
+                grid: { color: "rgba(148, 163, 184, 0.1)" },
+                ticks: { color: "#94a3b8", font: { size: 11 } },
+              },
+            },
+          },
+        });
+        return;
+      }
+
+      // Combined (Est.) stacked chart: orange + cyan for HK1000-covered days, muted slate for GoodWe-only
+      const gwValues = rows.map((r) => {
+        if (isDaily) return r.kwh;
+        return r.has_hk1000 ? r.hk_goodwe_kwh : r.total_kwh;
       });
-      const borderColors = rows.map((r) => {
-        const cur = isDaily ? r.is_today : r.is_current;
-        return cur ? "#38bdf8" : "#34d399";
-      });
+      const frValues = rows.map((r) => (r.has_hk1000 ? r.fronius_est_kwh : null));
+      const gwBg = rows.map((r) =>
+        r.has_hk1000 ? "rgba(251, 146, 60, 0.56)" : "rgba(148, 163, 184, 0.28)"
+      );
+      const gwBorder = rows.map((r) => (r.has_hk1000 ? "#fb923c" : "#64748b"));
 
       ledgerChart = new Chart(canvas, {
         type: "bar",
@@ -1143,12 +1263,23 @@
           labels,
           datasets: [
             {
-              label: isDaily ? "Daily Yield (kWh)" : "Monthly Yield (kWh)",
-              data: values,
-              backgroundColor: bgColors,
-              borderColor: borderColors,
-              borderWidth: 1.5,
-              borderRadius: 6,
+              label: isDaily ? "GoodWe (Exact)" : "GoodWe on HK1000 Days (Exact)",
+              data: gwValues,
+              stack: "ledger-combined",
+              backgroundColor: gwBg,
+              borderColor: gwBorder,
+              borderWidth: 1.3,
+              borderRadius: rows.map((r) => (r.has_hk1000 ? 0 : 6)),
+              maxBarThickness: isDaily ? 40 : 52,
+            },
+            {
+              label: "Est. Fronius (HK1000)",
+              data: frValues,
+              stack: "ledger-combined",
+              backgroundColor: "rgba(34, 211, 238, 0.42)",
+              borderColor: "#22d3ee",
+              borderWidth: 1.3,
+              borderRadius: { topLeft: 6, topRight: 6 },
               maxBarThickness: isDaily ? 40 : 52,
             },
           ],
@@ -1157,8 +1288,20 @@
           responsive: true,
           maintainAspectRatio: false,
           animation: false,
+          interaction: { mode: "index", intersect: false },
           plugins: {
-            legend: { display: false },
+            legend: {
+              display: true,
+              position: "top",
+              align: "end",
+              labels: {
+                color: "#cbd5e1",
+                usePointStyle: true,
+                boxWidth: 8,
+                padding: 12,
+                font: { size: 11.5, weight: "600" },
+              },
+            },
             tooltip: {
               backgroundColor: "rgba(15, 23, 42, 0.94)",
               borderColor: "rgba(148, 163, 184, 0.25)",
@@ -1168,39 +1311,60 @@
               padding: 10,
               callbacks: {
                 label: (ctx) => {
+                  const v = ctx.parsed.y;
+                  if (v === null || v === undefined) return null;
                   const r = rows[ctx.dataIndex];
+                  if (!r) return null;
+                  if (ctx.datasetIndex === 0) {
+                    const tag = !isDaily && r.has_hk1000 ? ` (${r.hk1000_days}d)` : "";
+                    return `GoodWe (Exact)${tag}: ${Number(v).toFixed(1)} kWh`;
+                  }
+                  return `Est. Fronius: ~${Number(v).toFixed(1)} kWh`;
+                },
+                afterBody: (items) => {
+                  const idx = items[0]?.dataIndex;
+                  const r = idx !== undefined ? rows[idx] : null;
                   if (!r) return "";
+                  const lines = [];
                   if (isDaily) {
-                    const lines = [`Yield: ${Number(r.kwh).toFixed(1)} kWh`];
-                    if (r.peak_kw !== null && r.peak_kw !== undefined) {
-                      lines.push(`Peak AC: ${Number(r.peak_kw).toFixed(2)} kW`);
+                    if (r.has_hk1000) {
+                      lines.push(`Combined (Est.): ~${Number(r.combined_est_kwh).toFixed(1)} kWh`);
+                      lines.push(`Fronius Floor (Exact): ≥${Number(r.fronius_min_kwh).toFixed(1)} kWh`);
+                      if (r.peak_combined_kw !== null && r.peak_combined_kw !== undefined) {
+                        lines.push(`Peak Combined (Est.): ~${Number(r.peak_combined_kw).toFixed(2)} kW`);
+                      }
+                      if (r.hk1000_partial_day) {
+                        lines.push(`Partial HK1000 log (${r.meter_samples} min)`);
+                      }
+                    } else {
+                      lines.push("Pre-HK1000 (GoodWe only — no Fronius estimate)");
                     }
                     if (r.peak_rad_wm2 !== null && r.peak_rad_wm2 !== undefined) {
                       lines.push(`Peak Sun: ${r.peak_rad_wm2} W/m²`);
                     }
-                    if (r.rain_mm !== null && r.rain_mm !== undefined && r.rain_mm > 0) {
-                      lines.push(`Rain: ${Number(r.rain_mm).toFixed(1)} mm`);
+                  } else if (r.has_hk1000) {
+                    const cov = `${r.hk1000_days}/${r.days_recorded} logged days`;
+                    lines.push(`Combined (Est.): ~${Number(r.combined_est_kwh).toFixed(1)} kWh (${cov})`);
+                    lines.push(`Fronius Floor (Exact): ≥${Number(r.fronius_min_kwh).toFixed(1)} kWh`);
+                    if (r.hk1000_partial) {
+                      lines.push(`All-days GoodWe (Exact): ${Number(r.total_kwh).toFixed(1)} kWh (${r.days_recorded}d)`);
                     }
-                    return lines;
+                  } else {
+                    lines.push(`No HK1000 coverage (GoodWe only, ${r.days_recorded}d)`);
                   }
-                  const lines = [
-                    `Total: ${Number(r.total_kwh).toFixed(1)} kWh (${r.days_recorded}d)`,
-                    `Daily Avg: ${Number(r.avg_daily_kwh).toFixed(1)} kWh/day`,
-                  ];
-                  if (r.best_day_kwh !== null && r.best_day_kwh !== undefined) {
-                    lines.push(`Best Day: ${Number(r.best_day_kwh).toFixed(1)} kWh (${r.best_day_label})`);
-                  }
-                  return lines;
+                  return lines.length ? `\n${lines.join("\n")}` : "";
                 },
               },
             },
           },
           scales: {
             x: {
+              stacked: true,
               grid: { display: false },
               ticks: { color: "#94a3b8", font: { size: 11 }, maxRotation: 0, autoSkip: true },
             },
             y: {
+              stacked: true,
               beginAtZero: true,
               title: { display: true, text: "Generation (kWh)", color: "#94a3b8", font: { size: 11 } },
               grid: { color: "rgba(148, 163, 184, 0.1)" },
@@ -1216,79 +1380,310 @@
       const tbody = document.getElementById("ledger-tbody");
       if (!thead || !tbody || !latestLedgerData?.available) return;
 
+      const isCombined = isLedgerCombinedActive();
+
+      const setHeaders = (cols) => {
+        thead.textContent = "";
+        const tr = document.createElement("tr");
+        cols.forEach(([label, cls]) => {
+          const th = document.createElement("th");
+          if (cls) th.className = cls;
+          th.textContent = label;
+          tr.appendChild(th);
+        });
+        thead.appendChild(tr);
+      };
+
+      tbody.textContent = "";
+
       if (activeLedgerView === "daily") {
-        thead.innerHTML = `
-          <tr>
-            <th>Date</th>
-            <th class="num">Yield</th>
-            <th class="num">Peak AC</th>
-            <th class="num">Gen Hrs</th>
-            <th>Weather</th>
-            <th class="num">Max Grid</th>
-          </tr>
-        `;
         const days = [...(latestLedgerData.daily || [])].reverse();
-        tbody.innerHTML = "";
+
+        if (!isCombined) {
+          setHeaders([
+            ["Date", ""],
+            ["Yield", "num"],
+            ["Peak AC", "num"],
+            ["Gen Hrs", "num"],
+            ["Weather", ""],
+            ["Max Grid", "num"],
+          ]);
+          days.forEach((d) => {
+            const tr = document.createElement("tr");
+            if (d.is_today) tr.className = "is-today";
+
+            const dateTd = _mkLedgerCell(`${d.dow}, ${d.label}`);
+            if (d.is_today) dateTd.appendChild(_mkLedgerTag("Today"));
+            tr.appendChild(dateTd);
+
+            tr.appendChild(_mkLedgerCell(`${Number(d.kwh).toFixed(1)} kWh`, "num ledger-val-kwh"));
+            tr.appendChild(_mkLedgerCell(d.peak_kw !== null ? `${Number(d.peak_kw).toFixed(2)} kW` : "--", "num"));
+            tr.appendChild(_mkLedgerCell(d.gen_hours !== null ? `${Number(d.gen_hours).toFixed(1)} h` : "--", "num"));
+
+            const wxParts = [];
+            if (d.out_max_c !== null && d.out_max_c !== undefined) wxParts.push(`${Number(d.out_max_c).toFixed(1)}°C`);
+            if (d.peak_rad_wm2 !== null && d.peak_rad_wm2 !== undefined) wxParts.push(`${d.peak_rad_wm2} W/m²`);
+            if (d.rain_mm !== null && d.rain_mm !== undefined) {
+              wxParts.push(d.rain_mm > 0 ? `${Number(d.rain_mm).toFixed(1)} mm` : "Dry");
+            }
+            tr.appendChild(_mkLedgerCell(wxParts.length ? wxParts.join(" · ") : "--", "ledger-wx"));
+
+            const vg = d.max_vgrid;
+            const vgCls = vg >= 256 ? "num ledger-vgrid-crit" : vg >= 253 ? "num ledger-vgrid-warn" : "num";
+            tr.appendChild(_mkLedgerCell(vg !== null && vg !== undefined ? `${Number(vg).toFixed(1)} V` : "--", vgCls));
+            tbody.appendChild(tr);
+          });
+          return;
+        }
+
+        setHeaders([
+          ["Date", ""],
+          ["GoodWe", "num"],
+          ["Fr. Floor", "num"],
+          ["Fr. Est.", "num"],
+          ["Combined", "num"],
+          ["Peak Est.", "num"],
+        ]);
         days.forEach((d) => {
           const tr = document.createElement("tr");
           if (d.is_today) tr.className = "is-today";
 
-          const wxParts = [];
-          if (d.out_max_c !== null && d.out_max_c !== undefined) wxParts.push(`${Number(d.out_max_c).toFixed(1)}°C`);
-          if (d.peak_rad_wm2 !== null && d.peak_rad_wm2 !== undefined) wxParts.push(`${d.peak_rad_wm2} W/m²`);
-          if (d.rain_mm !== null && d.rain_mm !== undefined) {
-            wxParts.push(d.rain_mm > 0 ? `${Number(d.rain_mm).toFixed(1)} mm` : "Dry");
+          const dateTd = _mkLedgerCell(`${d.dow}, ${d.label}`);
+          if (d.is_today) dateTd.appendChild(_mkLedgerTag("Today"));
+          else if (!d.has_hk1000) dateTd.appendChild(_mkLedgerTag("No HK", "hk-none"));
+          else if (d.hk1000_partial_day) dateTd.appendChild(_mkLedgerTag("Partial HK", "hk-partial"));
+          tr.appendChild(dateTd);
+
+          tr.appendChild(_mkLedgerCell(`${Number(d.kwh).toFixed(1)} kWh`, "num ledger-val-gw"));
+          if (d.has_hk1000) {
+            tr.appendChild(_mkLedgerCell(`≥${Number(d.fronius_min_kwh).toFixed(1)} kWh`, "num ledger-wx"));
+            tr.appendChild(_mkLedgerCell(`~${Number(d.fronius_est_kwh).toFixed(1)} kWh`, "num ledger-val-fr"));
+            tr.appendChild(_mkLedgerCell(`~${Number(d.combined_est_kwh).toFixed(1)} kWh`, "num ledger-val-comb"));
+            tr.appendChild(
+              _mkLedgerCell(
+                d.peak_combined_kw !== null ? `~${Number(d.peak_combined_kw).toFixed(2)} kW` : "--",
+                "num"
+              )
+            );
+          } else {
+            tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
+            tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
+            tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
+            tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
           }
-          const wxStr = wxParts.length ? wxParts.join(" · ") : "--";
-
-          const vg = d.max_vgrid;
-          const vgCls = vg >= 256 ? "ledger-vgrid-crit" : vg >= 253 ? "ledger-vgrid-warn" : "";
-          const vgTxt = vg !== null && vg !== undefined ? `${Number(vg).toFixed(1)} V` : "--";
-
-          tr.innerHTML = `
-            <td>${d.dow}, ${d.label}${d.is_today ? '<span class="ledger-tag">Today</span>' : ""}</td>
-            <td class="num ledger-val-kwh">${Number(d.kwh).toFixed(1)} kWh</td>
-            <td class="num">${d.peak_kw !== null ? `${Number(d.peak_kw).toFixed(2)} kW` : "--"}</td>
-            <td class="num">${d.gen_hours !== null ? `${Number(d.gen_hours).toFixed(1)} h` : "--"}</td>
-            <td class="ledger-wx">${wxStr}</td>
-            <td class="num ${vgCls}">${vgTxt}</td>
-          `;
           tbody.appendChild(tr);
         });
         return;
       }
 
-      thead.innerHTML = `
-        <tr>
-          <th>Month</th>
-          <th class="num">Total Yield</th>
-          <th class="num">Daily Avg</th>
-          <th class="num">Best Day</th>
-          <th class="num">Peak AC</th>
-          <th class="num">Rain</th>
-        </tr>
-      `;
       const months = latestLedgerData.monthly || [];
-      tbody.innerHTML = "";
+
+      if (!isCombined) {
+        setHeaders([
+          ["Month", ""],
+          ["Total Yield", "num"],
+          ["Daily Avg", "num"],
+          ["Best Day", "num"],
+          ["Peak AC", "num"],
+          ["Rain", "num"],
+        ]);
+        months.forEach((m) => {
+          const tr = document.createElement("tr");
+          if (m.is_current) tr.className = "is-today";
+
+          const mTd = _mkLedgerCell(m.label);
+          if (m.is_current) mTd.appendChild(_mkLedgerTag("MTD"));
+          else if (m.is_partial) mTd.appendChild(_mkLedgerTag(`${m.days_recorded}/${m.expected_days}d`));
+          tr.appendChild(mTd);
+
+          tr.appendChild(
+            _mkLedgerCell(
+              `${Number(m.total_kwh).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kWh`,
+              "num ledger-val-kwh"
+            )
+          );
+          tr.appendChild(_mkLedgerCell(`${Number(m.avg_daily_kwh).toFixed(1)} kWh`, "num"));
+
+          const bestTd = document.createElement("td");
+          bestTd.className = "num";
+          bestTd.appendChild(document.createTextNode(`${Number(m.best_day_kwh).toFixed(1)} kWh `));
+          const sub = document.createElement("span");
+          sub.className = "ledger-wx";
+          sub.textContent = `(${m.best_day_label})`;
+          bestTd.appendChild(sub);
+          tr.appendChild(bestTd);
+
+          tr.appendChild(_mkLedgerCell(m.peak_kw !== null ? `${Number(m.peak_kw).toFixed(2)} kW` : "--", "num"));
+          tr.appendChild(_mkLedgerCell(m.rain_mm !== null ? `${Number(m.rain_mm).toFixed(1)} mm` : "--", "num ledger-wx"));
+          tbody.appendChild(tr);
+        });
+        return;
+      }
+
+      setHeaders([
+        ["Month", ""],
+        ["GoodWe (HK)", "num"],
+        ["Fr. Floor", "num"],
+        ["Fr. Est.", "num"],
+        ["Combined", "num"],
+        ["Daily Avg", "num"],
+      ]);
       months.forEach((m) => {
         const tr = document.createElement("tr");
         if (m.is_current) tr.className = "is-today";
-        const tag = m.is_current
-          ? '<span class="ledger-tag">MTD</span>'
-          : m.is_partial
-          ? `<span class="ledger-tag">${m.days_recorded}/${m.expected_days}d</span>`
-          : "";
 
-        tr.innerHTML = `
-          <td>${m.label}${tag}</td>
-          <td class="num ledger-val-kwh">${Number(m.total_kwh).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kWh</td>
-          <td class="num">${Number(m.avg_daily_kwh).toFixed(1)} kWh</td>
-          <td class="num">${Number(m.best_day_kwh).toFixed(1)} kWh <span class="ledger-wx">(${m.best_day_label})</span></td>
-          <td class="num">${m.peak_kw !== null ? `${Number(m.peak_kw).toFixed(2)} kW` : "--"}</td>
-          <td class="num ledger-wx">${m.rain_mm !== null ? `${Number(m.rain_mm).toFixed(1)} mm` : "--"}</td>
-        `;
+        const mTd = _mkLedgerCell(m.label);
+        if (m.has_hk1000) {
+          if (m.hk1000_partial) {
+            mTd.appendChild(_mkLedgerTag(`${m.hk1000_days}/${m.days_recorded}d HK`, "hk-partial"));
+          } else if (m.is_current) {
+            mTd.appendChild(_mkLedgerTag(`MTD · ${m.hk1000_days}d`));
+          } else {
+            mTd.appendChild(_mkLedgerTag(`${m.hk1000_days}d HK`));
+          }
+        } else {
+          mTd.appendChild(_mkLedgerTag("No HK", "hk-none"));
+        }
+        tr.appendChild(mTd);
+
+        if (m.has_hk1000) {
+          const gwTd = _mkLedgerCell(`${Number(m.hk_goodwe_kwh).toFixed(1)} kWh`, "num ledger-val-gw");
+          if (m.hk1000_partial) {
+            gwTd.title = `All ${m.days_recorded} logged days GoodWe exact: ${Number(m.total_kwh).toFixed(1)} kWh`;
+          }
+          tr.appendChild(gwTd);
+          tr.appendChild(_mkLedgerCell(`≥${Number(m.fronius_min_kwh).toFixed(1)} kWh`, "num ledger-wx"));
+          tr.appendChild(_mkLedgerCell(`~${Number(m.fronius_est_kwh).toFixed(1)} kWh`, "num ledger-val-fr"));
+          tr.appendChild(
+            _mkLedgerCell(
+              `~${Number(m.combined_est_kwh).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kWh`,
+              "num ledger-val-comb"
+            )
+          );
+          tr.appendChild(
+            _mkLedgerCell(
+              m.combined_avg_daily_kwh !== null ? `~${Number(m.combined_avg_daily_kwh).toFixed(1)} kWh` : "--",
+              "num"
+            )
+          );
+        } else {
+          tr.appendChild(_mkLedgerCell(`${Number(m.total_kwh).toFixed(1)} kWh`, "num ledger-wx"));
+          tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
+          tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
+          tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
+          tr.appendChild(_mkLedgerCell("—", "num ledger-muted-cell"));
+        }
         tbody.appendChild(tr);
       });
+    }
+
+    function renderSolarLedgerCard() {
+      const d = latestLedgerData;
+      if (!d?.available) return;
+
+      const s = d.summary || {};
+      const c = s.combined || {};
+      const est = d.estimator || {};
+      const hasCombined = Boolean(c.available);
+
+      const combBtn = document.querySelector('.ledger-scope-btn[data-scope="combined"]');
+      if (combBtn) {
+        combBtn.disabled = !hasCombined;
+        combBtn.title = hasCombined ? "" : "No HK1000 meter_archive rows logged yet";
+      }
+
+      const isCombined = isLedgerCombinedActive();
+      const badgeEl = document.getElementById("ledger-est-badge");
+      if (badgeEl) badgeEl.hidden = !isCombined;
+
+      const el7d = document.getElementById("ledger-7d");
+      const elMtd = document.getElementById("ledger-mtd");
+      const elBest = document.getElementById("ledger-best");
+      const elLife = document.getElementById("ledger-lifetime");
+
+      document.getElementById("ledger-updated").textContent = `Updated ${d.updated_at}`;
+
+      if (!isCombined) {
+        const dayNoun = s.days_recorded === 1 ? "day" : "days";
+        document.getElementById("ledger-meta-text").textContent =
+          `Logged since ${s.first_date_label} (${s.days_recorded} ${dayNoun} recorded · GoodWe metered exact)`;
+
+        document.getElementById("ledger-7d-label").textContent = "Last 7 Days";
+        el7d.className = "solar-kpi-val ok";
+        el7d.textContent = `${Number(s.last_7d_kwh).toFixed(1)} kWh`;
+        document.getElementById("ledger-7d-sub").textContent =
+          s.avg_7d_kwh !== null
+            ? `Avg ${Number(s.avg_7d_kwh).toFixed(1)} kWh/day (${s.last_7d_days}d)`
+            : `${s.last_7d_days}d logged`;
+
+        document.getElementById("ledger-mtd-label").textContent = `${s.mtd_label} (MTD)`;
+        elMtd.className = "solar-kpi-val accent";
+        elMtd.textContent = `${Number(s.mtd_kwh).toFixed(1)} kWh`;
+        document.getElementById("ledger-mtd-sub").textContent =
+          `${s.mtd_days} ${s.mtd_days === 1 ? "day" : "days"} · Avg ${Number(s.mtd_avg_daily_kwh || 0).toFixed(1)}/day`;
+
+        document.getElementById("ledger-best-label").textContent = "Best Recorded Day";
+        elBest.className = "solar-kpi-val";
+        if (s.best_day) {
+          elBest.textContent = `${Number(s.best_day.kwh).toFixed(1)} kWh`;
+          const pkTxt = s.best_day.peak_kw !== null ? ` · Peak ${Number(s.best_day.peak_kw).toFixed(2)} kW` : "";
+          document.getElementById("ledger-best-sub").textContent = `${s.best_day.label}${pkTxt}`;
+        }
+
+        document.getElementById("ledger-lifetime-label").textContent = "Lifetime Output";
+        elLife.className = "solar-kpi-val";
+        elLife.textContent =
+          s.lifetime_kwh !== null
+            ? `${Number(s.lifetime_kwh).toLocaleString(undefined, { maximumFractionDigits: 1 })} kWh`
+            : "--";
+        document.getElementById("ledger-ytd-sub").textContent =
+          `${s.ytd_label} logged: ${Number(s.ytd_kwh).toFixed(1)} kWh`;
+      } else {
+        const scaleTxt = est.scale_factor != null ? `${Number(est.scale_factor).toFixed(2)}×` : "--";
+        const baseTxt = est.baseload_w != null ? `${Math.round(Number(est.baseload_w))} W` : "--";
+        document.getElementById("ledger-meta-text").textContent =
+          `HK1000 since ${c.first_date_label} (${c.days_covered}/${s.days_recorded} solar days) · Scale ${scaleTxt} · Base ${baseTxt} · Pre-HK1000 days excluded from totals`;
+
+        document.getElementById("ledger-7d-label").textContent = "Last 7d (HK1000 Est.)";
+        el7d.className = "solar-kpi-val total";
+        el7d.textContent = c.last_7d_combined_kwh !== null ? `~${Number(c.last_7d_combined_kwh).toFixed(1)} kWh` : "--";
+        const cov7 = c.last_7d_days < s.last_7d_days ? `${c.last_7d_days}/${s.last_7d_days}d` : `${c.last_7d_days}d`;
+        document.getElementById("ledger-7d-sub").textContent =
+          c.avg_7d_combined_kwh !== null
+            ? `${cov7} HK · Avg ~${Number(c.avg_7d_combined_kwh).toFixed(1)}/day`
+            : `${cov7} HK logged`;
+
+        document.getElementById("ledger-mtd-label").textContent = `${s.mtd_label} (HK1000 Est.)`;
+        elMtd.className = "solar-kpi-val total";
+        elMtd.textContent = c.mtd_combined_kwh !== null ? `~${Number(c.mtd_combined_kwh).toFixed(1)} kWh` : "--";
+        const covM = c.mtd_days < s.mtd_days ? `${c.mtd_days}/${s.mtd_days}d HK` : `${c.mtd_days}d HK`;
+        document.getElementById("ledger-mtd-sub").textContent =
+          c.mtd_goodwe_kwh !== null
+            ? `${covM} · GW ${Number(c.mtd_goodwe_kwh).toFixed(1)} + Fr ~${Number(c.mtd_fronius_est_kwh).toFixed(1)}`
+            : covM;
+
+        document.getElementById("ledger-best-label").textContent = "Best HK1000 Day (Est.)";
+        elBest.className = "solar-kpi-val";
+        if (c.best_day) {
+          elBest.textContent = `~${Number(c.best_day.kwh).toFixed(1)} kWh`;
+          document.getElementById("ledger-best-sub").textContent =
+            `${c.best_day.label} · GW ${Number(c.best_day.goodwe_kwh).toFixed(1)} + Fr ~${Number(c.best_day.fronius_est_kwh).toFixed(1)}`;
+        } else {
+          elBest.textContent = "--";
+          document.getElementById("ledger-best-sub").textContent = "--";
+        }
+
+        document.getElementById("ledger-lifetime-label").textContent = "Fronius Logged (Est.)";
+        elLife.className = "solar-kpi-val fronius";
+        elLife.textContent = c.all_fronius_est_kwh !== null ? `~${Number(c.all_fronius_est_kwh).toFixed(1)} kWh` : "--";
+        document.getElementById("ledger-ytd-sub").textContent =
+          c.all_fronius_min_kwh !== null
+            ? `Exact floor ≥${Number(c.all_fronius_min_kwh).toFixed(1)} kWh (${c.days_covered}d)`
+            : "--";
+      }
+
+      renderSolarLedgerChart();
+      renderSolarLedgerTable();
     }
 
     async function loadSolarLedger() {
@@ -1306,38 +1701,7 @@
           return;
         }
 
-        const s = d.summary;
-        const dayNoun = s.days_recorded === 1 ? "day" : "days";
-        document.getElementById("ledger-meta-text").textContent =
-          `Logged since ${s.first_date_label} (${s.days_recorded} ${dayNoun} recorded)`;
-        document.getElementById("ledger-updated").textContent = `Updated ${d.updated_at}`;
-
-        document.getElementById("ledger-7d").textContent = `${Number(s.last_7d_kwh).toFixed(1)} kWh`;
-        document.getElementById("ledger-7d-sub").textContent =
-          s.avg_7d_kwh !== null
-            ? `Avg ${Number(s.avg_7d_kwh).toFixed(1)} kWh/day (${s.last_7d_days}d)`
-            : `${s.last_7d_days}d logged`;
-
-        document.getElementById("ledger-mtd-label").textContent = `${s.mtd_label} (MTD)`;
-        document.getElementById("ledger-mtd").textContent = `${Number(s.mtd_kwh).toFixed(1)} kWh`;
-        document.getElementById("ledger-mtd-sub").textContent =
-          `${s.mtd_days} ${s.mtd_days === 1 ? "day" : "days"} · Avg ${Number(s.mtd_avg_daily_kwh || 0).toFixed(1)}/day`;
-
-        if (s.best_day) {
-          document.getElementById("ledger-best").textContent = `${Number(s.best_day.kwh).toFixed(1)} kWh`;
-          const pkTxt = s.best_day.peak_kw !== null ? ` · Peak ${Number(s.best_day.peak_kw).toFixed(2)} kW` : "";
-          document.getElementById("ledger-best-sub").textContent = `${s.best_day.label}${pkTxt}`;
-        }
-
-        document.getElementById("ledger-lifetime").textContent =
-          s.lifetime_kwh !== null
-            ? `${Number(s.lifetime_kwh).toLocaleString(undefined, { maximumFractionDigits: 1 })} kWh`
-            : "--";
-        document.getElementById("ledger-ytd-sub").textContent =
-          `${s.ytd_label} logged: ${Number(s.ytd_kwh).toFixed(1)} kWh`;
-
-        renderSolarLedgerChart();
-        renderSolarLedgerTable();
+        renderSolarLedgerCard();
       } catch (err) {
         document.getElementById("ledger-meta-text").textContent = `Ledger error (${err.message})`;
       }
@@ -1399,6 +1763,17 @@
           document.querySelectorAll(".sforecast-day-btn").forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
           renderSolarForecastChart();
+        });
+      });
+
+      document.querySelectorAll(".ledger-scope-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.scope;
+          if (!next || next === activeLedgerScope || btn.disabled) return;
+          activeLedgerScope = next;
+          document.querySelectorAll(".ledger-scope-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          renderSolarLedgerCard();
         });
       });
 
