@@ -5106,3 +5106,90 @@ button.warning-link-btn {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* Station Information — Open Data & Public API Card */
+.card-open-data {
+  grid-column: 1 / -1;
+}
+
+.open-data-intro {
+  margin: 0 0 0.85rem 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--text, #e2e8f0);
+}
+
+.open-data-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--surface-border, rgba(148, 163, 184, 0.18));
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.open-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.open-data-table th,
+.open-data-table td {
+  padding: 0.58rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  vertical-align: top;
+}
+
+.open-data-table th {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #94a3b8);
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.open-data-table tr:last-child td {
+  border-bottom: none;
+}
+
+.open-data-table code,
+.open-data-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  color: #7dd3fc;
+}
+
+.open-data-table a {
+  color: #7dd3fc;
+  text-decoration: none;
+}
+
+.open-data-table a:hover {
+  text-decoration: underline;
+}
+
+.open-data-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-top: 0.85rem;
+}
+
+.open-data-example {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.open-data-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

@@ -6,7 +6,7 @@
   <title>Weather Wall — Station Information</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="shortcut icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=59" />
+  <link rel="stylesheet" href="/styles.css?v=61" />
   <script src="/app.js?v=57" defer></script>
 </head>
 <body data-page="station">
@@ -248,6 +248,65 @@
             <span>Weatherproof 150° sky camera feeding 5-minute snapshots and daily timelapses.</span>
           </figcaption>
         </figure>
+      </div>
+    </section>
+
+    <section class="card card-open-data" id="card-open-data">
+      <div class="card-header-row">
+        <div class="card-label">Open Data &amp; Public JSON API</div>
+        <span class="muted small">Read-only JSON · Ferny Grove Station</span>
+      </div>
+
+      <p class="open-data-intro">
+        Public weather observations, forecasts, and completed-day logs from this station are available as unauthenticated JSON for personal dashboards, scripts, and Home Assistant integrations. Please identify automated clients with a descriptive <code>User-Agent</code>, respect the polling intervals below (WeeWX archives every 5 minutes), and limit requests to public routes listed in <a href="/robots.txt">robots.txt</a>.
+      </p>
+
+      <div class="open-data-table-wrap">
+        <table class="open-data-table">
+          <thead>
+            <tr>
+              <th>Endpoint</th>
+              <th>Data Provided</th>
+              <th>Suggested Poll Interval</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><a href="/api/weather"><code>/api/weather</code></a></td>
+              <td>Latest Ferny Grove telemetry (temperature, humidity, dewpoint, wind, rain, barometer, UV, CO₂, PM2.5/PM10, lightning)</td>
+              <td>Every 5 min</td>
+            </tr>
+            <tr>
+              <td><a href="/api/history"><code>/api/history</code></a></td>
+              <td>24-hour and 7-day station telemetry time series</td>
+              <td>Every 5–15 min</td>
+            </tr>
+            <tr>
+              <td><a href="/api/forecast"><code>/api/forecast</code></a> &amp; <a href="/api/forecast-commentary"><code>/api/forecast-commentary</code></a></td>
+              <td>7-day/24h outlook and daily 01:15 AEST narrative forecast commentary</td>
+              <td>Every 30–60 min</td>
+            </tr>
+            <tr>
+              <td><a href="/api/weather-logs?limit=7"><code>/api/weather-logs</code></a></td>
+              <td>Archived completed-day station summaries (supports <code>?limit=</code>, <code>?offset=</code>, <code>?log_date=YYYY-MM-DD</code>)</td>
+              <td>Daily</td>
+            </tr>
+            <tr>
+              <td><a href="/api/rainfall"><code>/api/rainfall</code></a>, <a href="/api/records"><code>/api/records</code></a>, <a href="/api/pressure/tracker"><code>/api/pressure/tracker</code></a></td>
+              <td>Rainfall totals, station records, and 7-day barometric pressure tracker</td>
+              <td>Every 15–30 min</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="open-data-footer">
+        <pre class="open-data-example"><code class="open-data-code">curl -H "User-Agent: MyWeatherScript/1.0" https://weather.djrogers.net.au/api/weather</code></pre>
+        <div class="open-data-links">
+          <a class="subpage-jump-btn" href="/docs">Interactive API Docs (/docs) &rarr;</a>
+          <a class="subpage-jump-btn" href="/openapi.json">OpenAPI Schema</a>
+          <a class="subpage-jump-btn" href="/robots.txt">robots.txt</a>
+        </div>
       </div>
     </section>
   </main>

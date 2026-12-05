@@ -5052,6 +5052,25 @@ def get_weather_log_page():
     return _serve_page("weather-log.html")
 
 
+from fastapi.responses import PlainTextResponse
+
+ROBOTS_TXT = (
+    "User-agent: *\n"
+    "Allow: /\n"
+    "Allow: /api/\n"
+    "Disallow: /home\n"
+    "Disallow: /api/home/\n"
+)
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def get_robots_txt():
+    return PlainTextResponse(
+        ROBOTS_TXT,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def get_favicon():
     if not FAVICON_PATH.is_file():
