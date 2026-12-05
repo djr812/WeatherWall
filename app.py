@@ -5052,7 +5052,12 @@ def get_weather_log_page():
     return _serve_page("weather-log.html")
 
 
-from fastapi.responses import PlainTextResponse
+from datetime import datetime as _dt
+from pathlib import Path as _Path
+from zoneinfo import ZoneInfo as _ZoneInfo
+from fastapi.responses import PlainTextResponse, Response
+
+SITE_BASE_URL = "https://weather.djrogers.net.au"
 
 ROBOTS_TXT = (
     "User-agent: *\n"
@@ -5060,6 +5065,16 @@ ROBOTS_TXT = (
     "Allow: /api/\n"
     "Disallow: /home\n"
     "Disallow: /api/home/\n"
+    f"Sitemap: {SITE_BASE_URL}/sitemap.xml\n"
+)
+
+SITEMAP_PUBLIC_PAGES = (
+    ("/", None),
+    ("/forecast", None),
+    ("/storms", None),
+    ("/climate", None),
+    ("/weather-log", None),
+    ("/station", _Path("/home/dave/WeatherWall/static/station.html")),
 )
 
 
@@ -5067,6 +5082,31 @@ ROBOTS_TXT = (
 def get_robots_txt():
     return PlainTextResponse(
         ROBOTS_TXT,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+def get_sitemap_xml():
+    aest = _ZoneInfo("Australia/Brisbane")
+    today_iso = _dt.now(aest).date().isoformat()
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    for route, static_file in SITEMAP_PUBLIC_PAGES:
+        if static_file is not None and static_file.exists():
+            lastmod = _dt.fromtimestamp(static_file.stat().st_mtime, tz=aest).date().isoformat()
+        else:
+            lastmod = today_iso
+        lines.append("  <url>")
+        lines.append(f"    <loc>{SITE_BASE_URL}{route}</loc>")
+        lines.append(f"    <lastmod>{lastmod}</lastmod>")
+        lines.append("  </url>")
+    lines.append("</urlset>\n")
+    return Response(
+        content="\n".join(lines),
+        media_type="application/xml; charset=utf-8",
         headers={"Cache-Control": "public, max-age=3600"},
     )
 
