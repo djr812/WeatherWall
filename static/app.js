@@ -4700,5 +4700,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     setInterval(fetchHeaderWeather, 60 * 1000);
     setInterval(fetchHazardsSummary, 2 * 60 * 1000);
+    return;
+  }
+
+  if (page === "weather-log") {
+    fetchHeaderWeather();
+    fetchHazardsSummary();
+
+    setInterval(fetchHeaderWeather, 60 * 1000);
+    setInterval(fetchHazardsSummary, 2 * 60 * 1000);
   }
 });
