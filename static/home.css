@@ -1611,3 +1611,38 @@ header {
   #fronius-card .fronius-lcd-field-wide { grid-column: span 2; }
   #fronius-card .fronius-lcd-legend { margin-left: 0; }
 }
+
+/* String shade status pills */
+.fronius-shade-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+  margin: -0.35rem 0 0.85rem;
+  font-size: 0.74rem;
+}
+.fronius-shade-label {
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-right: 0.1rem;
+}
+.fronius-shade-row .pill {
+  font-size: 0.69rem;
+  padding: 0.13rem 0.52rem;
+  cursor: help;
+}
+.pill.shade-deep {
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.2);
+  border-color: rgba(251, 146, 60, 0.48);
+}
+.pill.muted {
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.3);
+}
+.pill.shade-est {
+  border-style: dashed;
+  opacity: 0.92;
+}

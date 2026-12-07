@@ -122,6 +122,8 @@
         <span id="fronius-status-detail">Loading HK1000 &amp; Fronius estimate...</span>
       </div>
 
+      <div class="fronius-shade-row" id="fronius-shade-pills" aria-label="String shade status" hidden></div>
+
       <div class="solar-kpis">
         <div class="solar-kpi">
           <span class="sub-label">Fronius Live (Est.)</span>
@@ -2076,6 +2078,8 @@
           if (!d || !d.available || !d.current) {
             if (pill) { pill.textContent = "Unavailable"; pill.className = "pill warn"; }
             setTxt("fronius-status-detail", d && d.error ? d.error : "Waiting for HK1000 telemetry.");
+            const shadeEl = document.getElementById("fronius-shade-pills");
+            if (shadeEl) { shadeEl.hidden = true; shadeEl.textContent = ""; }
             return;
           }
 
@@ -2163,6 +2167,31 @@
             "fronius-cal-meta",
             `Calibration: ${calSrc} · Scale ${scaleTxt}${shadeTxt} · Baseload ${baseTxt}${baseSrc}`
           );
+
+          const shadeRow = document.getElementById("fronius-shade-pills");
+          if (shadeRow) {
+            const sh = d.string_shade;
+            shadeRow.textContent = "";
+            if (sh && sh.visible && Array.isArray(sh.pills) && sh.pills.length > 0) {
+              const allowedTones = new Set(["ok", "warn", "shade-deep", "dc", "muted"]);
+              const lbl = document.createElement("span");
+              lbl.className = "fronius-shade-label";
+              lbl.textContent = "Strings:";
+              shadeRow.appendChild(lbl);
+              for (const item of sh.pills) {
+                const chip = document.createElement("span");
+                const tone = allowedTones.has(item.tone) ? ` ${item.tone}` : "";
+                const estCls = item.measured === false ? " shade-est" : "";
+                chip.className = `pill${tone}${estCls}`;
+                chip.textContent = String(item.label || "");
+                if (item.title) chip.title = String(item.title);
+                shadeRow.appendChild(chip);
+              }
+              shadeRow.hidden = false;
+            } else {
+              shadeRow.hidden = true;
+            }
+          }
 
           renderFroniusChart(d);
         } catch (err) {

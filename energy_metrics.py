@@ -190,6 +190,285 @@ def _shade_multiplier(ts: int, shade_profile: dict[Any, float] | None) -> float:
     return v0 + ((hr_f - h0) / (h1 - h0)) * (v1 - v0)
 
 
+_LUX_TO_WM2 = 126.7
+
+
+def _solar_plane_cosines(
+    ts: int,
+    tilt_deg: float,
+    azimuth_offset_deg: float = 4.0,
+) -> tuple[float, float, float, float]:
+    """Return (sin_elev, cos_east, cos_north, cos_west) for the rotated roof planes."""
+    dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
+    doy = dt.timetuple().tm_yday
+    local_hr = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
+    gamma = (2.0 * math.pi / 365.0) * (doy - 1 + (local_hr - 12.0) / 24.0)
+    eqtime = 229.18 * (
+        0.000075
+        + 0.001868 * math.cos(gamma)
+        - 0.032077 * math.sin(gamma)
+        - 0.014615 * math.cos(2.0 * gamma)
+        - 0.040849 * math.sin(2.0 * gamma)
+    )
+    decl = (
+        0.006918
+        - 0.399912 * math.cos(gamma)
+        + 0.070257 * math.sin(gamma)
+        - 0.006758 * math.cos(2.0 * gamma)
+        + 0.000907 * math.sin(2.0 * gamma)
+        - 0.002697 * math.cos(3.0 * gamma)
+        + 0.00148 * math.sin(3.0 * gamma)
+    )
+    tst = local_hr * 60.0 + (eqtime + 4.0 * SITE_LON_DEG - 60.0 * SITE_TZ_OFFSET_HR)
+    ha = math.radians((tst / 4.0) - 180.0)
+    lat = math.radians(SITE_LAT_DEG)
+
+    s_u = math.sin(lat) * math.sin(decl) + math.cos(lat) * math.cos(decl) * math.cos(ha)
+    if s_u <= 0.0:
+        return s_u, 0.0, 0.0, 0.0
+    s_e = -math.cos(decl) * math.sin(ha)
+    s_n = math.cos(lat) * math.sin(decl) - math.sin(lat) * math.cos(decl) * math.cos(ha)
+
+    tilt = math.radians(max(0.0, min(60.0, tilt_deg)))
+    rot = math.radians(max(-45.0, min(45.0, azimuth_offset_deg)))
+    sin_b, cos_b = math.sin(tilt), math.cos(tilt)
+    sin_r, cos_r = math.sin(rot), math.cos(rot)
+
+    cos_n = max(0.0, (s_e * sin_r + s_n * cos_r) * sin_b + s_u * cos_b)
+    cos_e = max(0.0, (s_e * cos_r - s_n * sin_r) * sin_b + s_u * cos_b)
+    cos_w = max(0.0, (-s_e * cos_r + s_n * sin_r) * sin_b + s_u * cos_b)
+    return s_u, cos_e, cos_n, cos_w
+
+
+def _detect_string_shade(
+    solar_latest: list[tuple[Any, ...]],
+    wx_latest: tuple[Any, ...] | None,
+    cfg: dict[str, float],
+    cal: dict[str, Any],
+    cur_shade_mult: float,
+    now_ts: int,
+) -> dict[str, Any]:
+    """Classify live GoodWe string shading (measured) and ABB West (sun-angle est.) for UI pills."""
+    if not solar_latest:
+        return {"visible": False, "reason": "no_solar_data", "pills": []}
+
+    row0 = solar_latest[0]
+    ts0 = int(row0[0])
+    age_sec = max(0, now_ts - ts0)
+    v1, i1, p1, v2, i2, p2, ac = (float(x) if x is not None else None for x in row0[1:8])
+
+    tilt_deg = cfg["fronius_roof_tilt_deg"]
+    az_deg = cfg.get("fronius_azimuth_offset_deg", 4.0)
+    su, _ce, cn, cw = _solar_plane_cosines(ts0, tilt_deg, az_deg)
+    elev_deg = math.degrees(math.asin(max(-1.0, min(1.0, su))))
+
+    if elev_deg < 10.0 or (ac or 0.0) < 80.0:
+        return {
+            "visible": False,
+            "reason": "low_sun",
+            "elev_deg": round(elev_deg, 1),
+            "pills": [],
+        }
+
+    if age_sec > 900:
+        return {
+            "visible": False,
+            "reason": "stale",
+            "age_sec": age_sec,
+            "elev_deg": round(elev_deg, 1),
+            "pills": [],
+        }
+
+    wm2: float | None = None
+    if wx_latest is not None and abs(int(wx_latest[0]) - ts0) <= 600:
+        if wx_latest[1] is not None:
+            wm2 = float(wx_latest[1])
+        elif wx_latest[2] is not None:
+            wm2 = float(wx_latest[2]) / _LUX_TO_WM2
+
+    clear_idx = (wm2 / su) if (wm2 is not None and su > 0.10) else None
+    is_bright = clear_idx is not None and clear_idx >= 580.0
+    sky = "clear" if is_bright else ("diffuse" if wm2 is not None else "unknown")
+
+    # 10% diffuse fraction avoids clear-sky grazing-angle bias on the morning West plane
+    in10 = 0.90 * cn + 0.10 * su
+    iw10 = 0.90 * cw + 0.10 * su
+    mod_gw = (iw10 / in10) if in10 > 1e-5 else None
+
+    # Previous 5-min row used to confirm moderate ratio dips / high-sun overhead dips
+    prev_rel1 = prev_rel2 = prev_v2 = None
+    if len(solar_latest) >= 2:
+        row1 = solar_latest[1]
+        ts1 = int(row1[0])
+        if 60 <= (ts0 - ts1) <= 660:
+            pv1, pi1, _pp1, pv2, pi2, _pp2, pac = (
+                float(x) if x is not None else None for x in row1[1:8]
+            )
+            prev_v2 = pv2
+            psu, _pce, pcn, pcw = _solar_plane_cosines(ts1, tilt_deg, az_deg)
+            if psu > 0.10 and (pac or 0.0) < 4850.0:
+                pin10 = 0.90 * pcn + 0.10 * psu
+                piw10 = 0.90 * pcw + 0.10 * psu
+                pmod = (piw10 / pin10) if pin10 > 1e-5 else None
+                if pmod:
+                    if pcw >= 0.20 and (pi2 or 0.0) >= 2.5 and pi1 is not None:
+                        prev_rel1 = (pi1 / pi2) / pmod
+                    if pcn >= 0.20 and (pi1 or 0.0) >= 2.5 and pi2 is not None:
+                        prev_rel2 = (pi2 / pi1) * pmod
+
+    dt0 = datetime.fromtimestamp(ts0, BRISBANE_TZ)
+    hr_f = dt0.hour + dt0.minute / 60.0
+    t_str = dt0.strftime("%H:%M")
+    sky_txt = f"{wm2:.0f} W/m² (clear idx {clear_idx:.0f})" if (wm2 is not None and clear_idx is not None) else "no solar sensor"
+    unclipped = (ac or 0.0) < 4850.0
+
+    pills: list[dict[str, Any]] = []
+
+    # 1) GoodWe West (PV1, 9 panels, hot baseline ~263V / 29.2V per panel)
+    rel1 = ((i1 or 0.0) / i2) / mod_gw if (is_bright and unclipped and mod_gw and cw >= 0.20 and (i2 or 0.0) >= 2.5) else None
+    pv1_detail = f"PV1 {v1 or 0:.0f}V / {i1 or 0:.1f}A ({p1 or 0:.0f}W) at {t_str} · sun {elev_deg:.0f}° · {sky_txt}"
+    if v1 is not None and v1 < 210.0 and (i1 or 0.0) >= 1.5 and (p1 or 0.0) >= 100.0:
+        byp = max(1, min(6, int(round((263.0 - v1) / 29.2))))
+        pills.append({
+            "key": "gw_west",
+            "state": "bypass",
+            "label": f"GW West: Shaded (~{byp}p)",
+            "tone": "warn",
+            "measured": True,
+            "title": f"Measured bypass drop below 210V (~{byp} of 9 panels bypassed). {pv1_detail}",
+        })
+    elif rel1 is not None and rel1 < 0.50:
+        pills.append({
+            "key": "gw_west",
+            "state": "deep_shade",
+            "label": "GW West: Heavy shade",
+            "tone": "shade-deep",
+            "measured": True,
+            "title": f"Measured West current at {rel1 * 100:.0f}% of clear-sky ratio vs North. {pv1_detail}",
+        })
+    elif rel1 is not None and rel1 < 0.75 and (prev_rel1 is not None and prev_rel1 < 0.78):
+        pills.append({
+            "key": "gw_west",
+            "state": "partial",
+            "label": "GW West: Partial shade",
+            "tone": "warn",
+            "measured": True,
+            "title": f"Measured West current at {rel1 * 100:.0f}% of clear-sky ratio (2-sample confirmed). {pv1_detail}",
+        })
+    elif is_bright:
+        pills.append({
+            "key": "gw_west",
+            "state": "clear",
+            "label": "GW West: Clear",
+            "tone": "ok",
+            "measured": True,
+            "title": f"Measured string voltage and current match clear sky. {pv1_detail}",
+        })
+    else:
+        pills.append({
+            "key": "gw_west",
+            "state": "diffuse",
+            "label": "GW West: Diffuse",
+            "tone": "muted",
+            "measured": True,
+            "title": f"Cloud / diffuse light — ratio shade check paused. {pv1_detail}",
+        })
+
+    # 2) GoodWe North (PV2, 7 panels, hot baseline ~210V / 29.8V per panel)
+    rel2 = ((i2 or 0.0) / i1) * mod_gw if (is_bright and unclipped and mod_gw and cn >= 0.20 and (i1 or 0.0) >= 2.5) else None
+    pv2_detail = f"PV2 {v2 or 0:.0f}V / {i2 or 0:.1f}A ({p2 or 0:.0f}W) at {t_str} · sun {elev_deg:.0f}° · {sky_txt}"
+    pv2_byp_raw = v2 is not None and v2 < 168.0 and (i2 or 0.0) >= 1.5 and (p2 or 0.0) >= 100.0
+    pv2_byp_ok = pv2_byp_raw and (elev_deg < 75.0 or (prev_v2 is not None and prev_v2 < 175.0))
+    if pv2_byp_ok:
+        byp2 = max(1, min(5, int(round((210.0 - v2) / 29.8))))
+        pills.append({
+            "key": "gw_north",
+            "state": "bypass",
+            "label": f"GW North: Shaded (~{byp2}p)",
+            "tone": "warn",
+            "measured": True,
+            "title": f"Measured bypass drop below 168V (~{byp2} of 7 panels bypassed). {pv2_detail}",
+        })
+    elif rel2 is not None and rel2 < 0.75 and (prev_rel2 is not None and prev_rel2 < 0.78):
+        pills.append({
+            "key": "gw_north",
+            "state": "partial",
+            "label": "GW North: Partial shade",
+            "tone": "warn",
+            "measured": True,
+            "title": f"Measured North current at {rel2 * 100:.0f}% of clear-sky ratio (2-sample confirmed). {pv2_detail}",
+        })
+    elif is_bright:
+        pills.append({
+            "key": "gw_north",
+            "state": "clear",
+            "label": "GW North: Clear",
+            "tone": "ok",
+            "measured": True,
+            "title": f"Measured string voltage and current match clear sky. {pv2_detail}",
+        })
+    else:
+        pills.append({
+            "key": "gw_north",
+            "state": "diffuse",
+            "label": "GW North: Diffuse",
+            "tone": "muted",
+            "measured": True,
+            "title": f"Cloud / diffuse light — ratio shade check paused. {pv2_detail}",
+        })
+
+    # 3) ABB / Fronius West (DC1, 8 panels — inferred from sun elevation; no live DC telemetry)
+    if is_bright and hr_f >= 13.5 and elev_deg <= 52.0:
+        pills.append({
+            "key": "abb_west",
+            "state": "likely_shade_est",
+            "label": "ABB West: Likely shade (est.)",
+            "tone": "warn",
+            "measured": False,
+            "title": f"Estimated from sun angle ({elev_deg:.1f}° ≤ 52° PM; clear at 13:31/64°, ~3p bypassed at 14:46/48°). No live ABB DC telemetry.",
+        })
+    elif is_bright:
+        pills.append({
+            "key": "abb_west",
+            "state": "clear_est",
+            "label": "ABB West: Clear (est.)",
+            "tone": "ok",
+            "measured": False,
+            "title": f"Estimated clear from sun angle ({elev_deg:.1f}°). No live ABB DC telemetry.",
+        })
+    else:
+        pills.append({
+            "key": "abb_west",
+            "state": "diffuse_est",
+            "label": "ABB West: Diffuse (est.)",
+            "tone": "muted",
+            "measured": False,
+            "title": f"Cloud / diffuse sky ({sky_txt}). No live ABB DC telemetry.",
+        })
+
+    # 4) Active Stage 2 estimator afternoon boost pill
+    if cur_shade_mult > 1.015:
+        pills.append({
+            "key": "shade_boost",
+            "state": "active",
+            "label": f"Stage 2 boost {cur_shade_mult:.2f}×",
+            "tone": "dc",
+            "measured": True,
+            "title": f"Auto-learned afternoon multiplier active ({cal.get('shade_source', 'auto')}).",
+        })
+
+    return {
+        "visible": True,
+        "updated_at": t_str,
+        "age_sec": age_sec,
+        "elev_deg": round(elev_deg, 1),
+        "sky": sky,
+        "wm2": int(round(wm2)) if wm2 is not None else None,
+        "clear_idx": int(round(clear_idx)) if clear_idx is not None else None,
+        "pills": pills,
+    }
+
+
 def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[str, Any]:
     """Auto-calibrate overnight baseload, unshaded morning scale factor, and 30-min afternoon shade profile."""
     tilt_deg = cfg["fronius_roof_tilt_deg"]
@@ -653,6 +932,8 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
         series_since_ts = int(today_start_dt.timestamp())
         bucket_sec = 60
 
+    solar_latest: list[tuple[Any, ...]] = []
+    wx_latest: tuple[Any, ...] | None = None
     conn = connect_db()
     try:
         cur = conn.cursor()
@@ -668,6 +949,35 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
             (ledger_since_ts,),
         )
         all_rows = cur.fetchall()
+        try:
+            cur.execute(
+                """
+                SELECT dateTime, vpv1_v, ipv1_a, ppv1_w, vpv2_v, ipv2_a, ppv2_w, ac_w
+                FROM solar_archive
+                ORDER BY dateTime DESC
+                LIMIT 2
+                """
+            )
+            solar_latest = list(cur.fetchall() or [])
+        except Exception:
+            solar_latest = []
+        if solar_latest:
+            try:
+                t_ref = int(solar_latest[0][0])
+                cur.execute(
+                    """
+                    SELECT dateTime, radiation, luminosity
+                    FROM archive
+                    WHERE dateTime BETWEEN %s AND %s
+                      AND (radiation IS NOT NULL OR luminosity IS NOT NULL)
+                    ORDER BY ABS(dateTime - %s) ASC
+                    LIMIT 1
+                    """,
+                    (t_ref - 600, t_ref + 600, t_ref),
+                )
+                wx_latest = cur.fetchone()
+            except Exception:
+                wx_latest = None
         cur.close()
     finally:
         conn.close()
@@ -1019,6 +1329,14 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
             "total_solar_est_kw": total_solar_est_kw,
             "house_load_est_kw": house_load_est_kw,
         },
+        "string_shade": _detect_string_shade(
+            solar_latest,
+            wx_latest,
+            cfg,
+            cal,
+            float(cur_est.get("shade_mult", 1.0)),
+            now_ts,
+        ),
         "note": (
             "Export earnings, import cost, and A/C deficit alerts are exact from HK1000 switchboard counters. "
             "Fronius (~5 kW East & West) and House Load figures are solar-geometry estimates calibrated from quiet morning exports "
