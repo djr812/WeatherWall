@@ -7745,7 +7745,7 @@ def _build_fronius_readings_payload(can_edit: bool, limit: int = 50) -> dict:
             dt_s = (ts_i - prev_ts) if (prev_ts is not None and 0 < (ts_i - prev_ts) <= 600) else 60
             prev_ts = ts_i
 
-            model_w = gw_i * pt["geo_ratio"] * cal["scale_factor"]
+            model_w = gw_i * pt["geo_ratio"] * cal["scale_factor"] * pt.get("shade_mult", 1.0)
             base_floor_w = max(0, exp_i - gw_i + cal["baseload_w"]) if exp_i > 0 else 0
             floor_w = max(pt["fronius_min_w"], base_floor_w)
             is_clamped = (gw_i >= 25 or pt["fronius_min_w"] > 0) and (floor_w > model_w + 1.0)
