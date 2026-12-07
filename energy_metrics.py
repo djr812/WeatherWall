@@ -1371,7 +1371,7 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
         ),
         "note": (
             "Export earnings, import cost, and A/C deficit alerts are exact from HK1000 switchboard counters. "
-            "Fronius (~5 kW East & West) and House Load figures are solar-geometry estimates calibrated from quiet morning exports "
+            "ABB (~5 kW East & West) and House Load figures are solar-geometry estimates calibrated from quiet morning exports "
             "with an auto-learned afternoon shade profile (House Load is exact after sunset)."
         ),
     }

@@ -105,7 +105,7 @@
     <section class="card" id="fronius-card">
       <div class="card-header">
         <div class="fronius-title-wrap">
-          <span class="card-title">Fronius 5 kW &amp; Combined Array</span>
+          <span class="card-title">ABB 5 kW &amp; Combined Array</span>
           <span class="fronius-est-badge" id="fronius-est-badge" title="Unmetered inverter estimated from HK1000 switchboard export and solar geometry">Estimated</span>
         </div>
         <div class="solar-controls">
@@ -119,24 +119,24 @@
 
       <div class="solar-status-line">
         <span class="pill" id="fronius-status-pill">--</span>
-        <span id="fronius-status-detail">Loading HK1000 &amp; Fronius estimate...</span>
+        <span id="fronius-status-detail">Loading HK1000 &amp; ABB estimate...</span>
       </div>
 
       <div class="fronius-shade-row" id="fronius-shade-pills" aria-label="String shade status" hidden></div>
 
       <div class="solar-kpis">
         <div class="solar-kpi">
-          <span class="sub-label">Fronius Live (Est.)</span>
+          <span class="sub-label">ABB Live (Est.)</span>
           <span class="solar-kpi-val fronius" id="fronius-ac-now">--</span>
           <span class="solar-kpi-sub" id="fronius-floor-now">Exact floor: --</span>
         </div>
         <div class="solar-kpi">
-          <span class="sub-label">Fronius Today (Est.)</span>
+          <span class="sub-label">ABB Today (Est.)</span>
           <span class="solar-kpi-val fronius" id="fronius-eday">--</span>
           <span class="solar-kpi-sub" id="fronius-peak">Peak: --</span>
         </div>
         <div class="solar-kpi">
-          <span class="sub-label">Fronius MTD (Est.)</span>
+          <span class="sub-label">ABB MTD (Est.)</span>
           <span class="solar-kpi-val" id="fronius-mtd">--</span>
           <span class="solar-kpi-sub" id="fronius-mtd-sub">--</span>
         </div>
@@ -292,7 +292,7 @@
       <div class="card-header">
         <div class="sforecast-title-wrap">
           <span class="card-title">Solar Yield Forecast &amp; Appliance Advisor</span>
-          <span class="fronius-est-badge" id="sforecast-est-badge" title="Combines calibrated GoodWe 5 kW forecast with estimated Fronius 5 kW array scaled from HK1000 exports">10 kW Est.</span>
+          <span class="fronius-est-badge" id="sforecast-est-badge" title="Combines calibrated GoodWe 5 kW forecast with estimated ABB 5 kW array scaled from HK1000 exports">10 kW Est.</span>
         </div>
         <div class="solar-controls">
           <div class="chart-controls">
@@ -349,7 +349,7 @@
       <div class="card-header">
         <div class="ledger-title-wrap">
           <span class="card-title">Daily &amp; Monthly Generation Ledger</span>
-          <span class="fronius-est-badge" id="ledger-est-badge" hidden title="Combines exact GoodWe yield with HK1000-calibrated Fronius estimates on days with meter_archive coverage only">HK1000 Est.</span>
+          <span class="fronius-est-badge" id="ledger-est-badge" hidden title="Combines exact GoodWe yield with HK1000-calibrated ABB estimates on days with meter_archive coverage only">HK1000 Est.</span>
         </div>
         <div class="solar-controls">
           <div class="chart-controls">
@@ -942,7 +942,7 @@
           },
           {
             type: "bar",
-            label: "Est. Fronius Forecast (kW)",
+            label: "Est. ABB Forecast (kW)",
             data: frPredKw,
             yAxisID: "y",
             stack: "solar-forecast",
@@ -1406,7 +1406,7 @@
               maxBarThickness: isDaily ? 40 : 52,
             },
             {
-              label: "Est. Fronius (HK1000)",
+              label: "Est. ABB (HK1000)",
               data: frValues,
               stack: "ledger-combined",
               backgroundColor: "rgba(34, 211, 238, 0.42)",
@@ -1452,7 +1452,7 @@
                     const tag = !isDaily && r.has_hk1000 ? ` (${r.hk1000_days}d)` : "";
                     return `GoodWe (Exact)${tag}: ${Number(v).toFixed(1)} kWh`;
                   }
-                  return `Est. Fronius: ~${Number(v).toFixed(1)} kWh`;
+                  return `Est. ABB: ~${Number(v).toFixed(1)} kWh`;
                 },
                 afterBody: (items) => {
                   const idx = items[0]?.dataIndex;
@@ -1462,7 +1462,7 @@
                   if (isDaily) {
                     if (r.has_hk1000) {
                       lines.push(`Combined (Est.): ~${Number(r.combined_est_kwh).toFixed(1)} kWh`);
-                      lines.push(`Fronius Floor (Exact): ≥${Number(r.fronius_min_kwh).toFixed(1)} kWh`);
+                      lines.push(`ABB Floor (Exact): ≥${Number(r.fronius_min_kwh).toFixed(1)} kWh`);
                       if (r.peak_combined_kw !== null && r.peak_combined_kw !== undefined) {
                         lines.push(`Peak Combined (Est.): ~${Number(r.peak_combined_kw).toFixed(2)} kW`);
                       }
@@ -1470,7 +1470,7 @@
                         lines.push(`Partial HK1000 log (${r.meter_samples} min)`);
                       }
                     } else {
-                      lines.push("Pre-HK1000 (GoodWe only — no Fronius estimate)");
+                      lines.push("Pre-HK1000 (GoodWe only — no ABB estimate)");
                     }
                     if (r.peak_rad_wm2 !== null && r.peak_rad_wm2 !== undefined) {
                       lines.push(`Peak Sun: ${r.peak_rad_wm2} W/m²`);
@@ -1478,7 +1478,7 @@
                   } else if (r.has_hk1000) {
                     const cov = `${r.hk1000_days}/${r.days_recorded} logged days`;
                     lines.push(`Combined (Est.): ~${Number(r.combined_est_kwh).toFixed(1)} kWh (${cov})`);
-                    lines.push(`Fronius Floor (Exact): ≥${Number(r.fronius_min_kwh).toFixed(1)} kWh`);
+                    lines.push(`ABB Floor (Exact): ≥${Number(r.fronius_min_kwh).toFixed(1)} kWh`);
                     if (r.hk1000_partial) {
                       lines.push(`All-days GoodWe (Exact): ${Number(r.total_kwh).toFixed(1)} kWh (${r.days_recorded}d)`);
                     }
@@ -1806,7 +1806,7 @@
           document.getElementById("ledger-best-sub").textContent = "--";
         }
 
-        document.getElementById("ledger-lifetime-label").textContent = "Fronius Logged (Est.)";
+        document.getElementById("ledger-lifetime-label").textContent = "ABB Logged (Est.)";
         elLife.className = "solar-kpi-val fronius";
         elLife.textContent = c.all_fronius_est_kwh !== null ? `~${Number(c.all_fronius_est_kwh).toFixed(1)} kWh` : "--";
         document.getElementById("ledger-ytd-sub").textContent =
@@ -1992,7 +1992,7 @@
                 fill: false,
               },
               {
-                label: "Est. Fronius (kW)",
+                label: "Est. ABB (kW)",
                 data: fr,
                 borderColor: "#22d3ee",
                 backgroundColor: "rgba(34, 211, 238, 0.14)",
