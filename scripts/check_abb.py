@@ -183,6 +183,74 @@ def nearest_wx(wx_rows: list[tuple[int, float | None]], t: int, max_gap: int = 3
     return best[1] if best else None
 
 
+def shade_bin_stats(
+    cal_rows: list[tuple[Any, ...]],
+    base_w: int,
+    cfg: dict[str, float],
+) -> dict[str, Any]:
+    """Recompute per-bin surviving shade_profile sample counts and contributing AEST dates."""
+    b_start = int(getattr(em, "SHADE_BIN_START", 25))
+    b_end = int(getattr(em, "SHADE_BIN_END", 33))
+    soft_min = int(getattr(em, "SHADE_SOFT_MIN_SAMPLES", 5))
+    full_min = int(getattr(em, "SHADE_FULL_MIN_SAMPLES", 10))
+    tilt_deg = cfg["fronius_roof_tilt_deg"]
+    az_offset_deg = cfg.get("fronius_azimuth_offset_deg", 4.0)
+    geo_cap = cfg.get("fronius_geo_ratio_cap", 2.00)
+    e_share = cfg["fronius_east_share"]
+    w_share = cfg["fronius_west_share"]
+    n_share = cfg["fronius_north_share"]
+    gw_w_share = cfg.get("goodwe_west_share", 9.0 / 16.0)
+    gw_n_share = cfg.get("goodwe_north_share", 7.0 / 16.0)
+
+    counts: dict[int, int] = {b: 0 for b in range(b_start, b_end + 1)}
+    days_by_bin: dict[int, set[str]] = {b: set() for b in range(b_start, b_end + 1)}
+
+    for ts, gen_w, grid_w, *_rest in cal_rows:
+        g = float(gen_w or 0)
+        gr = float(grid_w or 0)
+        if 500.0 <= g <= 4700.0 and gr > 0.0:
+            ts_i = int(ts)
+            dt = datetime.fromtimestamp(ts_i, TZ)
+            b_idx = dt.hour * 2 + (1 if dt.minute >= 30 else 0)
+            if not (b_start <= b_idx <= b_end):
+                continue
+            implied = (gr + float(base_w)) - g
+            if implied <= 0.0:
+                continue
+            geo_r = em._fronius_geo_ratio(
+                ts_i,
+                tilt_deg,
+                e_share,
+                w_share,
+                n_share,
+                az_offset_deg,
+                gw_w_share,
+                gw_n_share,
+                geo_cap,
+            )
+            if geo_r <= 0.0:
+                continue
+            sample_scale = implied / (g * geo_r)
+            if 0.35 <= sample_scale <= 2.20:
+                counts[b_idx] += 1
+                days_by_bin[b_idx].add(dt.date().isoformat())
+
+    pool_days = sorted({
+        d for b in range(b_start, b_end + 1)
+        if counts[b] >= soft_min
+        for d in days_by_bin[b]
+    })
+    return {
+        "b_start": b_start,
+        "b_end": b_end,
+        "soft_min": soft_min,
+        "full_min": full_min,
+        "counts": counts,
+        "days_by_bin": days_by_bin,
+        "pool_days": pool_days,
+    }
+
+
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="Verify saved ABB/Fronius LCD readings against the live Stage 2 estimator."
@@ -200,6 +268,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=35,
         help="Rolling calibration window in days (default: 35, matching production).",
+    )
+    ap.add_argument(
+        "--since",
+        type=str,
+        default=None,
+        help="Filter Section 4 checkpoint history and accuracy summary to YYYY-MM-DD and later (AEST).",
     )
     ap.add_argument(
         "--limit",
@@ -229,6 +303,14 @@ def main() -> int:
             datetime.strptime(args.date.strip(), "%Y-%m-%d")
         except ValueError:
             print("Error: --date must be in YYYY-MM-DD format.", file=sys.stderr)
+            return 2
+
+    since_iso: str | None = None
+    if args.since:
+        try:
+            since_iso = datetime.strptime(args.since.strip(), "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            print("Error: --since must be in YYYY-MM-DD format.", file=sys.stderr)
             return 2
 
     conn = connect_db()
@@ -355,13 +437,66 @@ def main() -> int:
         f"Scale: {cal['scale_factor']:.3f} ({cal['calibration_source']})"
     )
     s_prof = cal.get("shade_profile") or {}
-    knots_s = ", ".join(
-        f"{(int(b) * 30) // 60:02d}:{(int(b) * 30) % 60:02d}={float(v):.2f}x"
-        for b, v in sorted(s_prof.items(), key=lambda kv: int(kv[0]))
-    )
-    print(f"  Shade        : {cal.get('shade_source', 'none')}")
+    int_prof = {int(b): float(v) for b, v in s_prof.items()}
+    sb = shade_bin_stats(cal_rows, base_w, cfg)
+    b_start, b_end = sb["b_start"], sb["b_end"]
+    soft_min, full_min = sb["soft_min"], sb["full_min"]
+    sb_counts, sb_days, pool_days = sb["counts"], sb["days_by_bin"], sb["pool_days"]
+    cal_days_eff = max(1, args.cal_days)
+
+    def _bhm(bi: int) -> str:
+        return f"{(bi * 30) // 60:02d}:{(bi * 30) % 60:02d}"
+
+    def _exp(d_iso: str) -> str:
+        return (datetime.strptime(d_iso, "%Y-%m-%d") + timedelta(days=cal_days_eff)).strftime("%Y-%m-%d")
+
+    span_note = ""
+    if len(pool_days) == 1:
+        span_note = f"  [1d: {pool_days[0]}]"
+    elif len(pool_days) > 1:
+        end_s = pool_days[-1][5:] if pool_days[0][:4] == pool_days[-1][:4] else pool_days[-1]
+        span_note = f"  [{len(pool_days)}d: {pool_days[0]}..{end_s}]"
+
+    knots_parts: list[str] = []
+    for bi in sorted(int_prof):
+        bn = sb_counts.get(bi, 0)
+        bd = len(sb_days.get(bi, ()))
+        star = "*" if bn < full_min else ""
+        day_tag = "/1d" if bd == 1 else ""
+        knots_parts.append(f"{_bhm(bi)}={int_prof[bi]:.2f}x({bn}{star}{day_tag})")
+    knots_s = ", ".join(knots_parts)
+
+    print(f"  Shade        : {cal.get('shade_source', 'none')}{span_note}")
     if knots_s:
         print(f"  Shade knots  : {knots_s}")
+
+    if int_prof or any(sb_counts.values()):
+        warn_bits: list[str] = []
+        missing = [b for b in range(b_start, b_end + 1) if b not in int_prof]
+        if missing:
+            warn_bits.append(
+                f"missing(<{soft_min}): " + ", ".join(f"{_bhm(b)}(n={sb_counts[b]})" for b in missing)
+            )
+        sparse = [b for b in range(b_start, b_end + 1) if soft_min <= sb_counts[b] < full_min]
+        if sparse:
+            warn_bits.append(
+                f"sparse(<{full_min}): "
+                + ", ".join(f"{_bhm(b)}(n={sb_counts[b]}, wt={sb_counts[b] / full_min:.1f})" for b in sparse)
+            )
+        sole_by_day: dict[str, list[int]] = defaultdict(list)
+        for b in range(b_start, b_end + 1):
+            if b in int_prof and len(sb_days[b]) == 1:
+                sole_by_day[next(iter(sb_days[b]))].append(b)
+        if sole_by_day:
+            s_parts = [
+                f"{','.join(_bhm(b) for b in bs)} ({d}, expires {_exp(d)})"
+                for d, bs in sorted(sole_by_day.items())
+            ]
+            warn_bits.append("sole-day: " + "; ".join(s_parts))
+        if warn_bits and pool_days:
+            warn_bits.append(f"pool expires: {_exp(pool_days[-1])}")
+        if warn_bits:
+            print(f"  Shade warn   : {' | '.join(warn_bits)}")
 
     wanted_dates = {
         datetime.fromtimestamp(int(r["reading_ts"]), TZ).date().isoformat()
@@ -399,7 +534,7 @@ def main() -> int:
             print(f"  ABB Est (S2) : {inf['est_kwh']:.2f} kWh  (peak {inf['pk_est_w']} W, HardFloor {inf['hflr_kwh']:.2f} kWh)")
             print(f"  Total Solar  : {inf['gw_kwh'] + inf['est_kwh']:.2f} kWh")
             if oos_info and cal_oos:
-                print(f"  ABB Est OOS  : {oos_info['est_kwh']:.2f} kWh  (excl. {d_target}, scale={cal_oos['scale_factor']:.3f})")
+                print(f"  ABB Est OOS  : {oos_info['est_kwh']:.2f} kWh  (excl. {d_target}, base={int(cal_oos['baseload_w'])}W, scale={cal_oos['scale_factor']:.3f}, bins={cal_oos.get('shade_bins_populated', len(cal_oos.get('shade_profile') or {}))}/9)")
     else:
         t_tgt = int(target["reading_ts"])
         dt_tgt = datetime.fromtimestamp(t_tgt, TZ)
@@ -519,7 +654,7 @@ def main() -> int:
                         o_pct = f"{(no[5] - pac) / pac * 100:+.1f}%" if pac > 0 else "-"
                         print(
                             f"  Live P_AC OOS: Est={no[5]}W  delta={no[5] - pac:+.0f}W ({o_pct})  "
-                            f"[excl. {d_target}: scale={cal_oos['scale_factor']:.3f}, shade={no[4]:.3f}x]"
+                            f"[excl. {d_target}: base={int(cal_oos['baseload_w'])}W, scale={cal_oos['scale_factor']:.3f}, shade={no[4]:.3f}x, bins={cal_oos.get('shade_bins_populated', len(cal_oos.get('shade_profile') or {}))}/9]"
                         )
                 else:
                     print(
@@ -555,7 +690,7 @@ def main() -> int:
                     opct = f"{(est_e_oos - ed) / ed * 100:+.1f}%" if ed > 0 else "-"
                     print(
                         f"  E-Day OOS    : Est={est_e_oos:.2f} kWh  delta={est_e_oos - ed:+.2f} kWh ({opct})  "
-                        f"[excl. {d_target}, scale={cal_oos['scale_factor']:.3f}]"
+                        f"[excl. {d_target}, base={int(cal_oos['baseload_w'])}W, scale={cal_oos['scale_factor']:.3f}, bins={cal_oos.get('shade_bins_populated', len(cal_oos.get('shade_profile') or {}))}/9]"
                     )
 
             if is_eod:
@@ -639,6 +774,8 @@ def main() -> int:
             rts = int(r["reading_ts"])
             dr = datetime.fromtimestamp(rts, TZ)
             d_r = dr.date().isoformat()
+            if since_iso and d_r < since_iso:
+                continue
             r_eod = str(r.get("reading_kind") or "").lower() == "eod"
             lw = fval(r.get("p_ac_w"))
             le = fval(r.get("e_day_kwh"))
@@ -670,12 +807,16 @@ def main() -> int:
                 f"{fmt(le, '.1f'):>5} {fmt(ee, '.2f'):>5} {de_s}{mark}"
             )
 
+        since_hdr = f", since {since_iso}" if since_iso else ""
         show_rows = rendered[-args.limit:] if (args.limit > 0 and len(rendered) > args.limit) else rendered
         trim_note = f" (showing last {len(show_rows)} of {len(rendered)})" if len(show_rows) < len(rendered) else ""
-        print(f"\n=== 4. CHECKPOINT HISTORY (Est - LCD){trim_note} ===")
-        print(f"  {'ID':>2} {'Date/Time':<16} {'Kind':<4} | {'LCD_W':>5} {'Est_W':>5} {'dW':>5} {'Shd':>5} | {'LCD_E':>5} {'Est_E':>5} {'dE':>6}")
-        for line in show_rows:
-            print(line)
+        print(f"\n=== 4. CHECKPOINT HISTORY (Est - LCD{since_hdr}){trim_note} ===")
+        if not show_rows:
+            print(f"  No checkpoints on or after {since_iso} ({len(ck_rows)} total in DB).")
+        else:
+            print(f"  {'ID':>2} {'Date/Time':<16} {'Kind':<4} | {'LCD_W':>5} {'Est_W':>5} {'dW':>5} {'Shd':>5} | {'LCD_E':>5} {'Est_E':>5} {'dE':>6}")
+            for line in show_rows:
+                print(line)
 
         bits = []
         if pac_pairs:
@@ -694,7 +835,9 @@ def main() -> int:
             ex = max(abs(e - l) for l, e in eod_pairs)
             epct = f" ({eb / esum * 100:+.1f}%)" if esum > 0 else ""
             bits.append(f"EOD(n={len(eod_pairs)}): Tot={eb:+.2f}{epct} MAE={em_:.2f} Max={ex:.2f} kWh")
-        print("\n  Summary (all checkpoints): " + " | ".join(bits))
+        if bits:
+            sum_lbl = f"since {since_iso}" if since_iso else "all checkpoints"
+            print(f"\n  Summary ({sum_lbl}): " + " | ".join(bits))
 
     # Quick live footer for today if target was an older snapshot/date
     t_inf = day_info.get(today_iso)
