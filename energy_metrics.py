@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,14 @@ SITE_LON_DEG = 152.94
 SITE_TZ_OFFSET_HR = 10.0
 SAVINGS_PRIOR_CACHE_FILE = Path("/tmp/weatherwall_energy_prior_savings_cache.json")
 
+# Stage 2 auto-learned afternoon shade profile (30-min bins 25..33 = 12:30..17:00 AEST)
+SHADE_BIN_START = 25
+SHADE_BIN_END = 33
+SHADE_ANCHOR_START_HR = 12.25
+SHADE_ANCHOR_END_HR = 17.25
+SHADE_SOFT_MIN_SAMPLES = 5
+SHADE_FULL_MIN_SAMPLES = 10
+
 
 def _agl_config() -> dict[str, float]:
     load_dotenv(BASE_DIR / ".env", override=False)
@@ -36,10 +45,16 @@ def _agl_config() -> dict[str, float]:
         "deficit_alert_w": float(os.getenv("AGL_DEFICIT_ALERT_W", "300")),
         "stale_alert_sec": float(os.getenv("HK1000_STALE_ALERT_SEC", "300")),
         "fronius_max_ac_w": float(os.getenv("FRONIUS_MAX_AC_W", "5000")),
-        "fronius_roof_tilt_deg": float(os.getenv("FRONIUS_ROOF_TILT_DEG", "20")),
+        "fronius_roof_tilt_deg": float(os.getenv("FRONIUS_ROOF_TILT_DEG", "22.5")),
+        "fronius_azimuth_offset_deg": float(os.getenv("FRONIUS_AZIMUTH_OFFSET_DEG", "4.0")),
+        "fronius_geo_ratio_cap": float(os.getenv("FRONIUS_GEO_RATIO_CAP", "2.00")),
         "fronius_east_share": float(os.getenv("FRONIUS_EAST_SHARE", "0.5")),
         "fronius_west_share": float(os.getenv("FRONIUS_WEST_SHARE", "0.5")),
         "fronius_north_share": float(os.getenv("FRONIUS_NORTH_SHARE", "0.0")),
+        "goodwe_west_share": float(os.getenv("GOODWE_WEST_SHARE", "0.5625")),
+        "goodwe_north_share": float(os.getenv("GOODWE_NORTH_SHARE", "0.4375")),
+        "fronius_shade_max_mult": float(os.getenv("FRONIUS_SHADE_MAX_MULT", "1.60")),
+        "fronius_shade_percentile": float(os.getenv("FRONIUS_SHADE_PERCENTILE", "85.0")),
         "fronius_scale_factor": float(os.getenv("FRONIUS_SCALE_FACTOR", "1.0")),
         "house_baseload_w": float(os.getenv("HOUSE_BASELOAD_W", "450")),
     }
@@ -64,8 +79,12 @@ def _fronius_geo_ratio(
     east_share: float = 0.5,
     west_share: float = 0.5,
     north_share: float = 0.0,
+    azimuth_offset_deg: float = 4.0,
+    goodwe_west_share: float = 9.0 / 16.0,
+    goodwe_north_share: float = 7.0 / 16.0,
+    max_ratio: float = 2.00,
 ) -> float:
-    """Relative POA irradiance ratio: Fronius (East/West/North split) vs 50% North + 50% West (GoodWe)."""
+    """Relative POA irradiance ratio: ABB/Fronius vs GoodWe (default 9W/7N, +4 deg CW from True North)."""
     dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
     doy = dt.timetuple().tm_yday
     local_hr = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
@@ -101,12 +120,14 @@ def _fronius_geo_ratio(
     s_n = math.cos(lat) * math.sin(decl) - math.sin(lat) * math.cos(decl) * math.cos(ha)
 
     tilt = math.radians(max(0.0, min(60.0, tilt_deg)))
-    sin_b = math.sin(tilt)
-    cos_b = math.cos(tilt)
+    rot = math.radians(max(-45.0, min(45.0, azimuth_offset_deg)))
+    sin_b, cos_b = math.sin(tilt), math.cos(tilt)
+    sin_r, cos_r = math.sin(rot), math.cos(rot)
 
-    cos_east = max(0.0, s_e * sin_b + s_u * cos_b)
-    cos_north = max(0.0, s_n * sin_b + s_u * cos_b)
-    cos_west = max(0.0, -s_e * sin_b + s_u * cos_b)
+    # Rotate roof plane normals clockwise by azimuth_offset_deg from True North
+    cos_north = max(0.0, (s_e * sin_r + s_n * cos_r) * sin_b + s_u * cos_b)
+    cos_east = max(0.0, (s_e * cos_r - s_n * sin_r) * sin_b + s_u * cos_b)
+    cos_west = max(0.0, (-s_e * cos_r + s_n * sin_r) * sin_b + s_u * cos_b)
 
     # 82% direct beam + 18% sky diffuse keeps dawn/dusk and cloudy ratios stable
     diffuse = 0.18 * s_u
@@ -122,20 +143,65 @@ def _fronius_geo_ratio(
         w_s = west_share / total_share
         n_s = north_share / total_share
 
+    gw_total = goodwe_west_share + goodwe_north_share
+    if gw_total <= 0:
+        gw_w, gw_n = 9.0 / 16.0, 7.0 / 16.0
+    else:
+        gw_w = goodwe_west_share / gw_total
+        gw_n = goodwe_north_share / gw_total
+
     irrad_fronius = e_s * irrad_east + w_s * irrad_west + n_s * irrad_north
-    irrad_goodwe = 0.5 * irrad_north + 0.5 * irrad_west
+    irrad_goodwe = gw_n * irrad_north + gw_w * irrad_west
     if irrad_goodwe <= 1e-6:
         return 1.0
 
-    return max(0.45, min(2.40, irrad_fronius / irrad_goodwe))
+    cap = max(1.0, float(max_ratio))
+    return max(0.45, min(cap, irrad_fronius / irrad_goodwe))
+
+
+def _shade_multiplier(ts: int, shade_profile: dict[Any, float] | None) -> float:
+    """Linearly interpolate populated 30-min afternoon shade knots anchored at 12:15 and 17:15."""
+    if not shade_profile:
+        return 1.0
+    dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
+    hr_f = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
+    if hr_f <= SHADE_ANCHOR_START_HR or hr_f >= SHADE_ANCHOR_END_HR:
+        return 1.0
+
+    knots: list[tuple[float, float]] = [(SHADE_ANCHOR_START_HR, 1.0)]
+    for b_idx in range(SHADE_BIN_START, SHADE_BIN_END + 1):
+        mv = shade_profile.get(b_idx)
+        if mv is None:
+            mv = shade_profile.get(str(b_idx))
+        if mv is not None:
+            knots.append(((b_idx + 0.5) * 0.5, float(mv)))
+    if len(knots) == 1:
+        return 1.0
+    knots.append((SHADE_ANCHOR_END_HR, 1.0))
+
+    hrs = [k[0] for k in knots]
+    idx = bisect_left(hrs, hr_f)
+    if idx <= 0:
+        return knots[0][1]
+    if idx >= len(knots):
+        return knots[-1][1]
+    h0, v0 = knots[idx - 1]
+    h1, v1 = knots[idx]
+    return v0 + ((hr_f - h0) / (h1 - h0)) * (v1 - v0)
 
 
 def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[str, Any]:
-    """Auto-calibrate overnight baseload and Fronius DC scale factor from unshaded midday exports."""
+    """Auto-calibrate overnight baseload, unshaded morning scale factor, and 30-min afternoon shade profile."""
     tilt_deg = cfg["fronius_roof_tilt_deg"]
+    az_offset_deg = cfg.get("fronius_azimuth_offset_deg", 4.0)
+    geo_cap = cfg.get("fronius_geo_ratio_cap", 2.00)
     e_share = cfg["fronius_east_share"]
     w_share = cfg["fronius_west_share"]
     n_share = cfg["fronius_north_share"]
+    gw_w_share = cfg.get("goodwe_west_share", 9.0 / 16.0)
+    gw_n_share = cfg.get("goodwe_north_share", 7.0 / 16.0)
+    shade_max_mult = cfg.get("fronius_shade_max_mult", 1.60)
+    shade_pct = cfg.get("fronius_shade_percentile", 85.0)
     night_loads: list[float] = []
 
     for ts, gen_w, grid_w, *_rest in all_rows:
@@ -153,27 +219,43 @@ def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[s
         baseload_w = int(round(cfg["house_baseload_w"]))
         baseload_src = "default (.env)"
 
-    # Prefer unshaded late-morning/noon samples (09:00-12:45, GoodWe 1.5-4.95 kW) to avoid morning/afternoon string shade
-    midday_samples: list[float] = []
+    # Stage 2: unshaded morning calibration (08:00-12:15 AEST, GoodWe 1.5-4.7 kW) + afternoon shade bins (12:30-17:00)
+    morning_samples: list[float] = []
     broad_samples: list[float] = []
+    shade_buckets: dict[int, list[float]] = defaultdict(list)
+
     for ts, gen_w, grid_w, *_rest in all_rows:
         g = gen_w or 0
         gr = grid_w or 0
-        if 600 <= g <= 4950 and gr > 0:
-            dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
-            geo_r = _fronius_geo_ratio(ts, tilt_deg, e_share, w_share, n_share)
+        if 500 <= g <= 4700 and gr > 0:
             implied_fronius = (gr + baseload_w) - g
-            if implied_fronius > 0:
-                sample_scale = implied_fronius / (g * geo_r)
-                if 0.35 <= sample_scale <= 1.45:
-                    broad_samples.append(sample_scale)
-                    hr_f = dt.hour + dt.minute / 60.0
-                    if 9.0 <= hr_f <= 12.75 and g >= 1500:
-                        midday_samples.append(sample_scale)
+            if implied_fronius <= 0:
+                continue
+            dt = datetime.fromtimestamp(ts, BRISBANE_TZ)
+            geo_r = _fronius_geo_ratio(
+                ts,
+                tilt_deg,
+                e_share,
+                w_share,
+                n_share,
+                az_offset_deg,
+                gw_w_share,
+                gw_n_share,
+                geo_cap,
+            )
+            sample_scale = implied_fronius / (g * geo_r)
+            hr_f = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
+            if g >= 600 and 0.35 <= sample_scale <= 1.45:
+                broad_samples.append(sample_scale)
+                if 8.0 <= hr_f <= 12.25 and g >= 1500:
+                    morning_samples.append(sample_scale)
+            b_idx = dt.hour * 2 + (1 if dt.minute >= 30 else 0)
+            if SHADE_BIN_START <= b_idx <= SHADE_BIN_END and 0.35 <= sample_scale <= 2.20:
+                shade_buckets[b_idx].append(sample_scale)
 
-    if len(midday_samples) >= 15:
-        scale_factor = round(max(0.65, min(1.25, _percentile(midday_samples, 85.0))), 3)
-        cal_src = f"auto ({len(midday_samples)} midday samples)"
+    if len(morning_samples) >= 15:
+        scale_factor = round(max(0.65, min(1.25, _percentile(morning_samples, 85.0))), 3)
+        cal_src = f"auto ({len(morning_samples)} morning samples)"
     elif len(broad_samples) >= 15:
         scale_factor = round(max(0.65, min(1.25, _percentile(broad_samples, 85.0))), 3)
         cal_src = f"auto ({len(broad_samples)} quiet samples)"
@@ -181,14 +263,41 @@ def _calibrate_estimator(all_rows: list[tuple], cfg: dict[str, float]) -> dict[s
         scale_factor = round(cfg["fronius_scale_factor"], 3)
         cal_src = "default (.env)"
 
+    shade_profile: dict[int, float] = {}
+    shade_sample_total = 0
+    for b_idx in range(SHADE_BIN_START, SHADE_BIN_END + 1):
+        vals = shade_buckets.get(b_idx)
+        n = len(vals) if vals else 0
+        if n >= SHADE_SOFT_MIN_SAMPLES and scale_factor > 0:
+            pv = _percentile(vals, shade_pct)
+            raw_m = pv / scale_factor
+            clamped = max(1.0, min(shade_max_mult, raw_m))
+            weight = 1.0 if n >= SHADE_FULL_MIN_SAMPLES else (n / float(SHADE_FULL_MIN_SAMPLES))
+            shade_profile[b_idx] = round(1.0 + weight * (clamped - 1.0), 4)
+            shade_sample_total += n
+
+    gw_tot = gw_w_share + gw_n_share
+    gw_w_pct = int(round((gw_w_share / gw_tot) * 100)) if gw_tot > 0 else 56
+    gw_n_pct = 100 - gw_w_pct
+
     return {
         "fronius_max_ac_w": int(round(cfg["fronius_max_ac_w"])),
         "roof_tilt_deg": round(tilt_deg, 1),
+        "azimuth_offset_deg": round(az_offset_deg, 1),
+        "geo_ratio_cap": round(geo_cap, 2),
         "fronius_orientation": f"E {int(round(e_share * 100))}% / W {int(round(w_share * 100))}% / N {int(round(n_share * 100))}%",
+        "goodwe_orientation": f"W {gw_w_pct}% / N {gw_n_pct}%",
         "baseload_w": baseload_w,
         "baseload_source": baseload_src,
         "scale_factor": scale_factor,
         "calibration_source": cal_src,
+        "shade_profile": shade_profile,
+        "shade_bins_populated": len(shade_profile),
+        "shade_source": (
+            f"auto p{int(round(shade_pct))} ({len(shade_profile)}/9 bins, {shade_sample_total} samples)"
+            if shade_profile
+            else "none (insufficient afternoon exports)"
+        ),
     }
 
 
@@ -206,16 +315,22 @@ def _estimate_point(
         cfg["fronius_east_share"],
         cfg["fronius_west_share"],
         cfg["fronius_north_share"],
+        cfg.get("fronius_azimuth_offset_deg", 4.0),
+        cfg.get("goodwe_west_share", 9.0 / 16.0),
+        cfg.get("goodwe_north_share", 7.0 / 16.0),
+        cfg.get("fronius_geo_ratio_cap", 2.00),
     )
     fronius_min_w = max(0, grid_w - gen_w)
 
     if gen_w < 25 and fronius_min_w == 0:
+        shade_mult = 1.0
         fronius_est_w = 0
         total_solar_w = max(0, gen_w)
         house_load_w = max(0, total_solar_w - grid_w)
         house_load_exact = gen_w <= 10
     else:
-        model_w = gen_w * geo_r * cal["scale_factor"]
+        shade_mult = _shade_multiplier(ts, cal.get("shade_profile"))
+        model_w = gen_w * geo_r * cal["scale_factor"] * shade_mult
         baseload_floor_w = max(0, grid_w - gen_w + cal["baseload_w"]) if grid_w > 0 else 0
         floor_w = max(fronius_min_w, baseload_floor_w)
         ceiling_w = max(max_w, float(fronius_min_w))
@@ -226,6 +341,7 @@ def _estimate_point(
 
     return {
         "geo_ratio": round(geo_r, 3),
+        "shade_mult": round(shade_mult, 3),
         "fronius_min_w": fronius_min_w,
         "fronius_est_w": fronius_est_w,
         "total_solar_est_w": total_solar_w,
@@ -298,13 +414,25 @@ def _get_prior_cumulative_savings(
     cfg: dict[str, float],
 ) -> dict[str, Any]:
     """Sum completed prior days across all of meter_archive, cached once per day."""
+    shade_prof = cal.get("shade_profile") or {}
+    shade_sig = [
+        [int(k), round(float(v), 2)]
+        for k, v in sorted(shade_prof.items(), key=lambda kv: int(kv[0]))
+        if v is not None
+    ]
     tariff_sig = [
+        "s2",
         cfg["usage_rate_c"],
         cfg["supply_charge_c"],
         cfg["fit_tier1_rate_c"],
         cfg["fit_tier1_kwh_day"],
         cfg["fit_tier2_rate_c"],
-        round(float(cal.get("scale_factor", 1.0)), 2),
+        round(float(cal.get("scale_factor", 1.0)), 3),
+        round(float(cfg["fronius_roof_tilt_deg"]), 1),
+        round(float(cfg.get("fronius_azimuth_offset_deg", 4.0)), 1),
+        round(float(cfg.get("fronius_geo_ratio_cap", 2.00)), 2),
+        round(float(cfg.get("goodwe_west_share", 9.0 / 16.0)), 4),
+        shade_sig,
     ]
 
     if SAVINGS_PRIOR_CACHE_FILE.is_file():
@@ -706,6 +834,7 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
     alert_w = cfg["deficit_alert_w"]
     cur_est = _estimate_point(last_ts, gen_val, grid_val, cal, cfg)
     cal["current_geo_ratio"] = cur_est["geo_ratio"]
+    cal["current_shade_mult"] = cur_est["shade_mult"]
 
     if is_stale:
         status = {
@@ -892,8 +1021,8 @@ def get_home_energy_payload(range_key: str = "today") -> dict[str, Any]:
         },
         "note": (
             "Export earnings, import cost, and A/C deficit alerts are exact from HK1000 switchboard counters. "
-            "Fronius (~5 kW East & West) and House Load figures are solar-geometry estimates calibrated from quiet midday exports "
-            "(House Load is exact after sunset)."
+            "Fronius (~5 kW East & West) and House Load figures are solar-geometry estimates calibrated from quiet morning exports "
+            "with an auto-learned afternoon shade profile (House Load is exact after sunset)."
         ),
     }
 
