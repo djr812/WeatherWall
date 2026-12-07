@@ -1969,6 +1969,29 @@ def _safe_one(cur, sql: str, params: tuple = ()):
         return None
 
 
+# Verified optical / dew-lens spike windows excluded from solar & UV records (DB kept raw)
+_SOLAR_UV_EXCLUSION_WINDOWS = (
+    ("2025-07-07T09:15:00+10:00", "2025-07-07T11:05:00+10:00", "Winter morning optical spike (1733 W/m2, UV 14.7)"),
+    ("2025-07-22T09:10:00+10:00", "2025-07-22T11:50:00+10:00", "Winter morning optical spike (1197 W/m2, UV 11.2)"),
+    ("2025-07-24T08:30:00+10:00", "2025-07-24T10:45:00+10:00", "Winter morning optical spike (1473 W/m2, UV 14.0)"),
+    ("2025-09-02T08:45:00+10:00", "2025-09-02T10:20:00+10:00", "Spring morning optical spike (1734 W/m2, UV 14.9)"),
+)
+_SOLAR_UV_EXCLUSION_EPOCHS = tuple(
+    (int(datetime.fromisoformat(s).timestamp()), int(datetime.fromisoformat(e).timestamp()))
+    for s, e, _ in _SOLAR_UV_EXCLUSION_WINDOWS
+)
+
+
+def _solar_uv_excl_sql(col: str = "dateTime") -> tuple[str, tuple[int, ...]]:
+    if not _SOLAR_UV_EXCLUSION_EPOCHS:
+        return "", ()
+    clause = " AND " + " AND ".join(
+        f"NOT ({col} BETWEEN %s AND %s)" for _ in _SOLAR_UV_EXCLUSION_EPOCHS
+    )
+    args = tuple(t for pair in _SOLAR_UV_EXCLUSION_EPOCHS for t in pair)
+    return clause, args
+
+
 @app.get("/api/records")
 def get_station_records(
     period: Literal["all", "year", "month"] = Query(default="all"),
@@ -2099,37 +2122,32 @@ def get_station_records(
                 LIMIT 1
             """, baro_params)
 
+            _excl_sql, _excl_args = _solar_uv_excl_sql("dateTime")
+            _arch_date_sql = " AND dateTime >= %s" if since_epoch is not None else ""
+            _arch_date_args = (since_epoch,) if since_epoch is not None else ()
+
             high_uv = _safe_one(cur, f"""
-                SELECT max AS val, maxtime AS ts
-                FROM archive_day_UV
-                WHERE max IS NOT NULL AND max > 0 {date_clause}
-                ORDER BY max DESC, maxtime DESC
+                SELECT UV AS val, dateTime AS ts
+                FROM archive
+                WHERE UV IS NOT NULL AND UV > 0{_arch_date_sql}{_excl_sql}
+                ORDER BY UV DESC, dateTime DESC
                 LIMIT 1
-            """, params)
+            """, _arch_date_args + _excl_args)
 
             high_solar = _safe_one(cur, f"""
-                SELECT max AS val, maxtime AS ts
-                FROM archive_day_radiation
-                WHERE max IS NOT NULL AND max > 0 {date_clause}
-                ORDER BY max DESC, maxtime DESC
+                SELECT COALESCE(radiation, luminosity / %s) AS val, dateTime AS ts
+                FROM archive
+                WHERE (radiation IS NOT NULL OR luminosity IS NOT NULL)
+                  AND COALESCE(radiation, luminosity / %s) > 0{_arch_date_sql}{_excl_sql}
+                ORDER BY val DESC, dateTime DESC
                 LIMIT 1
-            """, params)
+            """, (LUX_TO_WM2, LUX_TO_WM2) + _arch_date_args + _excl_args)
 
             high_solar_wm2 = (
                 int(round(float(high_solar["val"])))
                 if high_solar and high_solar.get("val") is not None
                 else None
             )
-            if high_solar_wm2 is None:
-                high_lum = _safe_one(cur, f"""
-                    SELECT max AS val
-                    FROM archive_day_luminosity
-                    WHERE max IS NOT NULL AND max > 0 {date_clause}
-                    ORDER BY max DESC, maxtime DESC
-                    LIMIT 1
-                """, params)
-                if high_lum and high_lum.get("val") is not None:
-                    high_solar_wm2 = int(round(float(high_lum["val"]) / LUX_TO_WM2))
 
             closest_strike = _safe_one(cur, f"""
                 SELECT d.min AS val, d.mintime AS ts
