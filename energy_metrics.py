@@ -387,19 +387,30 @@ def _detect_string_shade(
     # 2) GoodWe North (PV2, 7 panels, hot baseline ~210V / 29.8V per panel)
     rel2 = ((i2 or 0.0) / i1) * mod_gw if (is_bright and unclipped and mod_gw and cn >= 0.20 and (i1 or 0.0) >= 2.5) else None
     pv2_detail = f"PV2 {v2 or 0:.0f}V / {i2 or 0:.1f}A ({p2 or 0:.0f}W) at {t_str} · sun {elev_deg:.0f}° · {sky_txt}"
-    pv2_cur_ok = v2 is not None and (i2 or 0.0) >= 1.2 and (p2 or 0.0) >= 100.0
+    pv2_cur_ok = v2 is not None and (i2 or 0.0) >= 0.6 and (p2 or 0.0) >= 100.0
     pv2_byp_deep = pv2_cur_ok and v2 < 168.0 and (elev_deg < 75.0 or (prev_v2 is not None and prev_v2 < 175.0))
-    pv2_byp_one = pv2_cur_ok and v2 < 182.0 and elev_deg < 55.0 and (prev_v2 is not None and prev_v2 < 185.0)
-    pv2_byp_ok = pv2_byp_deep or pv2_byp_one
+    pv2_byp_one = pv2_cur_ok and v2 < 185.0 and elev_deg < 55.0 and (prev_v2 is not None and prev_v2 < 194.0)
+    pv2_byp_cool = (
+        pv2_cur_ok
+        and is_bright
+        and hr_f >= 14.0
+        and elev_deg < 28.0
+        and v2 < 194.0
+        and (prev_v2 is not None and prev_v2 < 194.0)
+    )
+    pv2_byp_ok = pv2_byp_deep or pv2_byp_one or pv2_byp_cool
     if pv2_byp_ok:
-        byp2 = max(1, min(5, int(round((212.0 - v2) / 30.0))))
+        cool_only = pv2_byp_cool and not (pv2_byp_deep or pv2_byp_one)
+        base_v2 = 225.0 if cool_only else 212.0
+        byp2 = max(1, min(5, int(round((base_v2 - v2) / 30.0))))
+        base_lbl = "~225V cool baseline" if cool_only else "~212V baseline"
         pills.append({
             "key": "gw_north",
             "state": "bypass",
             "label": f"GW North: Shaded (~{byp2}p)",
             "tone": "warn",
             "measured": True,
-            "title": f"Measured bypass drop ({v2:.0f}V vs ~212V baseline; ~{byp2} of 7 panels bypassed). {pv2_detail}",
+            "title": f"Measured bypass drop ({v2:.0f}V vs {base_lbl}; ~{byp2} of 7 panels bypassed). {pv2_detail}",
         })
     elif rel2 is not None and rel2 < 0.75 and (prev_rel2 is not None and prev_rel2 < 0.78):
         pills.append({
@@ -409,6 +420,15 @@ def _detect_string_shade(
             "tone": "warn",
             "measured": True,
             "title": f"Measured North current at {rel2 * 100:.0f}% of clear-sky ratio (2-sample confirmed). {pv2_detail}",
+        })
+    elif is_bright and hr_f >= 13.5 and unclipped and ((i2 or 0.0) < 1.2 or cn < 0.20):
+        pills.append({
+            "key": "gw_north",
+            "state": "low_sun",
+            "label": "GW North: Low sun",
+            "tone": "muted",
+            "measured": True,
+            "title": f"Low late-afternoon sun on North pitch (cosN {cn:.2f}, {i2 or 0:.1f}A) — clear check paused. {pv2_detail}",
         })
     elif is_bright:
         pills.append({
