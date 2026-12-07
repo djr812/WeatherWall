@@ -2090,7 +2090,7 @@
           const capKw = est.fronius_max_ac_w ? (Number(est.fronius_max_ac_w) / 1000).toFixed(1) : "5.0";
           const orient = est.fronius_orientation || "E 50% / W 50% / N 0%";
           const tilt = numOrNull(est.roof_tilt_deg);
-          const tiltTxt = tilt !== null ? ` (${tilt.toFixed(0)}° tilt)` : "";
+          const tiltTxt = tilt !== null ? ` (${Number.isInteger(tilt) ? tilt.toFixed(0) : tilt.toFixed(1)}° tilt)` : "";
 
           if (badge) {
             badge.classList.toggle("is-stale", isStale);
@@ -2155,10 +2155,13 @@
           const scaleTxt = numOrNull(est.scale_factor) !== null ? `${Number(est.scale_factor).toFixed(2)}×` : "--";
           const baseTxt = numOrNull(est.baseload_w) !== null ? `${Math.round(Number(est.baseload_w))} W` : "--";
           const calSrc = est.calibration_source || "auto";
+          const curShade = numOrNull(est.current_shade_mult);
+          const shadeNow = curShade !== null && curShade > 1.005 ? ` [now ${curShade.toFixed(2)}×]` : "";
+          const shadeTxt = est.shade_source ? ` · Shade: ${est.shade_source}${shadeNow}` : "";
           const baseSrc = est.baseload_source ? ` [${est.baseload_source}]` : "";
           setTxt(
             "fronius-cal-meta",
-            `Calibration: ${calSrc} · Scale ${scaleTxt} · Baseload ${baseTxt}${baseSrc}`
+            `Calibration: ${calSrc} · Scale ${scaleTxt}${shadeTxt} · Baseload ${baseTxt}${baseSrc}`
           );
 
           renderFroniusChart(d);

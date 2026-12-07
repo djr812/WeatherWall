@@ -7979,6 +7979,8 @@ def _build_fronius_readings_payload(can_edit: bool, limit: int = 50) -> dict:
             "scale_factor": cal["scale_factor"],
             "baseload_w": cal["baseload_w"],
             "calibration_source": cal["calibration_source"],
+            "shade_source": cal.get("shade_source", "none"),
+            "shade_bins_populated": cal.get("shade_bins_populated", 0),
         },
         "summary": summary,
         "readings": items,
