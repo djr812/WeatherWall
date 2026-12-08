@@ -283,8 +283,30 @@
     .bsim-card-head h3 { margin: 0; font-size: 1rem; }
     .bsim-card-sub { font-size: 0.78rem; color: var(--muted, #94a3b8); margin-top: 0.15rem; }
     .bsim-chart-box { position: relative; height: 290px; width: 100%; }
-    .bsim-chart-box.tall { height: 320px; }
+    .bsim-chart-box.tall { height: 260px; }
+    .bsim-chart-box.soc { height: 155px; }
     .bsim-chart-box.short { height: 220px; }
+    .bsim-panel-label {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.35rem 0.8rem;
+      font-size: 0.75rem;
+      color: var(--muted, #94a3b8);
+      margin: 0.2rem 0 0.3rem;
+    }
+    .bsim-panel-label strong { color: #e2e8f0; font-size: 0.78rem; }
+    .bsim-panel-label.soc-sep {
+      margin-top: 0.7rem;
+      padding-top: 0.55rem;
+      border-top: 1px dashed rgba(148, 163, 184, 0.2);
+    }
+    .bsim-swatches { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; }
+    .bsim-sw { display: inline-flex; align-items: center; gap: 0.3rem; }
+    .bsim-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .bsim-dot.chg { background: #10b981; }
+    .bsim-dot.dis { background: #a78bfa; }
 
     .bsim-wlist { display: flex; flex-direction: column; gap: 0.65rem; margin-top: 0.4rem; }
     .bsim-wrow {
@@ -340,7 +362,8 @@
     @media (max-width: 640px) {
       .bsim-two-col { grid-template-columns: 1fr; }
       .bsim-chart-box { height: 250px; }
-      .bsim-chart-box.tall { height: 270px; }
+      .bsim-chart-box.tall { height: 230px; }
+      .bsim-chart-box.soc { height: 140px; }
     }
   </style>
 
@@ -522,7 +545,20 @@
             <select class="bsim-select" id="bsim-date-select" style="width:auto; min-width:130px;"></select>
           </div>
         </div>
+        <div class="bsim-panel-label">
+          <strong>1. Power Flow (Watts)</strong>
+          <span class="bsim-swatches">
+            <span class="bsim-sw"><span class="bsim-dot chg"></span>Above 0 W: charging from solar / exporting</span>
+            <span class="bsim-sw"><span class="bsim-dot dis"></span>Below 0 W: discharging to house / buying</span>
+            <span>(never charges from grid)</span>
+          </span>
+        </div>
         <div class="bsim-chart-box tall"><canvas id="bsim-trace-chart"></canvas></div>
+        <div class="bsim-panel-label soc-sep">
+          <strong>2. Battery Charge Level — State of Charge (% &amp; kWh)</strong>
+          <span id="bsim-soc-cap-hint">0%–100% tank level · dashed line = backup reserve floor</span>
+        </div>
+        <div class="bsim-chart-box soc"><canvas id="bsim-soc-chart"></canvas></div>
       </section>
 
       <div class="bsim-two-col">
@@ -1621,7 +1657,7 @@
       let inflightCtrl = null;
       let reqSeq = 0;
 
-      const charts = { trace: null, sweep: null, cf: null, monthly: null };
+      const charts = { trace: null, soc: null, sweep: null, cf: null, monthly: null };
 
       const $ = (id) => document.getElementById(id);
       const esc = (s) =>
@@ -1961,7 +1997,7 @@
           btn.title = target ? `Jump to ${target}` : "";
         });
 
-        renderTraceChart(trace, daily);
+        renderTraceChart(trace, daily, selected.capacity_kwh, meta.params.reserve_pct);
         renderSweepChart(sweep, verdict.target_payback_yr);
         renderCashflowChart(cashflow, meta.params.offset_rate_pct);
         renderWarranty(warranty, selected.capacity_kwh);
@@ -1972,7 +2008,7 @@
 
       const hwsBandPlugin = {
         id: "hwsBand",
-        beforeDatasetsDraw(chart) {
+        beforeDatasetsDraw(chart, _args, opts) {
           const labels = chart.data.labels || [];
           const i0 = labels.indexOf("09:30");
           const i1 = labels.indexOf("13:05");
@@ -1986,12 +2022,106 @@
           ctx.save();
           ctx.fillStyle = "rgba(251, 191, 36, 0.08)";
           ctx.fillRect(left, area.top, right - left, area.bottom - area.top);
-          ctx.fillStyle = "rgba(251, 191, 36, 0.65)";
-          ctx.font = "600 10px system-ui, -apple-system, sans-serif";
-          ctx.fillText("HWS 09:30–13:05", left + 4, area.top + 12);
+          if (!opts || opts.showLabel !== false) {
+            ctx.fillStyle = "rgba(251, 191, 36, 0.72)";
+            ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+            ctx.fillText("HWS 09:30–13:05", left + 4, area.top + 12);
+          }
           ctx.restore();
         },
       };
+
+      const reserveLinePlugin = {
+        id: "reserveLine",
+        afterDatasetsDraw(chart, _args, opts) {
+          if (!opts || opts.pct == null || opts.pct <= 0) return;
+          const y = chart.scales.ySoc;
+          const area = chart.chartArea;
+          if (!y || !area) return;
+          const py = y.getPixelForValue(opts.pct);
+          const ctx = chart.ctx;
+          ctx.save();
+          ctx.strokeStyle = "rgba(248, 113, 113, 0.7)";
+          ctx.setLineDash([5, 4]);
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(area.left, py);
+          ctx.lineTo(area.right, py);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "rgba(252, 165, 165, 0.9)";
+          ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+          const labelY = Math.max(area.top + 11, py - 4);
+          ctx.fillText(opts.label || `Reserve floor (${opts.pct}%)`, area.left + 6, labelY);
+          ctx.restore();
+        },
+      };
+
+      let traceHoverIdx = null;
+      const syncCrosshairPlugin = {
+        id: "syncCrosshair",
+        afterDatasetsDraw(chart) {
+          if (traceHoverIdx == null) return;
+          const x = chart.scales.x;
+          const area = chart.chartArea;
+          if (!x || !area) return;
+          const px = x.getPixelForValue(traceHoverIdx);
+          if (!Number.isFinite(px) || px < area.left || px > area.right) return;
+          const ctx = chart.ctx;
+          ctx.save();
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.32)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(px, area.top);
+          ctx.lineTo(px, area.bottom);
+          ctx.stroke();
+          ctx.restore();
+        },
+      };
+
+      function syncTraceHover(elements, sourceKey) {
+        const nextIdx = elements && elements.length ? elements[0].index : null;
+        if (nextIdx === traceHoverIdx) return;
+        traceHoverIdx = nextIdx;
+        const other = sourceKey === "trace" ? charts.soc : charts.trace;
+        if (other) {
+          other.setActiveElements(nextIdx != null ? [{ datasetIndex: 0, index: nextIdx }] : []);
+          other.update("none");
+        }
+      }
+
+      function clearTraceHover() {
+        if (traceHoverIdx == null) return;
+        traceHoverIdx = null;
+        if (charts.trace) {
+          charts.trace.setActiveElements([]);
+          charts.trace.update("none");
+        }
+        if (charts.soc) {
+          charts.soc.setActiveElements([]);
+          charts.soc.update("none");
+        }
+      }
+
+      function describePower(kind, watts) {
+        if (watts == null || !Number.isFinite(watts)) return "";
+        const w = Math.round(watts);
+        const absStr = Math.abs(w).toLocaleString("en-AU") + " W";
+        if (kind === "raw") {
+          if (w > 5) return ` Baseline (no battery): Exporting ${absStr}`;
+          if (w < -5) return ` Baseline (no battery): Buying ${absStr} from grid`;
+          return " Baseline (no battery): Balanced (0 W)";
+        }
+        if (kind === "batt") {
+          if (w > 5) return ` Battery: Charging from solar (+${absStr})`;
+          if (w < -5) return ` Battery: Discharging to house (${absStr})`;
+          return " Battery: Idle (0 W)";
+        }
+        if (w > 5) return ` With battery: Exporting ${absStr} to grid`;
+        if (w < -5) return ` With battery: Buying ${absStr} from grid`;
+        return " With battery: Zero grid flow (0 W)";
+      }
 
       function destroyChart(key) {
         if (charts[key]) {
@@ -2000,57 +2130,175 @@
         }
       }
 
-      function renderTraceChart(trace, daily) {
+      function renderTraceChart(trace, daily, capacityKwh, reservePct) {
         if (!window.Chart || !trace) return;
+        const capKwh = Number.isFinite(Number(capacityKwh)) ? Number(capacityKwh) : 15.0;
+        const resPct = Number.isFinite(Number(reservePct)) ? Number(reservePct) : 10.0;
+        const resKwh = (resPct / 100.0) * capKwh;
+        const usableMaxKwh = Math.max(0, capKwh - resKwh);
+
         const dRow = (daily || []).find((d) => d.date === trace.date);
         $("bsim-trace-sub").textContent = dRow
-          ? `${trace.date}: Saved ${dRow.imp_saved_kwh.toFixed(1)} kWh (${fmtAud(dRow.saved_aud, 2)}) · SoC ${dRow.min_soc_pct.toFixed(0)}%–${dRow.max_soc_pct.toFixed(0)}% (end ${dRow.end_soc_pct.toFixed(0)}%) · shaded band = HWS timer`
-          : `Shaded band marks 09:30–13:05 AEST HWS timer window.`;
+          ? `${trace.date} (00:00–23:55 AEST): Saved ${dRow.imp_saved_kwh.toFixed(1)} kWh (${fmtAud(dRow.saved_aud, 2)}) · Charge ${dRow.min_soc_pct.toFixed(0)}%–${dRow.max_soc_pct.toFixed(0)}% (midnight carryover ${dRow.end_soc_pct.toFixed(0)}%)`
+          : "Shaded band marks 09:30–13:05 AEST HWS timer window. Physics runs at 1-minute resolution.";
 
+        const hintEl = $("bsim-soc-cap-hint");
+        if (hintEl) {
+          hintEl.textContent = `${capKwh.toFixed(1)} kWh tank · ${usableMaxKwh.toFixed(1)} kWh usable · ${resKwh.toFixed(1)} kWh (${resPct.toFixed(0)}%) backup reserve`;
+        }
+
+        traceHoverIdx = null;
         destroyChart("trace");
+        destroyChart("soc");
+
         const { txt, grid } = getChartColors();
-        charts.trace = new Chart($("bsim-trace-chart"), {
+        const isNarrow = window.innerWidth < 560;
+        const leftAxisW = isNarrow ? 58 : 74;
+
+        const powerCanvas = $("bsim-trace-chart");
+        const socCanvas = $("bsim-soc-chart");
+        powerCanvas.onmouseleave = clearTraceHover;
+        socCanvas.onmouseleave = clearTraceHover;
+
+        charts.trace = new Chart(powerCanvas, {
           type: "line",
-          plugins: [hwsBandPlugin],
+          plugins: [hwsBandPlugin, syncCrosshairPlugin],
           data: {
             labels: trace.labels,
             datasets: [
               {
-                label: "Baseline Grid (W)",
+                label: "Baseline Grid (no battery)",
                 data: trace.raw_grid_w,
-                borderColor: "rgba(148, 163, 184, 0.7)",
+                borderColor: "rgba(148, 163, 184, 0.72)",
                 borderDash: [4, 4],
                 borderWidth: 1.4,
                 pointRadius: 0,
                 tension: 0.15,
-                yAxisID: "yW",
+                _kind: "raw",
               },
               {
-                label: "Battery (+Chg / −Dis W)",
+                label: "Battery Flow (solar / to house)",
                 data: trace.batt_w,
-                borderColor: "rgba(16, 185, 129, 0.9)",
-                backgroundColor: "rgba(16, 185, 129, 0.22)",
-                fill: true,
-                borderWidth: 1.5,
+                borderColor: "rgba(16, 185, 129, 0.92)",
+                segment: {
+                  borderColor(ctx) {
+                    const y0 = ctx.p0 && ctx.p0.parsed ? ctx.p0.parsed.y : null;
+                    const y1 = ctx.p1 && ctx.p1.parsed ? ctx.p1.parsed.y : null;
+                    if (y0 == null || y1 == null) return "rgba(16, 185, 129, 0.92)";
+                    return (y0 + y1) >= 0 ? "rgba(16, 185, 129, 0.92)" : "rgba(167, 139, 250, 0.95)";
+                  },
+                },
+                fill: {
+                  target: "origin",
+                  above: "rgba(16, 185, 129, 0.25)",
+                  below: "rgba(167, 139, 250, 0.26)",
+                },
+                borderWidth: 1.6,
                 pointRadius: 0,
                 tension: 0.15,
-                yAxisID: "yW",
+                _kind: "batt",
               },
               {
-                label: "Post-Battery Grid (W)",
+                label: "Grid With Battery",
                 data: trace.post_grid_w,
                 borderColor: "#38bdf8",
                 borderWidth: 1.8,
                 pointRadius: 0,
                 tension: 0.15,
-                yAxisID: "yW",
+                _kind: "post",
               },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            layout: { padding: { right: 10 } },
+            interaction: { mode: "index", intersect: false },
+            onHover(_evt, elements) {
+              syncTraceHover(elements, "trace");
+            },
+            plugins: {
+              hwsBand: { showLabel: true },
+              legend: { labels: { color: txt, boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  title(items) {
+                    return items && items.length ? `${trace.date} · ${items[0].label} AEST` : "";
+                  },
+                  label(ctx) {
+                    return describePower(ctx.dataset._kind, ctx.parsed.y);
+                  },
+                  afterBody(items) {
+                    if (!items || !items.length) return [];
+                    const idx = items[0].dataIndex;
+                    const soc = trace.soc_pct[idx];
+                    if (soc == null || !Number.isFinite(soc)) return [];
+                    const storedKwh = (soc / 100.0) * capKwh;
+                    const usableKwh = Math.max(0, storedKwh - resKwh);
+                    const lines = [
+                      "",
+                      `Charge level: ${soc.toFixed(1)}% (${storedKwh.toFixed(1)} / ${capKwh.toFixed(1)} kWh)`,
+                      `Usable left: ${usableKwh.toFixed(1)} kWh`,
+                    ];
+                    const postW = trace.post_grid_w[idx];
+                    const battW = trace.batt_w[idx];
+                    if (soc <= resPct + 0.6 && postW != null && postW < -5) {
+                      lines.push(`At ${resPct.toFixed(0)}% reserve — house drawing from grid`);
+                    } else if (soc >= 99.4 && postW != null && postW > 5) {
+                      lines.push("Battery full — excess solar exporting to grid");
+                    } else if (battW != null && battW < -5 && postW != null && postW >= -5) {
+                      lines.push("Battery covering 100% of house load");
+                    }
+                    return lines;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: {
+                ticks: { display: false, maxTicksLimit: 13 },
+                grid: { color: grid },
+              },
+              yW: {
+                position: "left",
+                afterFit(scale) {
+                  scale.width = leftAxisW;
+                },
+                title: { display: !isNarrow, text: "Watts", color: txt, font: { size: 11 } },
+                ticks: {
+                  color: txt,
+                  font: { size: 10 },
+                  callback(v) {
+                    if (isNarrow && Math.abs(v) >= 1000) {
+                      return (v / 1000).toFixed(v % 1000 === 0 ? 0 : 1) + "k";
+                    }
+                    return Number(v).toLocaleString("en-AU");
+                  },
+                },
+                grid: {
+                  color: (ctx) => (ctx.tick && ctx.tick.value === 0 ? "rgba(248, 250, 252, 0.42)" : grid),
+                  lineWidth: (ctx) => (ctx.tick && ctx.tick.value === 0 ? 1.5 : 1),
+                },
+              },
+            },
+          },
+        });
+
+        charts.soc = new Chart(socCanvas, {
+          type: "line",
+          plugins: [hwsBandPlugin, reserveLinePlugin, syncCrosshairPlugin],
+          data: {
+            labels: trace.labels,
+            datasets: [
               {
-                label: "SoC (%)",
+                label: "Battery Charge Level (%)",
                 data: trace.soc_pct,
                 borderColor: "#f59e0b",
+                backgroundColor: "rgba(245, 158, 11, 0.20)",
+                fill: true,
                 borderWidth: 2,
                 pointRadius: 0,
+                pointHoverRadius: 4,
                 tension: 0.2,
                 yAxisID: "ySoc",
               },
@@ -2059,16 +2307,53 @@
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            layout: { padding: { right: 10 } },
             interaction: { mode: "index", intersect: false },
+            onHover(_evt, elements) {
+              syncTraceHover(elements, "soc");
+            },
             plugins: {
-              legend: { labels: { color: txt, boxWidth: 12, font: { size: 11 } } },
+              hwsBand: { showLabel: false },
+              reserveLine: {
+                pct: resPct,
+                label: `Backup reserve (${resPct.toFixed(0)}% = ${resKwh.toFixed(1)} kWh)`,
+              },
+              legend: { display: false },
               tooltip: {
                 callbacks: {
+                  title(items) {
+                    return items && items.length ? `${trace.date} · ${items[0].label} AEST` : "";
+                  },
                   label(ctx) {
-                    const v = ctx.parsed.y;
-                    if (v == null) return "";
-                    if (ctx.dataset.yAxisID === "ySoc") return ` SoC: ${v.toFixed(1)}%`;
-                    return ` ${ctx.dataset.label}: ${Math.round(v).toLocaleString("en-AU")} W`;
+                    const soc = ctx.parsed.y;
+                    if (soc == null) return "";
+                    const storedKwh = (soc / 100.0) * capKwh;
+                    return ` Charge level: ${soc.toFixed(1)}% (${storedKwh.toFixed(1)} / ${capKwh.toFixed(1)} kWh)`;
+                  },
+                  afterBody(items) {
+                    if (!items || !items.length) return [];
+                    const idx = items[0].dataIndex;
+                    const soc = trace.soc_pct[idx];
+                    if (soc == null || !Number.isFinite(soc)) return [];
+                    const storedKwh = (soc / 100.0) * capKwh;
+                    const usableKwh = Math.max(0, storedKwh - resKwh);
+                    const battW = trace.batt_w[idx];
+                    const postW = trace.post_grid_w[idx];
+                    const lines = [
+                      `Usable left: ${usableKwh.toFixed(1)} kWh (${resKwh.toFixed(1)} kWh held in reserve)`,
+                    ];
+                    if (battW != null && battW > 5) {
+                      lines.push(`Status: Charging from solar (+${Math.round(battW).toLocaleString("en-AU")} W)`);
+                    } else if (battW != null && battW < -5) {
+                      lines.push(`Status: Discharging to house (${Math.round(Math.abs(battW)).toLocaleString("en-AU")} W)`);
+                    } else if (soc >= 99.4 && postW != null && postW > 5) {
+                      lines.push(`Status: Full — exporting ${Math.round(postW).toLocaleString("en-AU")} W`);
+                    } else if (soc <= resPct + 0.6 && postW != null && postW < -5) {
+                      lines.push(`Status: At reserve — house buying ${Math.round(Math.abs(postW)).toLocaleString("en-AU")} W`);
+                    } else {
+                      lines.push("Status: Idle (0 W)");
+                    }
+                    return lines;
                   },
                 },
               },
@@ -2078,19 +2363,21 @@
                 ticks: { color: txt, maxTicksLimit: 13, font: { size: 10 } },
                 grid: { color: grid },
               },
-              yW: {
-                position: "left",
-                title: { display: true, text: "Watts (+Export/Chg, −Import/Dis)", color: txt, font: { size: 11 } },
-                ticks: { color: txt, font: { size: 10 } },
-                grid: { color: grid },
-              },
               ySoc: {
-                position: "right",
+                position: "left",
                 min: 0,
                 max: 100,
-                title: { display: true, text: "SoC (%)", color: "#fbbf24", font: { size: 11 } },
-                ticks: { color: "#fbbf24", callback: (v) => v + "%", font: { size: 10 } },
-                grid: { drawOnChartArea: false },
+                afterFit(scale) {
+                  scale.width = leftAxisW;
+                },
+                title: { display: !isNarrow, text: "SoC (%)", color: "#fbbf24", font: { size: 11 } },
+                ticks: {
+                  stepSize: 25,
+                  color: "#fbbf24",
+                  callback: (v) => v + "%",
+                  font: { size: 10 },
+                },
+                grid: { color: grid },
               },
             },
           },
