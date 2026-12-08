@@ -215,6 +215,26 @@ CACHE_SPECS: tuple[dict[str, Any], ...] = (
         "ts_keys": ("fetched_epoch",),
         "daily_rollover": True,
     },
+    {
+        "key": "battery_series",
+        "label": "Battery Replay 1-Min Series",
+        "group": "Home Energy & Solar",
+        "pattern": "weatherwall_battery_series_cache.json",
+        "ttl_env": None,
+        "default_ttl": None,
+        "ts_keys": ("built_ts",),
+        "daily_rollover": True,
+    },
+    {
+        "key": "battery_sim",
+        "label": "Battery Simulator Default Payload",
+        "group": "Home Energy & Solar",
+        "pattern": "weatherwall_battery_sim_cache.json",
+        "ttl_env": "BATTERY_SIM_CACHE_TTL",
+        "default_ttl": 1800,
+        "ts_keys": ("_cache_ts",),
+        "daily_rollover": False,
+    },
 )
 
 _CACHE_SPEC_BY_KEY = {spec["key"]: spec for spec in CACHE_SPECS}

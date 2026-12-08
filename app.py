@@ -6746,6 +6746,108 @@ def get_home_energy_bill_report(
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Bill report error: {exc}")
 
+
+@app.get("/api/home/energy/battery-sim", include_in_schema=False)
+def get_home_energy_battery_sim(
+    response: Response,
+    days: str = Query(default="all", description="Lookback days (1-3650) or 'all'"),
+    start: str | None = Query(default=None, description="Inclusive start date (YYYY-MM-DD)"),
+    end: str | None = Query(default=None, description="Inclusive end date (YYYY-MM-DD)"),
+    capacity_kwh: float = Query(default=15.0, ge=2.0, le=60.0),
+    reserve_pct: float = Query(default=10.0, ge=0.0, le=50.0),
+    max_charge_kw: float = Query(default=5.0, ge=1.0, le=15.0),
+    max_discharge_kw: float = Query(default=5.0, ge=1.0, le=15.0),
+    rte_pct: float = Query(default=90.0, ge=70.0, le=98.0),
+    idle_w: float = Query(default=0.0, ge=0.0, le=250.0),
+    coupling: Literal["whole_home", "goodwe_only"] = Query(default="whole_home"),
+    net_cost_aud: float = Query(default=13560.0, ge=0.0, le=100000.0),
+    base_install_aud: float | None = Query(default=None, ge=0.0, le=50000.0),
+    per_kwh_aud: float | None = Query(default=None, ge=0.0, le=5000.0),
+    rebate_aud: float = Query(default=0.0, ge=0.0, le=50000.0),
+    seasonal_factor: float = Query(default=0.85, ge=0.60, le=1.20),
+    degradation_pct: float = Query(default=2.0, ge=0.0, le=5.0),
+    tariff_esc_pct: float = Query(default=0.0, ge=0.0, le=10.0),
+    offset_rate_pct: float = Query(default=5.5, ge=0.0, le=12.0),
+    target_payback_yr: float = Query(default=6.0, ge=2.0, le=15.0),
+    horizon_years: int = Query(default=15, ge=5, le=20),
+    trace_date: str | None = Query(default=None, description="Day for 5-min SoC trace (YYYY-MM-DD)"),
+    usage_c: float | None = Query(default=None, ge=0.0, le=300.0),
+    supply_c: float | None = Query(default=None, ge=0.0, le=1000.0),
+    fit_t1_c: float | None = Query(default=None, ge=0.0, le=150.0),
+    fit_t1_kwh: float | None = Query(default=None, ge=0.0, le=100.0),
+    fit_t2_c: float | None = Query(default=None, ge=0.0, le=150.0),
+    refresh: bool = Query(default=False, description="Bypass cache for this request"),
+    _user: str = Depends(require_home_auth),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+
+    def _clean_iso(val: str | None, name: str) -> str | None:
+        if val is None or not val.strip():
+            return None
+        s = val.strip()
+        try:
+            datetime.strptime(s, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid {name} date (expected YYYY-MM-DD)")
+        return s
+
+    start_iso = _clean_iso(start, "start")
+    end_iso = _clean_iso(end, "end")
+    trace_iso = _clean_iso(trace_date, "trace_date")
+    if start_iso and end_iso and start_iso > end_iso:
+        raise HTTPException(status_code=400, detail="start date must be on or before end date")
+
+    days_raw = (days or "all").strip().lower()
+    if days_raw in ("all", "0"):
+        days_limit = 0
+    elif days_raw.isdigit() and 1 <= int(days_raw) <= 3650:
+        days_limit = int(days_raw)
+    else:
+        raise HTTPException(status_code=400, detail="Invalid days parameter (use 'all' or 1-3650)")
+
+    overrides = {
+        "usage_c": usage_c,
+        "supply_c": supply_c,
+        "fit_t1_c": fit_t1_c,
+        "fit_t1_kwh": fit_t1_kwh,
+        "fit_t2_c": fit_t2_c,
+    }
+    tariff_overrides = overrides if any(v is not None for v in overrides.values()) else None
+
+    try:
+        from battery_sim import get_battery_sim_payload
+
+        return get_battery_sim_payload(
+            days_limit=days_limit,
+            start_date=start_iso,
+            end_date=end_iso,
+            capacity_kwh=capacity_kwh,
+            reserve_pct=reserve_pct,
+            max_charge_kw=max_charge_kw,
+            max_discharge_kw=max_discharge_kw,
+            rte_pct=rte_pct,
+            idle_w=idle_w,
+            coupling=coupling,
+            net_cost_aud=net_cost_aud,
+            base_install_aud=base_install_aud,
+            per_kwh_aud=per_kwh_aud,
+            rebate_aud=rebate_aud,
+            seasonal_factor=seasonal_factor,
+            degradation_pct=degradation_pct,
+            tariff_esc_pct=tariff_esc_pct,
+            offset_rate_pct=offset_rate_pct,
+            target_payback_yr=target_payback_yr,
+            horizon_years=horizon_years,
+            trace_date=trace_iso,
+            tariff_overrides=tariff_overrides,
+            use_cache=not refresh,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Battery simulator error: {exc}")
+
+
 @app.get("/api/home/solar", include_in_schema=False)
 def get_home_solar_data(
     response: Response,

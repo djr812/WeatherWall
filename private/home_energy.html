@@ -8,7 +8,342 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/home.css" />
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>  <style id="battery-sim-styles">
+    .bsim-subnav {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin: 0 0 1rem;
+      padding: 0.35rem;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      width: fit-content;
+    }
+    .bsim-subtab {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted, #94a3b8);
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 0.48rem 0.95rem;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .bsim-subtab:hover {
+      color: var(--text, #e2e8f0);
+      background: rgba(148, 163, 184, 0.12);
+    }
+    .bsim-subtab.active {
+      color: #f8fafc;
+      background: rgba(56, 189, 248, 0.22);
+      border-color: rgba(56, 189, 248, 0.48);
+    }
+    #battery-sim-view[hidden] { display: none !important; }
+    #battery-sim-view { display: flex; flex-direction: column; gap: 1rem; }
+
+    .bsim-verdict-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.85rem;
+    }
+    .bsim-verdict-main {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.7rem;
+    }
+    .bsim-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.32rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .bsim-pill.wait { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
+    .bsim-pill.borderline { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
+    .bsim-pill.worth_a_quote { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.45); }
+    .bsim-pill.neutral { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.3); }
+
+    .bsim-verdict-text { font-size: 0.96rem; font-weight: 600; }
+    .bsim-targets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      font-size: 0.82rem;
+    }
+    .bsim-target-chip {
+      padding: 0.35rem 0.65rem;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    .bsim-target-chip strong { color: #f8fafc; font-variant-numeric: tabular-nums; }
+
+    .bsim-meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 0.9rem;
+      margin-top: 0.7rem;
+      padding-top: 0.65rem;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+      font-size: 0.8rem;
+      color: var(--muted, #94a3b8);
+    }
+    .bsim-season-chip {
+      padding: 0.12rem 0.45rem;
+      border-radius: 6px;
+      font-size: 0.73rem;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      opacity: 0.5;
+    }
+    .bsim-season-chip.has-data {
+      opacity: 1;
+      background: rgba(56, 189, 248, 0.15);
+      border-color: rgba(56, 189, 248, 0.4);
+      color: #bae6fd;
+    }
+    .bsim-notice {
+      margin-top: 0.65rem;
+      padding: 0.55rem 0.75rem;
+      border-radius: 8px;
+      font-size: 0.81rem;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+    }
+    .bsim-notice.err {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+    }
+
+    .bsim-ctrl-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.85rem 1.1rem;
+      align-items: start;
+    }
+    .bsim-field { display: flex; flex-direction: column; gap: 0.35rem; }
+    .bsim-field label {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted, #94a3b8);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .bsim-field label span.val {
+      color: #f8fafc;
+      font-size: 0.86rem;
+      text-transform: none;
+      letter-spacing: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .bsim-pills { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+    .bsim-pbtn {
+      appearance: none;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(15, 23, 42, 0.45);
+      color: #cbd5e1;
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.28rem 0.55rem;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .bsim-pbtn:hover { border-color: rgba(56, 189, 248, 0.55); color: #f8fafc; }
+    .bsim-pbtn.active {
+      background: rgba(56, 189, 248, 0.25);
+      border-color: rgba(56, 189, 248, 0.65);
+      color: #f8fafc;
+    }
+    .bsim-input, .bsim-select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 0.38rem 0.55rem;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(15, 23, 42, 0.6);
+      color: #f8fafc;
+      font: inherit;
+      font-size: 0.86rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .bsim-range { width: 100%; accent-color: #38bdf8; cursor: pointer; margin: 0.15rem 0; }
+    .bsim-quote-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; }
+    .bsim-stc-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem; margin-top: 0.15rem; font-size: 0.76rem; color: var(--muted, #94a3b8); }
+    .bsim-linkbtn {
+      appearance: none;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      font: inherit;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.16rem 0.45rem;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .bsim-linkbtn:hover { background: rgba(56, 189, 248, 0.24); }
+
+    .bsim-adv {
+      margin-top: 0.9rem;
+      padding-top: 0.7rem;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .bsim-adv summary {
+      cursor: pointer;
+      font-size: 0.83rem;
+      font-weight: 600;
+      color: #7dd3fc;
+      user-select: none;
+    }
+    .bsim-adv-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.65rem 0.85rem;
+      margin-top: 0.75rem;
+    }
+    .bsim-adv-head {
+      grid-column: 1 / -1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted, #94a3b8);
+      margin-top: 0.35rem;
+      padding-bottom: 0.2rem;
+      border-bottom: 1px dashed rgba(148, 163, 184, 0.2);
+    }
+
+    .bsim-kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 0.75rem;
+    }
+    .bsim-kpi {
+      padding: 0.85rem 0.95rem;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .bsim-kpi-lbl {
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted, #94a3b8);
+    }
+    .bsim-kpi-val {
+      font-size: 1.38rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }
+    .bsim-kpi-val.pos { color: #6ee7b7; }
+    .bsim-kpi-val.warn { color: #fcd34d; }
+    .bsim-kpi-val.neg { color: #fca5a5; }
+    .bsim-kpi-sub { font-size: 0.76rem; color: var(--muted, #94a3b8); line-height: 1.35; }
+
+    .bsim-two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 1rem;
+    }
+    .bsim-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.65rem;
+    }
+    .bsim-card-head h3 { margin: 0; font-size: 1rem; }
+    .bsim-card-sub { font-size: 0.78rem; color: var(--muted, #94a3b8); margin-top: 0.15rem; }
+    .bsim-chart-box { position: relative; height: 290px; width: 100%; }
+    .bsim-chart-box.tall { height: 320px; }
+    .bsim-chart-box.short { height: 220px; }
+
+    .bsim-wlist { display: flex; flex-direction: column; gap: 0.65rem; margin-top: 0.4rem; }
+    .bsim-wrow {
+      padding: 0.55rem 0.7rem;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.42);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .bsim-wrow.match { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.08); }
+    .bsim-wtop {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-size: 0.82rem;
+      margin-bottom: 0.32rem;
+    }
+    .bsim-wtrack {
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.18);
+      overflow: hidden;
+    }
+    .bsim-wfill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+    .bsim-wfill.ok { background: #10b981; }
+    .bsim-wfill.warn { background: #f59e0b; }
+    .bsim-wfill.over { background: #ef4444; }
+
+    .bsim-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .bsim-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .bsim-table th, .bsim-table td {
+      padding: 0.45rem 0.55rem;
+      text-align: right;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .bsim-table th:first-child, .bsim-table td:first-child { text-align: left; }
+    .bsim-table th {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted, #94a3b8);
+    }
+    .bsim-table tbody tr.clickable { cursor: pointer; }
+    .bsim-table tbody tr.clickable:hover { background: rgba(56, 189, 248, 0.08); }
+    .bsim-table tbody tr.selected { background: rgba(56, 189, 248, 0.18); font-weight: 600; }
+    .bsim-muted { color: var(--muted, #94a3b8); }
+    .bsim-foot { font-size: 0.75rem; color: var(--muted, #94a3b8); margin-top: 0.55rem; line-height: 1.4; }
+    @media (max-width: 640px) {
+      .bsim-two-col { grid-template-columns: 1fr; }
+      .bsim-chart-box { height: 250px; }
+      .bsim-chart-box.tall { height: 270px; }
+    }
+  </style>
+
 </head>
 <body>
   <main class="wrap">
@@ -34,7 +369,277 @@
       </nav>
     </header>
 
-    <section class="card" id="energy-card">
+        <div class="bsim-subnav" id="energy-subnav" role="tablist" aria-label="Energy page view">
+      <button type="button" class="bsim-subtab active" role="tab" aria-selected="true" data-subtab="live">⚡ Live &amp; AGL Bill</button>
+      <button type="button" class="bsim-subtab" role="tab" aria-selected="false" data-subtab="battery">🔋 Battery Simulator</button>
+    </div>
+
+    <div id="battery-sim-view" hidden>
+      <!-- 1. Verdict & Seasonality Banner -->
+      <section class="card" id="bsim-verdict-card">
+        <div class="bsim-verdict-row">
+          <div class="bsim-verdict-main">
+            <span class="bsim-pill neutral" id="bsim-verdict-pill">Loading…</span>
+            <span class="bsim-verdict-text" id="bsim-verdict-detail">Replaying 1-minute HK1000 history…</span>
+          </div>
+          <div class="bsim-targets" id="bsim-targets"></div>
+        </div>
+        <div class="bsim-meta-bar">
+          <span id="bsim-window-txt">Window: --</span>
+          <span id="bsim-parity-txt">Parity: --</span>
+          <span id="bsim-baseline-txt">Baseline: --</span>
+          <span id="bsim-seasons-wrap">
+            <span class="bsim-season-chip" data-season="summer">Sum 0d</span>
+            <span class="bsim-season-chip" data-season="autumn">Aut 0d</span>
+            <span class="bsim-season-chip" data-season="winter">Win 0d</span>
+            <span class="bsim-season-chip" data-season="spring">Spr 0d</span>
+          </span>
+          <span id="bsim-cache-txt" class="bsim-muted"></span>
+        </div>
+        <div class="bsim-notice" id="bsim-notice" hidden></div>
+      </section>
+
+      <!-- 2. Controls Bar -->
+      <section class="card" id="bsim-controls-card">
+        <div class="bsim-card-head">
+          <div>
+            <h3>Battery Sizing &amp; Quote Assumptions</h3>
+            <div class="bsim-card-sub">Replays measured net grid flow (<code>meter_archive.grid_export_w</code>) — independent of the ABB estimator.</div>
+          </div>
+          <div class="bsim-pills">
+            <button type="button" class="bsim-pbtn" id="bsim-btn-recalc" title="Bypass cache and re-read meter_archive">↻ Refresh Series</button>
+            <button type="button" class="bsim-pbtn" id="bsim-btn-reset">Reset Defaults</button>
+          </div>
+        </div>
+
+        <div class="bsim-ctrl-grid">
+          <div class="bsim-field">
+            <label>Lookback Window</label>
+            <div class="bsim-pills" id="bsim-days-pills">
+              <button type="button" class="bsim-pbtn" data-days="30">30d</button>
+              <button type="button" class="bsim-pbtn" data-days="60">60d</button>
+              <button type="button" class="bsim-pbtn" data-days="90">90d</button>
+              <button type="button" class="bsim-pbtn" data-days="180">180d</button>
+              <button type="button" class="bsim-pbtn" data-days="365">365d</button>
+              <button type="button" class="bsim-pbtn active" data-days="all">All</button>
+            </div>
+            <label style="margin-top:0.35rem;">Coupling Mode</label>
+            <div class="bsim-pills" id="bsim-coupling-pills">
+              <button type="button" class="bsim-pbtn active" data-coupling="whole_home">Whole-Home (GW + ABB)</button>
+              <button type="button" class="bsim-pbtn" data-coupling="goodwe_only">GoodWe Only</button>
+            </div>
+          </div>
+
+          <div class="bsim-field">
+            <label>Usable Capacity <span class="val" id="bsim-cap-val">15.0 kWh</span></label>
+            <input type="range" class="bsim-range" id="bsim-cap-slider" min="2" max="60" step="0.5" value="15" />
+            <div class="bsim-pills" id="bsim-cap-pills">
+              <button type="button" class="bsim-pbtn" data-cap="5">5</button>
+              <button type="button" class="bsim-pbtn" data-cap="10">10</button>
+              <button type="button" class="bsim-pbtn" data-cap="13.5">13.5</button>
+              <button type="button" class="bsim-pbtn active" data-cap="15">15</button>
+              <button type="button" class="bsim-pbtn" data-cap="20">20</button>
+              <button type="button" class="bsim-pbtn" data-cap="25">25</button>
+              <button type="button" class="bsim-pbtn" data-cap="30">30</button>
+            </div>
+          </div>
+
+          <div class="bsim-field">
+            <label>Inverter Power Cap <span class="val" id="bsim-kw-val">5 / 5 kW</span></label>
+            <div class="bsim-pills" id="bsim-kw-pills">
+              <button type="button" class="bsim-pbtn active" data-kw="5">5 kW</button>
+              <button type="button" class="bsim-pbtn" data-kw="7">7 kW</button>
+              <button type="button" class="bsim-pbtn" data-kw="10">10 kW</button>
+            </div>
+            <label style="margin-top:0.35rem;">Target Payback <span class="val" id="bsim-target-val">6.0 yr</span></label>
+            <input type="range" class="bsim-range" id="bsim-target-slider" min="3" max="12" step="0.5" value="6" />
+          </div>
+
+          <div class="bsim-field">
+            <label>Quote Price (AUD) <span class="val" id="bsim-net-val">Net: $13,560</span></label>
+            <div class="bsim-quote-row">
+              <input type="number" class="bsim-input" id="bsim-gross" min="0" max="150000" step="50" value="16631" title="Gross installed quote (AUD)" placeholder="Gross $" />
+              <input type="number" class="bsim-input" id="bsim-rebate" min="0" max="50000" step="10" value="3071" title="Total rebate / STC discount (AUD)" placeholder="Rebate $" />
+            </div>
+            <div class="bsim-stc-row">
+              <span>Gross − Rebate</span>
+              <span>
+                <button type="button" class="bsim-linkbtn" id="bsim-stc-jan27">Jan '27 STC</button>
+                <button type="button" class="bsim-linkbtn" id="bsim-stc-dec26">Dec '26 STC</button>
+              </span>
+            </div>
+            <label style="margin-top:0.25rem;">Seasonal Factor <span class="val" id="bsim-season-val">0.85×</span></label>
+            <input type="range" class="bsim-range" id="bsim-season-slider" min="0.60" max="1.20" step="0.05" value="0.85" />
+          </div>
+        </div>
+
+        <details class="bsim-adv" id="bsim-adv-drawer">
+          <summary>Advanced Physics, Financial &amp; AGL Tariff Overrides</summary>
+          <div class="bsim-adv-grid">
+            <div class="bsim-adv-head"><span>Battery &amp; Inverter Physics</span></div>
+            <div class="bsim-field"><label>Max Charge (kW)</label><input type="number" class="bsim-input" id="bsim-chg-kw" min="1" max="15" step="0.5" value="5" /></div>
+            <div class="bsim-field"><label>Max Discharge (kW)</label><input type="number" class="bsim-input" id="bsim-dis-kw" min="1" max="15" step="0.5" value="5" /></div>
+            <div class="bsim-field"><label>Round-Trip Eff (%)</label><input type="number" class="bsim-input" id="bsim-rte" min="70" max="98" step="1" value="90" /></div>
+            <div class="bsim-field"><label>Backup Reserve (%)</label><input type="number" class="bsim-input" id="bsim-reserve" min="0" max="50" step="5" value="10" /></div>
+            <div class="bsim-field"><label>Idle Tare Loss (W)</label><input type="number" class="bsim-input" id="bsim-idle" min="0" max="250" step="5" value="0" /></div>
+
+            <div class="bsim-adv-head"><span>Financial Horizon &amp; Sweep Cost Curve</span></div>
+            <div class="bsim-field"><label>LFP Fade (%/yr)</label><input type="number" class="bsim-input" id="bsim-deg" min="0" max="5" step="0.25" value="2" /></div>
+            <div class="bsim-field"><label>Tariff Esc (%/yr)</label><input type="number" class="bsim-input" id="bsim-esc" min="0" max="10" step="0.5" value="0" /></div>
+            <div class="bsim-field"><label>Offset / HISA (%/yr)</label><input type="number" class="bsim-input" id="bsim-offset" min="0" max="12" step="0.25" value="5.5" /></div>
+            <div class="bsim-field"><label>Horizon (yrs)</label><input type="number" class="bsim-input" id="bsim-horizon" min="5" max="20" step="1" value="15" /></div>
+            <div class="bsim-field"><label>Sweep Base ($)</label><input type="number" class="bsim-input" id="bsim-base-cost" min="0" max="50000" step="100" placeholder="Auto ($3,000)" /></div>
+            <div class="bsim-field"><label>Sweep $/kWh</label><input type="number" class="bsim-input" id="bsim-per-kwh" min="0" max="5000" step="25" placeholder="Auto ($650)" /></div>
+
+            <div class="bsim-adv-head">
+              <span>AGL Tariff Overrides (<span id="bsim-tariff-src">env_default</span>)</span>
+              <button type="button" class="bsim-linkbtn" id="bsim-tariff-reset">Reset to .env</button>
+            </div>
+            <div class="bsim-field"><label>Usage (c/kWh)</label><input type="number" class="bsim-input" id="bsim-t-usage" min="0" max="300" step="0.01" placeholder="36.64" /></div>
+            <div class="bsim-field"><label>Supply (c/day)</label><input type="number" class="bsim-input" id="bsim-t-supply" min="0" max="1000" step="0.01" placeholder="149.77" /></div>
+            <div class="bsim-field"><label>FiT T1 (c/kWh)</label><input type="number" class="bsim-input" id="bsim-t-t1c" min="0" max="150" step="0.1" placeholder="8.0" /></div>
+            <div class="bsim-field"><label>FiT T1 Cap (kWh/d)</label><input type="number" class="bsim-input" id="bsim-t-t1k" min="0" max="100" step="0.5" placeholder="8.0" /></div>
+            <div class="bsim-field"><label>FiT T2 (c/kWh)</label><input type="number" class="bsim-input" id="bsim-t-t2c" min="0" max="150" step="0.1" placeholder="2.0" /></div>
+          </div>
+        </details>
+      </section>
+
+      <!-- 3. 6-Card KPI Strip -->
+      <section class="bsim-kpis" id="bsim-kpis"></section>
+
+      <!-- 4. Capacity Sweep Chart + Day Replay -->
+      <section class="card">
+        <div class="bsim-card-head">
+          <div>
+            <h3>Interactive Day Replay (5-Min Averages)</h3>
+            <div class="bsim-card-sub" id="bsim-trace-sub">Shaded band marks the 09:30–13:05 AEST HWS timer window. Physics runs at 1-minute resolution.</div>
+          </div>
+          <div class="bsim-pills" style="align-items:center;">
+            <button type="button" class="bsim-pbtn" data-qdate="latest">Latest</button>
+            <button type="button" class="bsim-pbtn" data-qdate="best_solar">Best Solar</button>
+            <button type="button" class="bsim-pbtn" data-qdate="most_overcast">Most Overcast</button>
+            <button type="button" class="bsim-pbtn" data-qdate="peak_load">Peak Load</button>
+            <select class="bsim-select" id="bsim-date-select" style="width:auto; min-width:130px;"></select>
+          </div>
+        </div>
+        <div class="bsim-chart-box tall"><canvas id="bsim-trace-chart"></canvas></div>
+      </section>
+
+      <div class="bsim-two-col">
+        <section class="card">
+          <div class="bsim-card-head">
+            <div>
+              <h3>Capacity Sweep (5–30 kWh)</h3>
+              <div class="bsim-card-sub">Click any bar to select that battery size.</div>
+            </div>
+            <div class="bsim-pills" id="bsim-sweep-mode">
+              <button type="button" class="bsim-pbtn active" data-smode="savings">Savings &amp; Payback</button>
+              <button type="button" class="bsim-pbtn" data-smode="target">Worth It Yet?</button>
+            </div>
+          </div>
+          <div class="bsim-chart-box"><canvas id="bsim-sweep-chart"></canvas></div>
+        </section>
+
+        <section class="card">
+          <div class="bsim-card-head">
+            <div>
+              <h3>Cumulative Net Wealth vs. Offset / HISA</h3>
+              <div class="bsim-card-sub" id="bsim-cf-sub">Net profit after paying back capital vs. compound interest if cash stays in offset.</div>
+            </div>
+          </div>
+          <div class="bsim-chart-box"><canvas id="bsim-cf-chart"></canvas></div>
+        </section>
+      </div>
+
+      <!-- 5. Warranty Throughput + Monthly Strip -->
+      <div class="bsim-two-col">
+        <section class="card">
+          <div class="bsim-card-head">
+            <div>
+              <h3>10-Year Warranty Throughput Check</h3>
+              <div class="bsim-card-sub" id="bsim-warranty-sub">Projected cumulative AC discharge vs. published brand caps.</div>
+            </div>
+          </div>
+          <div class="bsim-wlist" id="bsim-warranty-list"></div>
+          <div class="bsim-foot">*Powerwall 3 covers unlimited cycles for solar self-consumption &amp; backup. Some brands meter throughput on the DC side (~5% higher). Highlighted rows sit within ±3 kWh of your selected size.</div>
+        </section>
+
+        <section class="card" id="bsim-monthly-card">
+          <div class="bsim-card-head">
+            <div>
+              <h3>Seasonal / Monthly Replay Trend</h3>
+              <div class="bsim-card-sub" id="bsim-monthly-sub">Average daily savings ($/day) per calendar month.</div>
+            </div>
+          </div>
+          <div class="bsim-chart-box short" id="bsim-monthly-chart-wrap" hidden><canvas id="bsim-monthly-chart"></canvas></div>
+          <div class="bsim-table-wrap" id="bsim-monthly-table-wrap"></div>
+        </section>
+      </div>
+
+      <!-- 6. Sweep Comparison Table -->
+      <section class="card">
+        <div class="bsim-card-head">
+          <div>
+            <h3>Size-by-Size Replay Table</h3>
+            <div class="bsim-card-sub">Click a row to load that capacity. Auto costs use illustrative <code>$3,000 + $650/kWh − Jan '27 STC</code> except your selected quote row.</div>
+          </div>
+        </div>
+        <div class="bsim-table-wrap">
+          <table class="bsim-table" id="bsim-sweep-table">
+            <thead>
+              <tr>
+                <th>Size (Use)</th>
+                <th>Imp Cut</th>
+                <th>T1 %</th>
+                <th>Arb</th>
+                <th>$/day</th>
+                <th>$/yr (Adj)</th>
+                <th>+$/kWh</th>
+                <th>Cyc/yr</th>
+                <th>Full / Emp</th>
+                <th>ClpC / D</th>
+                <th>Est. Net $</th>
+                <th>Max Buy*</th>
+                <th>Payback</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="bsim-foot">
+          *Max Buy shows the maximum net installed price that pays back within your target horizon with LFP fade &amp; tariff escalation applied.
+          Note: 1-minute averages smooth brief sub-minute spikes (~1–2% clipping variance); GoodWe DC oversize clipping above 5 kW is excluded.
+        </div>
+      </section>
+
+      <!-- 7. Collapsible Daily Breakdown -->
+      <section class="card">
+        <details id="bsim-daily-drawer">
+          <summary style="cursor:pointer; font-weight:600; color:#7dd3fc;">Daily Replay Ledger (<span id="bsim-daily-count">0</span> complete days)</summary>
+          <div class="bsim-table-wrap" style="margin-top:0.75rem;">
+            <table class="bsim-table" id="bsim-daily-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Rows</th>
+                  <th>Imp 0→1</th>
+                  <th>Saved</th>
+                  <th>Exp 0→1</th>
+                  <th>T1 Lost</th>
+                  <th>Saved $</th>
+                  <th>Min / Max / End SoC</th>
+                  <th>ClpC</th>
+                  <th>ClpD</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+    </div>
+
+<section class="card" id="energy-card">
       <div class="en-head">
         <div class="en-title-wrap">
           <h3 class="en-title">⚡ Live Grid &amp; AGL Solar Savers</h3>
@@ -986,6 +1591,1023 @@
         });
       });
     })();
+  </script>  <script id="battery-sim-script">
+    (function () {
+      const DEFAULTS = {
+        days: "all",
+        capacity_kwh: 15.0,
+        max_charge_kw: 5.0,
+        max_discharge_kw: 5.0,
+        coupling: "whole_home",
+        gross_aud: 16631,
+        rebate_aud: 3071,
+        seasonal_factor: 0.85,
+        target_payback_yr: 6.0,
+        reserve_pct: 10.0,
+        rte_pct: 90.0,
+        idle_w: 0.0,
+        degradation_pct: 2.0,
+        tariff_esc_pct: 0.0,
+        offset_rate_pct: 5.5,
+        horizon_years: 15,
+      };
+
+      let activeTab = "live";
+      let sweepMode = "savings";
+      let selectedTraceDate = null;
+      let loadedOnce = false;
+      let lastData = null;
+      let debounceTimer = null;
+      let inflightCtrl = null;
+      let reqSeq = 0;
+
+      const charts = { trace: null, sweep: null, cf: null, monthly: null };
+
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s == null ? "" : s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      const fmtAud = (v, dec = 0) => {
+        if (v == null || Number.isNaN(Number(v))) return "--";
+        const n = Number(v);
+        const sign = n < 0 ? "−" : "";
+        return sign + "$" + Math.abs(n).toLocaleString("en-AU", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+      };
+      const fmtAudSigned = (v, dec = 0) => {
+        if (v == null || Number.isNaN(Number(v))) return "--";
+        const n = Number(v);
+        const sign = n > 0 ? "+" : n < 0 ? "−" : "";
+        return sign + "$" + Math.abs(n).toLocaleString("en-AU", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+      };
+      const fmtNum = (v, dec = 1) => (v == null || Number.isNaN(Number(v)) ? "--" : Number(v).toFixed(dec));
+      const fmtYr = (v) => (v == null || Number.isNaN(Number(v)) ? ">25y" : Number(v).toFixed(1) + "y");
+
+      function calcStcFallback(capKwh, factor) {
+        const c = Math.max(0, Number(capKwh) || 0);
+        const w = Math.min(c, 14) + Math.min(Math.max(0, c - 14), 14) * 0.6 + Math.min(Math.max(0, c - 28), 22) * 0.15;
+        return Math.floor(w * factor) * 37;
+      }
+
+      function getChartColors() {
+        const txt = "#cbd5e1";
+        const grid = "rgba(148, 163, 184, 0.14)";
+        return { txt, grid };
+      }
+
+      function readState() {
+        const numOr = (id, fb) => {
+          const el = $(id);
+          if (!el || el.value === "") return fb;
+          const v = Number(el.value);
+          return Number.isFinite(v) ? v : fb;
+        };
+        const optNum = (id) => {
+          const el = $(id);
+          if (!el || el.value.trim() === "") return null;
+          const v = Number(el.value);
+          return Number.isFinite(v) ? v : null;
+        };
+        const activeDaysBtn = document.querySelector("#bsim-days-pills .bsim-pbtn.active");
+        const activeCoupBtn = document.querySelector("#bsim-coupling-pills .bsim-pbtn.active");
+        const gross = Math.max(0, numOr("bsim-gross", DEFAULTS.gross_aud));
+        const rebate = Math.max(0, numOr("bsim-rebate", DEFAULTS.rebate_aud));
+        return {
+          days: activeDaysBtn ? activeDaysBtn.dataset.days : "all",
+          capacity_kwh: numOr("bsim-cap-slider", DEFAULTS.capacity_kwh),
+          max_charge_kw: numOr("bsim-chg-kw", DEFAULTS.max_charge_kw),
+          max_discharge_kw: numOr("bsim-dis-kw", DEFAULTS.max_discharge_kw),
+          coupling: activeCoupBtn ? activeCoupBtn.dataset.coupling : "whole_home",
+          gross_aud: gross,
+          rebate_aud: rebate,
+          net_cost_aud: Math.max(0, Math.round((gross - rebate) * 100) / 100),
+          seasonal_factor: numOr("bsim-season-slider", DEFAULTS.seasonal_factor),
+          target_payback_yr: numOr("bsim-target-slider", DEFAULTS.target_payback_yr),
+          reserve_pct: numOr("bsim-reserve", DEFAULTS.reserve_pct),
+          rte_pct: numOr("bsim-rte", DEFAULTS.rte_pct),
+          idle_w: numOr("bsim-idle", DEFAULTS.idle_w),
+          degradation_pct: numOr("bsim-deg", DEFAULTS.degradation_pct),
+          tariff_esc_pct: numOr("bsim-esc", DEFAULTS.tariff_esc_pct),
+          offset_rate_pct: numOr("bsim-offset", DEFAULTS.offset_rate_pct),
+          horizon_years: Math.round(numOr("bsim-horizon", DEFAULTS.horizon_years)),
+          base_install_aud: optNum("bsim-base-cost"),
+          per_kwh_aud: optNum("bsim-per-kwh"),
+          usage_c: optNum("bsim-t-usage"),
+          supply_c: optNum("bsim-t-supply"),
+          fit_t1_c: optNum("bsim-t-t1c"),
+          fit_t1_kwh: optNum("bsim-t-t1k"),
+          fit_t2_c: optNum("bsim-t-t2c"),
+        };
+      }
+
+      function syncReadouts() {
+        const s = readState();
+        $("bsim-cap-val").textContent = s.capacity_kwh.toFixed(1) + " kWh";
+        $("bsim-kw-val").textContent = `${s.max_charge_kw} / ${s.max_discharge_kw} kW`;
+        $("bsim-target-val").textContent = s.target_payback_yr.toFixed(1) + " yr";
+        $("bsim-season-val").textContent = s.seasonal_factor.toFixed(2) + "×";
+        $("bsim-net-val").textContent = "Net: " + fmtAud(s.net_cost_aud, 0);
+
+        document.querySelectorAll("#bsim-cap-pills .bsim-pbtn").forEach((b) => {
+          b.classList.toggle("active", Math.abs(Number(b.dataset.cap) - s.capacity_kwh) < 1e-6);
+        });
+        document.querySelectorAll("#bsim-kw-pills .bsim-pbtn").forEach((b) => {
+          const k = Number(b.dataset.kw);
+          b.classList.toggle("active", Math.abs(k - s.max_charge_kw) < 1e-6 && Math.abs(k - s.max_discharge_kw) < 1e-6);
+        });
+      }
+
+      function buildUrl(forceRefresh) {
+        const s = readState();
+        const isDefault =
+          !forceRefresh &&
+          !selectedTraceDate &&
+          s.days === "all" &&
+          Math.abs(s.capacity_kwh - 15.0) < 1e-6 &&
+          Math.abs(s.max_charge_kw - 5.0) < 1e-6 &&
+          Math.abs(s.max_discharge_kw - 5.0) < 1e-6 &&
+          s.coupling === "whole_home" &&
+          Math.abs(s.net_cost_aud - 13560.0) < 1e-6 &&
+          Math.abs(s.seasonal_factor - 0.85) < 1e-6 &&
+          Math.abs(s.target_payback_yr - 6.0) < 1e-6 &&
+          Math.abs(s.reserve_pct - 10.0) < 1e-6 &&
+          Math.abs(s.rte_pct - 90.0) < 1e-6 &&
+          Math.abs(s.idle_w) < 1e-6 &&
+          Math.abs(s.degradation_pct - 2.0) < 1e-6 &&
+          Math.abs(s.tariff_esc_pct) < 1e-6 &&
+          Math.abs(s.offset_rate_pct - 5.5) < 1e-6 &&
+          s.horizon_years === 15 &&
+          s.base_install_aud === null &&
+          s.per_kwh_aud === null &&
+          s.usage_c === null &&
+          s.supply_c === null &&
+          s.fit_t1_c === null &&
+          s.fit_t1_kwh === null &&
+          s.fit_t2_c === null;
+
+        if (isDefault) return "/api/home/energy/battery-sim";
+
+        const p = new URLSearchParams();
+        p.set("days", s.days);
+        p.set("capacity_kwh", String(s.capacity_kwh));
+        p.set("max_charge_kw", String(s.max_charge_kw));
+        p.set("max_discharge_kw", String(s.max_discharge_kw));
+        p.set("coupling", s.coupling);
+        p.set("net_cost_aud", String(s.net_cost_aud));
+        p.set("seasonal_factor", String(s.seasonal_factor));
+        p.set("target_payback_yr", String(s.target_payback_yr));
+        p.set("reserve_pct", String(s.reserve_pct));
+        p.set("rte_pct", String(s.rte_pct));
+        p.set("idle_w", String(s.idle_w));
+        p.set("degradation_pct", String(s.degradation_pct));
+        p.set("tariff_esc_pct", String(s.tariff_esc_pct));
+        p.set("offset_rate_pct", String(s.offset_rate_pct));
+        p.set("horizon_years", String(s.horizon_years));
+        if (s.base_install_aud !== null && s.per_kwh_aud !== null) {
+          p.set("base_install_aud", String(s.base_install_aud));
+          p.set("per_kwh_aud", String(s.per_kwh_aud));
+          p.set("rebate_aud", String(s.rebate_aud));
+        }
+        if (selectedTraceDate) p.set("trace_date", selectedTraceDate);
+        if (s.usage_c !== null) p.set("usage_c", String(s.usage_c));
+        if (s.supply_c !== null) p.set("supply_c", String(s.supply_c));
+        if (s.fit_t1_c !== null) p.set("fit_t1_c", String(s.fit_t1_c));
+        if (s.fit_t1_kwh !== null) p.set("fit_t1_kwh", String(s.fit_t1_kwh));
+        if (s.fit_t2_c !== null) p.set("fit_t2_c", String(s.fit_t2_c));
+        if (forceRefresh) p.set("refresh", "true");
+        return "/api/home/energy/battery-sim?" + p.toString();
+      }
+
+      function showNotice(msg, isErr) {
+        const el = $("bsim-notice");
+        if (!msg) {
+          el.hidden = true;
+          el.textContent = "";
+          el.classList.remove("err");
+          return;
+        }
+        el.textContent = msg;
+        el.classList.toggle("err", !!isErr);
+        el.hidden = false;
+      }
+
+      function scheduleFetch(delayMs = 280, forceRefresh = false) {
+        syncReadouts();
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => fetchSimulation(forceRefresh), delayMs);
+      }
+
+      async function fetchSimulation(forceRefresh = false) {
+        const mySeq = ++reqSeq;
+        if (inflightCtrl) inflightCtrl.abort();
+        inflightCtrl = new AbortController();
+
+        const pill = $("bsim-verdict-pill");
+        if (!loadedOnce) {
+          pill.className = "bsim-pill neutral";
+          pill.textContent = "Loading…";
+        }
+        try {
+          const resp = await fetch(buildUrl(forceRefresh), {
+            credentials: "same-origin",
+            signal: inflightCtrl.signal,
+          });
+          if (mySeq !== reqSeq) return;
+          if (resp.status === 401 || resp.status === 403) {
+            showNotice("Session expired — please sign in again to access /home/energy.", true);
+            return;
+          }
+          if (!resp.ok) {
+            let detail = `HTTP ${resp.status}`;
+            try {
+              const j = await resp.json();
+              if (j && j.detail) detail = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+            } catch (_) {}
+            showNotice(`Battery simulator request failed: ${detail}`, true);
+            pill.className = "bsim-pill neutral";
+            pill.textContent = "Error";
+            return;
+          }
+          const data = await resp.json();
+          if (mySeq !== reqSeq) return;
+          loadedOnce = true;
+          lastData = data;
+          renderAll(data);
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          showNotice(`Network error loading battery simulator: ${err.message || err}`, true);
+        }
+      }
+
+      function renderAll(data) {
+        if (!data || !data.ok) {
+          const m = (data && data.meta) || {};
+          $("bsim-verdict-pill").className = "bsim-pill neutral";
+          $("bsim-verdict-pill").textContent = "No Complete Days";
+          $("bsim-verdict-detail").textContent = "Waiting for at least one full AEST calendar day (≥95% coverage) in meter_archive.";
+          showNotice(`Complete days: ${m.complete_days || 0} (excluded partial/today: ${m.excluded_days || 0}).`, false);
+          return;
+        }
+
+        const { meta, baseline, selected, verdict, warranty, sweep, monthly, daily, trace, cashflow } = data;
+
+        // Update tariff placeholders from active .env config
+        if (meta.tariff) {
+          $("bsim-t-usage").placeholder = meta.tariff.usage_c.toFixed(2);
+          $("bsim-t-supply").placeholder = meta.tariff.supply_c.toFixed(2);
+          $("bsim-t-t1c").placeholder = meta.tariff.fit_t1_c.toFixed(1);
+          $("bsim-t-t1k").placeholder = meta.tariff.fit_t1_kwh.toFixed(1);
+          $("bsim-t-t2c").placeholder = meta.tariff.fit_t2_c.toFixed(1);
+        }
+        $("bsim-tariff-src").textContent = meta.tariff_source || "env_default";
+
+        // Verdict banner
+        const pill = $("bsim-verdict-pill");
+        pill.className = "bsim-pill " + esc(verdict.code || "neutral");
+        pill.textContent = verdict.label || "--";
+        $("bsim-verdict-detail").textContent = verdict.detail || "";
+
+        $("bsim-targets").innerHTML =
+          `<div class="bsim-target-chip">Max ${esc(verdict.target_payback_yr)}yr buy: <strong>${fmtAud(verdict.max_buy_target_aud)}</strong></div>` +
+          `<div class="bsim-target-chip">Max 10yr warranty: <strong>${fmtAud(verdict.max_buy_10yr_aud)}</strong></div>` +
+          `<div class="bsim-target-chip">10yr vs. offset PV: <strong>${fmtAud(selected.max_buy_offset_pv_10yr_aud)}</strong></div>`;
+
+        // Metadata bar
+        $("bsim-window-txt").textContent =
+          `Window: ${meta.start_date} → ${meta.end_date} (${meta.complete_days} of ${meta.available_days} full d)`;
+        const par = meta.parity || {};
+        const impP = par.import_pct == null ? "--" : `${par.import_pct >= 0 ? "+" : ""}${par.import_pct.toFixed(2)}%`;
+        const expP = par.export_pct == null ? "--" : `${par.export_pct >= 0 ? "+" : ""}${par.export_pct.toFixed(2)}%`;
+        $("bsim-parity-txt").textContent = `HK1000 parity: Imp ${impP} / Exp ${expP}`;
+        $("bsim-baseline-txt").textContent =
+          `Baseline: ${baseline.import_kwh_day.toFixed(1)} imp / ${baseline.export_kwh_day.toFixed(1)} exp kWh/d (${fmtAud(baseline.bill_per_day_aud, 2)}/d)`;
+        $("bsim-cache-txt").textContent = `series:${meta.series_source} · cache:${meta.payload_cache || "miss"}`;
+
+        const sc = meta.season_counts || {};
+        const labels = { summer: "Sum", autumn: "Aut", winter: "Win", spring: "Spr" };
+        document.querySelectorAll("#bsim-seasons-wrap .bsim-season-chip").forEach((el) => {
+          const k = el.dataset.season;
+          const cnt = sc[k] || 0;
+          el.textContent = `${labels[k]} ${cnt}d`;
+          el.classList.toggle("has-data", cnt > 0);
+        });
+
+        // Confidence notice
+        if (meta.complete_days < 30) {
+          showNotice(
+            `Low seasonal confidence (${meta.complete_days} complete day${meta.complete_days === 1 ? "" : "s"} logged, ×${meta.annual_multiplier.toFixed(1)} annual multiplier). ` +
+            `Only ${(meta.seasons_present || []).join(", ")} is represented so far — adjust Seasonal Factor (currently ${meta.seasonal_factor.toFixed(2)}×) to avoid summer bias.`,
+            false
+          );
+        } else if (meta.complete_days < 90) {
+          showNotice(
+            `Medium seasonal confidence (${meta.complete_days} complete days across ${(meta.seasons_present || []).join(", ")}). Full confidence unlocks at 90+ days.`,
+            false
+          );
+        } else {
+          showNotice("", false);
+        }
+
+        // 6 KPI cards
+        const net10Cls = selected.net_10yr_curve_aud >= 0 ? "pos" : "neg";
+        const pbCls = selected.curve_breakeven_yr != null && selected.curve_breakeven_yr <= verdict.target_payback_yr
+          ? "pos" : selected.curve_breakeven_yr != null && selected.curve_breakeven_yr <= 10 ? "warn" : "neg";
+        const dropTxt = verdict.pct_drop_for_target > 0 ? `${verdict.pct_drop_for_target.toFixed(0)}% drop needed for ${verdict.target_payback_yr}y` : "At or below target price";
+        $("bsim-kpis").innerHTML = `
+          <div class="bsim-kpi">
+            <span class="bsim-kpi-lbl">Est. Annual Savings</span>
+            <span class="bsim-kpi-val pos">${fmtAud(selected.annual_savings_aud)}/yr</span>
+            <span class="bsim-kpi-sub">${fmtAud(selected.savings_per_day_aud, 2)}/d observed · raw ${fmtAud(selected.annual_savings_raw_aud)}/yr</span>
+          </div>
+          <div class="bsim-kpi">
+            <span class="bsim-kpi-lbl">Break-Even (Curve Fade)</span>
+            <span class="bsim-kpi-val ${pbCls}">${fmtYr(selected.curve_breakeven_yr)}</span>
+            <span class="bsim-kpi-sub">Simple ${fmtYr(selected.simple_payback_yr)} · linear ${fmtYr(selected.deg_breakeven_yr)} · ${esc(dropTxt)}</span>
+          </div>
+          <div class="bsim-kpi">
+            <span class="bsim-kpi-lbl">10-Yr Net / IRR</span>
+            <span class="bsim-kpi-val ${net10Cls}">${fmtAudSigned(selected.net_10yr_curve_aud)}</span>
+            <span class="bsim-kpi-sub">IRR ${selected.irr_10yr_curve_pct == null ? "--" : selected.irr_10yr_curve_pct.toFixed(1) + "%"} (linear ${fmtAudSigned(selected.net_10yr_aud)})</span>
+          </div>
+          <div class="bsim-kpi">
+            <span class="bsim-kpi-lbl">Grid Import Cut</span>
+            <span class="bsim-kpi-val">${selected.import_cut_pct.toFixed(0)}%</span>
+            <span class="bsim-kpi-sub">${selected.import_saved_kwh_day.toFixed(1)} saved · ${selected.import_remaining_kwh_day.toFixed(1)} kWh/d still bought</span>
+          </div>
+          <div class="bsim-kpi">
+            <span class="bsim-kpi-lbl">Effective Arbitrage</span>
+            <span class="bsim-kpi-val">${selected.effective_arb_c_kwh.toFixed(1)}c</span>
+            <span class="bsim-kpi-sub">ABB AC-charge uplift: ${fmtAudSigned(selected.abb_coupling_uplift_aud_yr)}/yr</span>
+          </div>
+          <div class="bsim-kpi">
+            <span class="bsim-kpi-lbl">Cycling &amp; Clipping</span>
+            <span class="bsim-kpi-val">${Math.round(selected.cycles_per_year)} cyc/yr</span>
+            <span class="bsim-kpi-sub">Full ${selected.pct_days_full.toFixed(0)}% · empty ${selected.pct_nights_empty.toFixed(0)}% · Clp ${selected.clipped_chg_kwh_day.toFixed(2)}/${selected.clipped_dis_kwh_day.toFixed(2)} kWh/d</span>
+          </div>
+        `;
+
+        // Date dropdown + quick-jump states
+        const selEl = $("bsim-date-select");
+        const curDate = (trace && trace.date) || (meta.quick_dates && meta.quick_dates.latest) || "";
+        selEl.innerHTML = [...daily]
+          .reverse()
+          .map((d) => `<option value="${esc(d.date)}"${d.date === curDate ? " selected" : ""}>${esc(d.date)} (${fmtAud(d.saved_aud, 2)})</option>`)
+          .join("");
+        document.querySelectorAll("[data-qdate]").forEach((btn) => {
+          const target = meta.quick_dates && meta.quick_dates[btn.dataset.qdate];
+          btn.classList.toggle("active", !!target && target === curDate);
+          btn.title = target ? `Jump to ${target}` : "";
+        });
+
+        renderTraceChart(trace, daily);
+        renderSweepChart(sweep, verdict.target_payback_yr);
+        renderCashflowChart(cashflow, meta.params.offset_rate_pct);
+        renderWarranty(warranty, selected.capacity_kwh);
+        renderMonthly(monthly);
+        renderSweepTable(sweep, verdict.target_payback_yr);
+        renderDailyTable(daily);
+      }
+
+      const hwsBandPlugin = {
+        id: "hwsBand",
+        beforeDatasetsDraw(chart) {
+          const labels = chart.data.labels || [];
+          const i0 = labels.indexOf("09:30");
+          const i1 = labels.indexOf("13:05");
+          if (i0 < 0 || i1 < 0) return;
+          const x = chart.scales.x;
+          const area = chart.chartArea;
+          if (!x || !area) return;
+          const left = x.getPixelForValue(i0);
+          const right = x.getPixelForValue(i1);
+          const ctx = chart.ctx;
+          ctx.save();
+          ctx.fillStyle = "rgba(251, 191, 36, 0.08)";
+          ctx.fillRect(left, area.top, right - left, area.bottom - area.top);
+          ctx.fillStyle = "rgba(251, 191, 36, 0.65)";
+          ctx.font = "600 10px system-ui, -apple-system, sans-serif";
+          ctx.fillText("HWS 09:30–13:05", left + 4, area.top + 12);
+          ctx.restore();
+        },
+      };
+
+      function destroyChart(key) {
+        if (charts[key]) {
+          charts[key].destroy();
+          charts[key] = null;
+        }
+      }
+
+      function renderTraceChart(trace, daily) {
+        if (!window.Chart || !trace) return;
+        const dRow = (daily || []).find((d) => d.date === trace.date);
+        $("bsim-trace-sub").textContent = dRow
+          ? `${trace.date}: Saved ${dRow.imp_saved_kwh.toFixed(1)} kWh (${fmtAud(dRow.saved_aud, 2)}) · SoC ${dRow.min_soc_pct.toFixed(0)}%–${dRow.max_soc_pct.toFixed(0)}% (end ${dRow.end_soc_pct.toFixed(0)}%) · shaded band = HWS timer`
+          : `Shaded band marks 09:30–13:05 AEST HWS timer window.`;
+
+        destroyChart("trace");
+        const { txt, grid } = getChartColors();
+        charts.trace = new Chart($("bsim-trace-chart"), {
+          type: "line",
+          plugins: [hwsBandPlugin],
+          data: {
+            labels: trace.labels,
+            datasets: [
+              {
+                label: "Baseline Grid (W)",
+                data: trace.raw_grid_w,
+                borderColor: "rgba(148, 163, 184, 0.7)",
+                borderDash: [4, 4],
+                borderWidth: 1.4,
+                pointRadius: 0,
+                tension: 0.15,
+                yAxisID: "yW",
+              },
+              {
+                label: "Battery (+Chg / −Dis W)",
+                data: trace.batt_w,
+                borderColor: "rgba(16, 185, 129, 0.9)",
+                backgroundColor: "rgba(16, 185, 129, 0.22)",
+                fill: true,
+                borderWidth: 1.5,
+                pointRadius: 0,
+                tension: 0.15,
+                yAxisID: "yW",
+              },
+              {
+                label: "Post-Battery Grid (W)",
+                data: trace.post_grid_w,
+                borderColor: "#38bdf8",
+                borderWidth: 1.8,
+                pointRadius: 0,
+                tension: 0.15,
+                yAxisID: "yW",
+              },
+              {
+                label: "SoC (%)",
+                data: trace.soc_pct,
+                borderColor: "#f59e0b",
+                borderWidth: 2,
+                pointRadius: 0,
+                tension: 0.2,
+                yAxisID: "ySoc",
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { labels: { color: txt, boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  label(ctx) {
+                    const v = ctx.parsed.y;
+                    if (v == null) return "";
+                    if (ctx.dataset.yAxisID === "ySoc") return ` SoC: ${v.toFixed(1)}%`;
+                    return ` ${ctx.dataset.label}: ${Math.round(v).toLocaleString("en-AU")} W`;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: {
+                ticks: { color: txt, maxTicksLimit: 13, font: { size: 10 } },
+                grid: { color: grid },
+              },
+              yW: {
+                position: "left",
+                title: { display: true, text: "Watts (+Export/Chg, −Import/Dis)", color: txt, font: { size: 11 } },
+                ticks: { color: txt, font: { size: 10 } },
+                grid: { color: grid },
+              },
+              ySoc: {
+                position: "right",
+                min: 0,
+                max: 100,
+                title: { display: true, text: "SoC (%)", color: "#fbbf24", font: { size: 11 } },
+                ticks: { color: "#fbbf24", callback: (v) => v + "%", font: { size: 10 } },
+                grid: { drawOnChartArea: false },
+              },
+            },
+          },
+        });
+      }
+
+      function renderSweepChart(sweep, targetYr) {
+        if (!window.Chart || !sweep || !sweep.length) return;
+        destroyChart("sweep");
+        const { txt, grid } = getChartColors();
+        const labels = sweep.map((r) => r.capacity_kwh + " kWh");
+
+        const onClick = (_evt, elems) => {
+          if (!elems || !elems.length) return;
+          const row = sweep[elems[0].index];
+          if (!row) return;
+          $("bsim-cap-slider").value = String(row.capacity_kwh);
+          scheduleFetch(40);
+        };
+
+        if (sweepMode === "target") {
+          charts.sweep = new Chart($("bsim-sweep-chart"), {
+            type: "bar",
+            data: {
+              labels,
+              datasets: [
+                {
+                  label: "Est. Net Cost ($)",
+                  data: sweep.map((r) => Math.round(r.est_net_cost_aud)),
+                  backgroundColor: sweep.map((r) => (r.is_selected ? "rgba(248, 113, 113, 0.85)" : "rgba(148, 163, 184, 0.55)")),
+                  borderRadius: 5,
+                },
+                {
+                  label: `Max ${targetYr}yr Buy Price ($)`,
+                  data: sweep.map((r) => Math.round(r.max_buy_target_aud)),
+                  backgroundColor: sweep.map((r) =>
+                    r.max_buy_target_aud >= r.est_net_cost_aud ? "rgba(16, 185, 129, 0.85)" : "rgba(56, 189, 248, 0.78)"
+                  ),
+                  borderRadius: 5,
+                },
+              ],
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              onClick,
+              plugins: {
+                legend: { labels: { color: txt, boxWidth: 12, font: { size: 11 } } },
+                tooltip: {
+                  callbacks: {
+                    afterBody(items) {
+                      const r = sweep[items[0].dataIndex];
+                      const gap = r.max_buy_target_aud - r.est_net_cost_aud;
+                      return `Gap: ${fmtAudSigned(gap)}  |  10yr max: ${fmtAud(r.max_buy_10yr_aud)}`;
+                    },
+                  },
+                },
+              },
+              scales: {
+                x: { ticks: { color: txt, font: { size: 10 } }, grid: { display: false } },
+                y: { ticks: { color: txt, callback: (v) => "$" + (v / 1000).toFixed(0) + "k", font: { size: 10 } }, grid: { color: grid } },
+              },
+            },
+          });
+          return;
+        }
+
+        charts.sweep = new Chart($("bsim-sweep-chart"), {
+          type: "bar",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "Annual Savings ($/yr)",
+                data: sweep.map((r) => Math.round(r.annual_savings_aud)),
+                backgroundColor: sweep.map((r) => (r.is_selected ? "rgba(16, 185, 129, 0.88)" : "rgba(56, 189, 248, 0.58)")),
+                borderRadius: 5,
+                yAxisID: "ySav",
+              },
+              {
+                type: "line",
+                label: "Simple Payback (yrs)",
+                data: sweep.map((r) => r.payback_yr),
+                borderColor: "#f59e0b",
+                backgroundColor: "#f59e0b",
+                borderWidth: 2,
+                pointRadius: 3.5,
+                tension: 0.25,
+                yAxisID: "yPb",
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            onClick,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { labels: { color: txt, boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  afterBody(items) {
+                    const r = sweep[items[0].dataIndex];
+                    return `Marginal: +${fmtAud(r.marginal_aud_per_kwh)}/yr per kWh · Full ${r.pct_days_full.toFixed(0)}%`;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: { ticks: { color: txt, font: { size: 10 } }, grid: { display: false } },
+              ySav: { position: "left", ticks: { color: txt, callback: (v) => "$" + v, font: { size: 10 } }, grid: { color: grid } },
+              yPb: {
+                position: "right",
+                min: 0,
+                ticks: { color: "#fbbf24", callback: (v) => v + "y", font: { size: 10 } },
+                grid: { drawOnChartArea: false },
+              },
+            },
+          },
+        });
+      }
+
+      function renderCashflowChart(cashflow, offsetPct) {
+        if (!window.Chart || !cashflow || !cashflow.length) return;
+        $("bsim-cf-sub").textContent =
+          `Net P&L after recovering upfront cost vs. leaving cash in an offset/HISA @ ${Number(offsetPct).toFixed(2)}%/yr.`;
+        destroyChart("cf");
+        const { txt, grid } = getChartColors();
+        charts.cf = new Chart($("bsim-cf-chart"), {
+          type: "line",
+          data: {
+            labels: cashflow.map((r) => "Y" + r.year),
+            datasets: [
+              {
+                label: "Battery (Curve Fade)",
+                data: cashflow.map((r) => Math.round(r.cum_deg_curve_aud)),
+                borderColor: "#10b981",
+                backgroundColor: "rgba(16, 185, 129, 0.14)",
+                fill: true,
+                borderWidth: 2.2,
+                pointRadius: 2,
+                tension: 0.2,
+              },
+              {
+                label: "Battery (Linear Fade)",
+                data: cashflow.map((r) => Math.round(r.cum_deg_aud)),
+                borderColor: "#38bdf8",
+                borderDash: [5, 4],
+                borderWidth: 1.6,
+                pointRadius: 0,
+                tension: 0.2,
+              },
+              {
+                label: "Battery (No Fade)",
+                data: cashflow.map((r) => Math.round(r.cum_simple_aud)),
+                borderColor: "rgba(148, 163, 184, 0.75)",
+                borderDash: [2, 3],
+                borderWidth: 1.4,
+                pointRadius: 0,
+              },
+              {
+                label: `Offset / HISA (${Number(offsetPct).toFixed(1)}%)`,
+                data: cashflow.map((r) => Math.round(r.offset_gain_aud)),
+                borderColor: "#f59e0b",
+                borderDash: [6, 3],
+                borderWidth: 2,
+                pointRadius: 0,
+                tension: 0.2,
+              },
+              {
+                label: "Break-Even ($0)",
+                data: cashflow.map(() => 0),
+                borderColor: "rgba(248, 250, 252, 0.35)",
+                borderWidth: 1,
+                pointRadius: 0,
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "index", intersect: false },
+            plugins: {
+              legend: { labels: { color: txt, boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  label(ctx) {
+                    if (ctx.dataset.label === "Break-Even ($0)") return "";
+                    return ` ${ctx.dataset.label}: ${fmtAudSigned(ctx.parsed.y)}`;
+                  },
+                },
+              },
+            },
+            scales: {
+              x: { ticks: { color: txt, font: { size: 10 } }, grid: { color: grid } },
+              y: {
+                ticks: { color: txt, callback: (v) => fmtAudSigned(v / 1000, 0) + "k", font: { size: 10 } },
+                grid: { color: grid },
+              },
+            },
+          },
+        });
+      }
+
+      function renderWarranty(w, capKwh) {
+        $("bsim-warranty-sub").textContent =
+          `Selected ${capKwh.toFixed(1)} kWh discharges ~${w.mwh_per_year.toFixed(2)} MWh/yr (${w.mwh_10yr.toFixed(1)} MWh over 10 yrs).`;
+        const rows = (w.references || []).map((r) => {
+          if (r.cap_mwh == null) {
+            return `
+              <div class="bsim-wrow${r.size_match ? " match" : ""}">
+                <div class="bsim-wtop">
+                  <span><strong>${esc(r.model)}</strong> <span class="bsim-muted">(${r.usable_kwh} kWh)</span></span>
+                  <span style="color:#6ee7b7;font-weight:600;">10.0 yr (Unlimited*)</span>
+                </div>
+                <div class="bsim-wtrack"><div class="bsim-wfill ok" style="width:100%;"></div></div>
+              </div>`;
+          }
+          const pct = Math.min(100, (w.mwh_10yr / r.cap_mwh) * 100);
+          const ratio = w.mwh_10yr / r.cap_mwh;
+          const cls = ratio > 1.0 ? "over" : ratio > 0.85 ? "warn" : "ok";
+          const tag = r.limited_by === "throughput"
+            ? `<span style="color:#fca5a5;font-weight:600;">${r.est_warranty_yr.toFixed(1)} yr cap</span>`
+            : `<span style="color:#6ee7b7;font-weight:600;">10.0 yr</span>`;
+          return `
+            <div class="bsim-wrow${r.size_match ? " match" : ""}">
+              <div class="bsim-wtop">
+                <span><strong>${esc(r.model)}</strong> <span class="bsim-muted">(${r.usable_kwh} kWh · ${r.cap_mwh} MWh)</span></span>
+                <span>${w.mwh_10yr.toFixed(1)} / ${r.cap_mwh} MWh · ${tag}</span>
+              </div>
+              <div class="bsim-wtrack"><div class="bsim-wfill ${cls}" style="width:${pct.toFixed(1)}%;"></div></div>
+            </div>`;
+        });
+        $("bsim-warranty-list").innerHTML = rows.join("");
+      }
+
+      function renderMonthly(monthly) {
+        const list = monthly || [];
+        const chartWrap = $("bsim-monthly-chart-wrap");
+        const tblWrap = $("bsim-monthly-table-wrap");
+        if (list.length >= 2 && window.Chart) {
+          chartWrap.hidden = false;
+          destroyChart("monthly");
+          const { txt, grid } = getChartColors();
+          charts.monthly = new Chart($("bsim-monthly-chart"), {
+            type: "bar",
+            data: {
+              labels: list.map((m) => m.month),
+              datasets: [{
+                label: "Avg Savings ($/day)",
+                data: list.map((m) => m.saved_per_day_aud),
+                backgroundColor: "rgba(56, 189, 248, 0.72)",
+                borderRadius: 5,
+              }],
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: { legend: { display: false } },
+              scales: {
+                x: { ticks: { color: txt, font: { size: 10 } }, grid: { display: false } },
+                y: { ticks: { color: txt, callback: (v) => "$" + v.toFixed(2), font: { size: 10 } }, grid: { color: grid } },
+              },
+            },
+          });
+          $("bsim-monthly-sub").textContent = `${list.length} calendar months logged — seasonal swings update automatically.`;
+        } else {
+          chartWrap.hidden = true;
+          destroyChart("monthly");
+          $("bsim-monthly-sub").textContent = "1 calendar month logged so far — comparison bars appear automatically from month 2.";
+        }
+        tblWrap.innerHTML = `
+          <table class="bsim-table" style="margin-top:0.5rem;">
+            <thead><tr><th>Month</th><th>Days</th><th>Imp/d</th><th>Saved/d</th><th>Exp/d</th><th>Bill/d</th><th>Save $/d</th></tr></thead>
+            <tbody>
+              ${list.map((m) => `
+                <tr>
+                  <td>${esc(m.month)}</td>
+                  <td>${m.days}</td>
+                  <td>${m.imp_before_d.toFixed(1)}</td>
+                  <td>${m.imp_saved_d.toFixed(1)}</td>
+                  <td>${m.exp_before_d.toFixed(1)}</td>
+                  <td>${fmtAud(m.baseline_bill_d, 2)}</td>
+                  <td style="color:#6ee7b7;font-weight:600;">${fmtAud(m.saved_per_day_aud, 2)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>`;
+      }
+
+      function renderSweepTable(sweep, targetYr) {
+        const thMax = document.querySelector("#bsim-sweep-table thead th:nth-child(12)");
+        if (thMax) thMax.textContent = `Max ${targetYr}y*`;
+        const tbody = document.querySelector("#bsim-sweep-table tbody");
+        tbody.innerHTML = (sweep || [])
+          .map((r) => `
+            <tr class="clickable${r.is_selected ? " selected" : ""}" data-pick-cap="${r.capacity_kwh}">
+              <td>${r.capacity_kwh.toFixed(1)} <span class="bsim-muted">(${r.usable_window_kwh.toFixed(1)})</span></td>
+              <td>${r.import_saved_kwh_day.toFixed(1)} <span class="bsim-muted">(${r.import_cut_pct.toFixed(0)}%)</span></td>
+              <td>${r.t1_share_pct.toFixed(0)}%</td>
+              <td>${r.effective_arb_c_kwh.toFixed(1)}c</td>
+              <td>${fmtAud(r.savings_per_day_aud, 2)}</td>
+              <td>${fmtAud(r.annual_savings_aud)}</td>
+              <td>+${fmtAud(r.marginal_aud_per_kwh)}</td>
+              <td>${Math.round(r.cycles_per_year)}</td>
+              <td>${r.pct_days_full.toFixed(0)}% / ${r.pct_nights_empty.toFixed(0)}%</td>
+              <td>${r.clipped_chg_kwh_day.toFixed(2)} / ${r.clipped_dis_kwh_day.toFixed(2)}</td>
+              <td>${fmtAud(r.est_net_cost_aud)}</td>
+              <td>${fmtAud(r.max_buy_target_aud)}</td>
+              <td>${fmtYr(r.payback_yr)}</td>
+            </tr>`)
+          .join("");
+      }
+
+      function renderDailyTable(daily) {
+        const list = daily || [];
+        $("bsim-daily-count").textContent = String(list.length);
+        const tbody = document.querySelector("#bsim-daily-table tbody");
+        tbody.innerHTML = [...list]
+          .reverse()
+          .map((d) => `
+            <tr class="clickable" data-pick-date="${esc(d.date)}">
+              <td>${esc(d.date)}</td>
+              <td>${d.rows}</td>
+              <td>${fmtNum(d.imp_before)}→${fmtNum(d.imp_after)}</td>
+              <td>${fmtNum(d.imp_saved_kwh)}</td>
+              <td>${fmtNum(d.exp_before)}→${fmtNum(d.exp_after)}</td>
+              <td>${fmtNum(d.t1_lost_kwh)}</td>
+              <td style="color:#6ee7b7;font-weight:600;">${fmtAud(d.saved_aud, 2)}</td>
+              <td>${d.min_soc_pct.toFixed(0)}% / ${d.max_soc_pct.toFixed(0)}% / ${d.end_soc_pct.toFixed(0)}%</td>
+              <td>${d.clip_chg_kwh.toFixed(2)}</td>
+              <td>${d.clip_dis_kwh.toFixed(2)}</td>
+            </tr>`)
+          .join("");
+      }
+
+      function setSubtab(tab, updateHash = true) {
+        activeTab = tab === "battery" ? "battery" : "live";
+        const isBatt = activeTab === "battery";
+        document.querySelectorAll("#energy-subnav .bsim-subtab").forEach((b) => {
+          const on = b.dataset.subtab === activeTab;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+        document.querySelectorAll("main.wrap > section.card").forEach((sec) => {
+          sec.hidden = isBatt;
+        });
+        $("battery-sim-view").hidden = !isBatt;
+
+        if (updateHash && window.history && history.replaceState) {
+          const newHash = isBatt ? "#battery" : "";
+          history.replaceState(null, "", window.location.pathname + window.location.search + newHash);
+        }
+        if (isBatt) {
+          if (!loadedOnce) {
+            fetchSimulation(false);
+          } else {
+            requestAnimationFrame(() => {
+              Object.values(charts).forEach((ch) => ch && ch.resize());
+            });
+          }
+        }
+      }
+
+      function resetDefaults() {
+        document.querySelectorAll("#bsim-days-pills .bsim-pbtn").forEach((b) => b.classList.toggle("active", b.dataset.days === "all"));
+        document.querySelectorAll("#bsim-coupling-pills .bsim-pbtn").forEach((b) => b.classList.toggle("active", b.dataset.coupling === "whole_home"));
+        $("bsim-cap-slider").value = String(DEFAULTS.capacity_kwh);
+        $("bsim-chg-kw").value = String(DEFAULTS.max_charge_kw);
+        $("bsim-dis-kw").value = String(DEFAULTS.max_discharge_kw);
+        $("bsim-gross").value = String(DEFAULTS.gross_aud);
+        $("bsim-rebate").value = String(DEFAULTS.rebate_aud);
+        $("bsim-season-slider").value = String(DEFAULTS.seasonal_factor);
+        $("bsim-target-slider").value = String(DEFAULTS.target_payback_yr);
+        $("bsim-reserve").value = String(DEFAULTS.reserve_pct);
+        $("bsim-rte").value = String(DEFAULTS.rte_pct);
+        $("bsim-idle").value = String(DEFAULTS.idle_w);
+        $("bsim-deg").value = String(DEFAULTS.degradation_pct);
+        $("bsim-esc").value = String(DEFAULTS.tariff_esc_pct);
+        $("bsim-offset").value = String(DEFAULTS.offset_rate_pct);
+        $("bsim-horizon").value = String(DEFAULTS.horizon_years);
+        ["bsim-base-cost", "bsim-per-kwh", "bsim-t-usage", "bsim-t-supply", "bsim-t-t1c", "bsim-t-t1k", "bsim-t-t2c"].forEach((id) => {
+          $(id).value = "";
+        });
+        selectedTraceDate = null;
+        scheduleFetch(40);
+      }
+
+      function init() {
+        syncReadouts();
+
+        document.querySelectorAll("#energy-subnav .bsim-subtab").forEach((b) => {
+          b.addEventListener("click", () => setSubtab(b.dataset.subtab));
+        });
+
+        $("bsim-days-pills").addEventListener("click", (e) => {
+          const btn = e.target.closest(".bsim-pbtn");
+          if (!btn) return;
+          document.querySelectorAll("#bsim-days-pills .bsim-pbtn").forEach((b) => b.classList.toggle("active", b === btn));
+          selectedTraceDate = null;
+          scheduleFetch(40);
+        });
+
+        $("bsim-coupling-pills").addEventListener("click", (e) => {
+          const btn = e.target.closest(".bsim-pbtn");
+          if (!btn) return;
+          document.querySelectorAll("#bsim-coupling-pills .bsim-pbtn").forEach((b) => b.classList.toggle("active", b === btn));
+          scheduleFetch(40);
+        });
+
+        $("bsim-cap-pills").addEventListener("click", (e) => {
+          const btn = e.target.closest(".bsim-pbtn");
+          if (!btn) return;
+          $("bsim-cap-slider").value = btn.dataset.cap;
+          scheduleFetch(40);
+        });
+
+        $("bsim-kw-pills").addEventListener("click", (e) => {
+          const btn = e.target.closest(".bsim-pbtn");
+          if (!btn) return;
+          $("bsim-chg-kw").value = btn.dataset.kw;
+          $("bsim-dis-kw").value = btn.dataset.kw;
+          scheduleFetch(40);
+        });
+
+        $("bsim-sweep-mode").addEventListener("click", (e) => {
+          const btn = e.target.closest(".bsim-pbtn");
+          if (!btn) return;
+          sweepMode = btn.dataset.smode || "savings";
+          document.querySelectorAll("#bsim-sweep-mode .bsim-pbtn").forEach((b) => b.classList.toggle("active", b === btn));
+          if (lastData && lastData.ok) renderSweepChart(lastData.sweep, lastData.verdict.target_payback_yr);
+        });
+
+        $("bsim-stc-jan27").addEventListener("click", () => {
+          const cap = Number($("bsim-cap-slider").value) || 15;
+          const reb = (lastData && lastData.ok && Math.abs(lastData.selected.capacity_kwh - cap) < 1e-6)
+            ? lastData.selected.stc_jan27.rebate_aud
+            : calcStcFallback(cap, 5.7);
+          $("bsim-rebate").value = String(Math.round(reb));
+          scheduleFetch(60);
+        });
+
+        $("bsim-stc-dec26").addEventListener("click", () => {
+          const cap = Number($("bsim-cap-slider").value) || 15;
+          const reb = (lastData && lastData.ok && Math.abs(lastData.selected.capacity_kwh - cap) < 1e-6)
+            ? lastData.selected.stc_dec26.rebate_aud
+            : calcStcFallback(cap, 6.8);
+          $("bsim-rebate").value = String(Math.round(reb));
+          scheduleFetch(60);
+        });
+
+        $("bsim-tariff-reset").addEventListener("click", () => {
+          ["bsim-t-usage", "bsim-t-supply", "bsim-t-t1c", "bsim-t-t1k", "bsim-t-t2c"].forEach((id) => { $(id).value = ""; });
+          scheduleFetch(40);
+        });
+
+        $("bsim-btn-reset").addEventListener("click", resetDefaults);
+        $("bsim-btn-recalc").addEventListener("click", () => scheduleFetch(10, true));
+
+        [
+          "bsim-cap-slider", "bsim-target-slider", "bsim-season-slider",
+          "bsim-gross", "bsim-rebate", "bsim-chg-kw", "bsim-dis-kw",
+          "bsim-rte", "bsim-reserve", "bsim-idle", "bsim-deg", "bsim-esc",
+          "bsim-offset", "bsim-horizon", "bsim-base-cost", "bsim-per-kwh",
+          "bsim-t-usage", "bsim-t-supply", "bsim-t-t1c", "bsim-t-t1k", "bsim-t-t2c",
+        ].forEach((id) => {
+          const el = $(id);
+          if (el) el.addEventListener("input", () => scheduleFetch(280));
+        });
+
+        document.querySelectorAll("[data-qdate]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const target = lastData && lastData.ok && lastData.meta.quick_dates && lastData.meta.quick_dates[btn.dataset.qdate];
+            if (!target) return;
+            selectedTraceDate = target;
+            scheduleFetch(20);
+          });
+        });
+
+        $("bsim-date-select").addEventListener("change", (e) => {
+          selectedTraceDate = e.target.value || null;
+          scheduleFetch(20);
+        });
+
+        $("bsim-sweep-table").addEventListener("click", (e) => {
+          const tr = e.target.closest("tr[data-pick-cap]");
+          if (!tr) return;
+          $("bsim-cap-slider").value = tr.dataset.pickCap;
+          scheduleFetch(40);
+        });
+
+        $("bsim-daily-table").addEventListener("click", (e) => {
+          const tr = e.target.closest("tr[data-pick-date]");
+          if (!tr) return;
+          selectedTraceDate = tr.dataset.pickDate;
+          scheduleFetch(20);
+          $("bsim-trace-chart").scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+
+        const hdrRefresh = $("btn-refresh");
+        if (hdrRefresh) {
+          hdrRefresh.addEventListener("click", () => {
+            if (activeTab === "battery") fetchSimulation(true);
+          });
+        }
+
+        if (window.location.hash === "#battery") {
+          setSubtab("battery", false);
+        }
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+      } else {
+        init();
+      }
+    })();
   </script>
+
 </body>
 </html>

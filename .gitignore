@@ -11,3 +11,4 @@ weather_briefings.db
 app.py.bak.*
 backups/
 bom_alerts.db*
+*.bak_*
