@@ -9,6 +9,43 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="stylesheet" href="/home.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js" defer></script>
+  <style>
+    .fronius-lcd-warn {
+      margin: 10px 0 8px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(251, 191, 36, 0.55);
+      background: rgba(245, 158, 11, 0.12);
+      color: #fde68a;
+      font-size: 0.85rem;
+      line-height: 1.4;
+    }
+    .fronius-lcd-warn-title {
+      font-weight: 700;
+      color: #fbbf24;
+      margin-bottom: 4px;
+    }
+    .fronius-lcd-warn ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+    .fronius-lcd-warn li + li {
+      margin-top: 2px;
+    }
+    .fronius-lcd-field input.flcd-input-warn {
+      border-color: #f59e0b !important;
+      box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+    }
+    .fronius-lcd-save-btn.is-warn-confirm {
+      background: #d97706 !important;
+      border-color: #fbbf24 !important;
+      color: #0b1220 !important;
+      font-weight: 700;
+    }
+    .fronius-lcd-msg.warn {
+      color: #fbbf24;
+    }
+  </style>
 </head>
 <body>
   <main class="wrap">
@@ -257,6 +294,8 @@
                   </label>
                 </div>
               </details>
+
+              <div class="fronius-lcd-warn" id="flcd-warn-box" role="alert" aria-live="polite" hidden></div>
 
               <div class="fronius-lcd-actions">
                 <button type="submit" class="btn fronius-lcd-save-btn" id="flcd-save-btn">Save Checkpoint</button>
@@ -2700,8 +2739,10 @@
           });
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const data = await resp.json();
+          loadedReadings = Array.isArray(data?.readings) ? data.readings : [];
           renderSummary(data);
           renderTable(data);
+          updateLcdWarnings();
         } catch (err) {
           if (err && err.name === "AbortError") return;
           const tbody = document.getElementById("fronius-lcd-tbody");
@@ -2711,6 +2752,284 @@
             );
           }
         }
+      }
+
+      let loadedReadings = [];
+      let warnArmedSig = null;
+
+      const FLCD_EDAY_MAX_KWH = 45.0;
+      const FLCD_RATE_MAX_KW = 6.0;
+      const FLCD_EPS = 1e-4;
+
+      function numOrNull(v) {
+        if (v === null || v === undefined || v === "" || typeof v === "boolean") return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      }
+
+      function fmtKwh(n) {
+        const fixed = Math.abs(n % 1) < 1e-6
+          ? n.toFixed(1)
+          : (Math.abs((n * 10) % 1) < 1e-4 ? n.toFixed(1) : n.toFixed(2));
+        if (Math.abs(n) >= 1000) {
+          const parts = fixed.split(".");
+          parts[0] = Number(parts[0]).toLocaleString("en-AU");
+          return parts.join(".");
+        }
+        return fixed;
+      }
+
+      function fmtSpan(dtSec) {
+        const hrs = Math.max(0, dtSec / 3600);
+        if (hrs < 1) return `${Math.max(1, Math.round(dtSec / 60))}m`;
+        if (hrs < 36) return `${hrs.toFixed(1)}h`;
+        return `${(hrs / 24).toFixed(1)}d`;
+      }
+
+      function epochToAestParts(sec) {
+        const d = new Date((sec + 10 * 3600) * 1000);
+        const pad = (x) => String(x).padStart(2, "0");
+        return {
+          date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
+          time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`,
+        };
+      }
+
+      function parseReadingTs(raw) {
+        if (raw === null || raw === undefined || raw === "") return null;
+        if (typeof raw === "number" && Number.isFinite(raw)) {
+          return raw > 1e12 ? raw / 1000 : raw;
+        }
+        const s = String(raw).trim();
+        if (/^\d+(\.\d+)?$/.test(s)) {
+          const n = Number(s);
+          return n > 1e12 ? n / 1000 : n;
+        }
+        const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : `${s.replace(" ", "T")}+10:00`;
+        const ms = Date.parse(iso);
+        return Number.isFinite(ms) ? ms / 1000 : null;
+      }
+
+      function aestInputsToEpoch(dateStr, timeStr, kind) {
+        if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+        const t = (timeStr && /^\d{2}:\d{2}/.test(timeStr))
+          ? timeStr.slice(0, 5)
+          : (kind === "eod" ? "23:59" : "12:00");
+        const ms = Date.parse(`${dateStr}T${t}:00+10:00`);
+        return Number.isFinite(ms) ? ms / 1000 : null;
+      }
+
+      function normalizeReadingRow(r) {
+        if (!r || typeof r !== "object") return null;
+        const kindRaw = String(r.reading_kind || r.kind || "").toLowerCase();
+        const kind = kindRaw === "eod" ? "eod" : "snapshot";
+        let ts = parseReadingTs(r.reading_ts);
+        let date = typeof r.reading_date === "string" && /^\d{4}-\d{2}-\d{2}/.test(r.reading_date)
+          ? r.reading_date.slice(0, 10)
+          : null;
+        let time = null;
+        if (ts !== null) {
+          const p = epochToAestParts(ts);
+          if (!date) date = p.date;
+          time = p.time;
+        } else if (date) {
+          time = kind === "eod" ? "23:59" : "12:00";
+          ts = aestInputsToEpoch(date, time, kind);
+        }
+        if (ts === null || !date) return null;
+        return {
+          id: r.id,
+          ts,
+          date,
+          time: time || (kind === "eod" ? "23:59" : "12:00"),
+          kind,
+          label: kind === "eod" ? "EOD" : "SNAP",
+          eday: numOrNull(r.e_day_kwh),
+          etotal: numOrNull(r.e_total_kwh),
+        };
+      }
+
+      function maxExpectedEtotGap(dtSec) {
+        const hrs = Math.max(0, dtSec / 3600);
+        if (hrs <= 24) {
+          return Math.min(FLCD_EDAY_MAX_KWH, hrs * FLCD_RATE_MAX_KW + 2.0);
+        }
+        return Math.ceil(hrs / 24) * FLCD_EDAY_MAX_KWH + 2.0;
+      }
+
+      function getWarnSignature() {
+        return JSON.stringify([
+          activeKind,
+          valOrNull("flcd-date"),
+          valOrNull("flcd-time"),
+          valOrNull("flcd-eday"),
+          valOrNull("flcd-etotal"),
+        ]);
+      }
+
+      function evaluateLcdWarnings() {
+        const items = [];
+        const fields = new Set();
+        const dateStr = valOrNull("flcd-date");
+        const timeStr = valOrNull("flcd-time");
+        const candEday = numOrNull(valOrNull("flcd-eday"));
+        const candEtot = numOrNull(valOrNull("flcd-etotal"));
+        const candTs = aestInputsToEpoch(dateStr, timeStr, activeKind);
+
+        if (candEday === null && candEtot === null) {
+          return { items, fields };
+        }
+
+        const rows = loadedReadings.map(normalizeReadingRow).filter(Boolean);
+
+        // --- E-Day checks ---
+        if (candEday !== null) {
+          const tooHighDaily = candEday > FLCD_EDAY_MAX_KWH;
+          if (tooHighDaily) {
+            items.push(
+              `Unusually high E-Day: ${fmtKwh(candEday)} kWh exceeds ${FLCD_EDAY_MAX_KWH} kWh daily sanity check (misplaced decimal?).`
+            );
+            fields.add("flcd-eday");
+          }
+
+          if (dateStr && candTs !== null) {
+            const sameDay = rows.filter((r) => r.date === dateStr && r.eday !== null);
+            const earlier = sameDay.filter(
+              (r) => r.ts < candTs || (activeKind === "eod" && r.kind === "snapshot" && r.ts <= candTs)
+            );
+            const later = sameDay.filter((r) => r.ts > candTs);
+
+            if (earlier.length > 0) {
+              const maxEarlier = earlier.reduce((a, b) => (b.eday > a.eday ? b : a));
+              if (candEday < maxEarlier.eday - FLCD_EPS) {
+                items.push(
+                  `E-Day backwards: ${fmtKwh(candEday)} kWh is ${fmtKwh(maxEarlier.eday - candEday)} kWh lower than the ${maxEarlier.time} ${maxEarlier.label} (${fmtKwh(maxEarlier.eday)} kWh) on ${dateStr}.`
+                );
+                fields.add("flcd-eday");
+              } else if (!tooHighDaily) {
+                const prev = earlier.reduce((a, b) => (b.ts > a.ts ? b : a));
+                const dtSec = Math.max(0, candTs - prev.ts);
+                const jump = candEday - prev.eday;
+                const maxJump = (dtSec / 3600) * FLCD_RATE_MAX_KW + 1.5;
+                if (jump > maxJump) {
+                  items.push(
+                    `Large E-Day jump: +${fmtKwh(jump)} kWh in ${fmtSpan(dtSec)} since ${prev.time} ${prev.label} (${fmtKwh(prev.eday)} kWh) exceeds 5 kW inverter capacity.`
+                  );
+                  fields.add("flcd-eday");
+                }
+              }
+            }
+
+            if (later.length > 0) {
+              const minLater = later.reduce((a, b) => (b.eday < a.eday ? b : a));
+              if (candEday > minLater.eday + FLCD_EPS) {
+                items.push(
+                  `E-Day above later reading: ${fmtKwh(candEday)} kWh is ${fmtKwh(candEday - minLater.eday)} kWh higher than the ${minLater.time} ${minLater.label} (${fmtKwh(minLater.eday)} kWh) on ${dateStr}.`
+                );
+                fields.add("flcd-eday");
+              }
+            }
+          }
+        }
+
+        // --- Lifetime E-Total checks ---
+        if (candEtot !== null && candTs !== null) {
+          const withEtot = rows.filter((r) => r.etotal !== null);
+          const earlier = withEtot.filter((r) => r.ts < candTs);
+          const later = withEtot.filter((r) => r.ts > candTs);
+
+          if (earlier.length > 0) {
+            const maxEarlier = earlier.reduce((a, b) => (b.etotal > a.etotal ? b : a));
+            if (candEtot < maxEarlier.etotal - FLCD_EPS) {
+              items.push(
+                `E-Total backwards: ${fmtKwh(candEtot)} kWh is ${fmtKwh(maxEarlier.etotal - candEtot)} kWh lower than ${maxEarlier.date} ${maxEarlier.time} (${fmtKwh(maxEarlier.etotal)} kWh).`
+              );
+              fields.add("flcd-etotal");
+            } else {
+              const prev = earlier.reduce((a, b) => (b.ts > a.ts ? b : a));
+              const dtSec = Math.max(0, candTs - prev.ts);
+              const jump = candEtot - prev.etotal;
+              const maxGap = maxExpectedEtotGap(dtSec);
+              if (jump > maxGap) {
+                items.push(
+                  `Large E-Total jump: +${fmtKwh(jump)} kWh over ${fmtSpan(dtSec)} since ${prev.date} ${prev.time} (${fmtKwh(prev.etotal)} kWh; sanity limit ~${fmtKwh(maxGap)} kWh).`
+                );
+                fields.add("flcd-etotal");
+              }
+            }
+          }
+
+          if (later.length > 0) {
+            const minLater = later.reduce((a, b) => (b.etotal < a.etotal ? b : a));
+            if (candEtot > minLater.etotal + FLCD_EPS) {
+              items.push(
+                `E-Total above later reading: ${fmtKwh(candEtot)} kWh is ${fmtKwh(candEtot - minLater.etotal)} kWh higher than ${minLater.date} ${minLater.time} (${fmtKwh(minLater.etotal)} kWh).`
+              );
+              fields.add("flcd-etotal");
+            } else {
+              const next = later.reduce((a, b) => (b.ts < a.ts ? b : a));
+              const dtSec = Math.max(0, next.ts - candTs);
+              const gap = next.etotal - candEtot;
+              const maxGap = maxExpectedEtotGap(dtSec);
+              if (gap > maxGap) {
+                items.push(
+                  `Large E-Total gap before later reading: ${fmtKwh(gap)} kWh lower than ${next.date} ${next.time} (${fmtKwh(next.etotal)} kWh) across ${fmtSpan(dtSec)}.`
+                );
+                fields.add("flcd-etotal");
+              }
+            }
+          }
+        }
+
+        return { items, fields };
+      }
+
+      function renderLcdWarnings(res) {
+        const box = document.getElementById("flcd-warn-box");
+        const saveBtn = document.getElementById("flcd-save-btn");
+        const edayEl = document.getElementById("flcd-eday");
+        const etotEl = document.getElementById("flcd-etotal");
+        if (edayEl) edayEl.classList.toggle("flcd-input-warn", res.fields.has("flcd-eday"));
+        if (etotEl) etotEl.classList.toggle("flcd-input-warn", res.fields.has("flcd-etotal"));
+
+        const hasWarn = res.items.length > 0;
+        const armed = hasWarn && warnArmedSig === getWarnSignature();
+
+        if (box) {
+          if (!hasWarn) {
+            box.hidden = true;
+            box.replaceChildren();
+          } else {
+            const title = document.createElement("div");
+            title.className = "fronius-lcd-warn-title";
+            title.textContent = res.items.length === 1
+              ? "Check value before saving:"
+              : `Check ${res.items.length} values before saving:`;
+            const ul = document.createElement("ul");
+            for (const msg of res.items) {
+              const li = document.createElement("li");
+              li.textContent = msg;
+              ul.appendChild(li);
+            }
+            box.replaceChildren(title, ul);
+            box.hidden = false;
+          }
+        }
+
+        if (saveBtn) {
+          saveBtn.textContent = armed ? "Save Anyway" : "Save Checkpoint";
+          saveBtn.classList.toggle("is-warn-confirm", armed);
+        }
+      }
+
+      function updateLcdWarnings() {
+        const sig = getWarnSignature();
+        if (warnArmedSig !== null && warnArmedSig !== sig) {
+          warnArmedSig = null;
+          const msgEl = document.getElementById("fronius-lcd-msg");
+          if (msgEl && msgEl.classList.contains("warn")) setMsg("", "");
+        }
+        renderLcdWarnings(evaluateLcdWarnings());
       }
 
       function valOrNull(id) {
@@ -2747,6 +3066,15 @@
           return;
         }
 
+        const warnSig = getWarnSignature();
+        const warnRes = evaluateLcdWarnings();
+        if (warnRes.items.length > 0 && warnArmedSig !== warnSig) {
+          warnArmedSig = warnSig;
+          renderLcdWarnings(warnRes);
+          setMsg("Review warning above, then click Save Anyway to confirm.", "warn");
+          return;
+        }
+
         const saveBtn = document.getElementById("flcd-save-btn");
         if (saveBtn) saveBtn.disabled = true;
         try {
@@ -2771,6 +3099,8 @@
             if (n) n.value = "";
           });
           setNowDateTime(true);
+          warnArmedSig = null;
+          updateLcdWarnings();
           setMsg(`Saved checkpoint #${body.id}.`, "ok");
           await loadFroniusReadings();
         } catch (err) {
@@ -2784,19 +3114,34 @@
         setNowDateTime(false);
 
         document.querySelectorAll(".fronius-lcd-kind-btn").forEach((btn) => {
-          btn.addEventListener("click", () => setKind(btn.dataset.kind));
+          btn.addEventListener("click", () => {
+            setKind(btn.dataset.kind);
+            updateLcdWarnings();
+          });
         });
 
         const tIn = document.getElementById("flcd-time");
         if (tIn) {
-          tIn.addEventListener("input", () => { timeManuallyEdited = true; });
+          tIn.addEventListener("input", () => {
+            timeManuallyEdited = true;
+            updateLcdWarnings();
+          });
         }
+
+        ["flcd-date", "flcd-eday", "flcd-etotal"].forEach((id) => {
+          const node = document.getElementById(id);
+          if (node) {
+            node.addEventListener("input", updateLcdWarnings);
+            node.addEventListener("change", updateLcdWarnings);
+          }
+        });
 
         const nowBtn = document.getElementById("flcd-now-btn");
         if (nowBtn) {
           nowBtn.addEventListener("click", () => {
             setNowDateTime(false);
             setMsg("", "");
+            updateLcdWarnings();
           });
         }
 
