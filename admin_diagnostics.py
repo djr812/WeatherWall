@@ -186,6 +186,16 @@ CACHE_SPECS: tuple[dict[str, Any], ...] = (
         "daily_rollover": False,
     },
     {
+        "key": "og_share_card",
+        "label": "Open Graph Share Card (JPG)",
+        "group": "Public Weather",
+        "pattern": "weatherwall_og_current_cache.jpg",
+        "ttl_env": "OG_CARD_CACHE_TTL",
+        "default_ttl": 300,
+        "ts_keys": (),
+        "daily_rollover": False,
+    },
+    {
         "key": "solar_ledger",
         "label": "Solar Daily Ledger",
         "group": "Home Energy & Solar",

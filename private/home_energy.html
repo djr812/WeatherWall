@@ -359,6 +359,86 @@
     .bsim-table tbody tr.selected { background: rgba(56, 189, 248, 0.18); font-weight: 600; }
     .bsim-muted { color: var(--muted, #94a3b8); }
     .bsim-foot { font-size: 0.75rem; color: var(--muted, #94a3b8); margin-top: 0.55rem; line-height: 1.4; }
+    .bsim-tip-target { cursor: help; outline: none; }
+    .bsim-tip-target:focus-visible { outline: 1px dashed rgba(56, 189, 248, 0.8); outline-offset: 2px; border-radius: 4px; }
+    .bsim-kpi-lbl.bsim-tip-target { display: inline-flex; align-items: center; gap: 0.32rem; width: fit-content; }
+    .bsim-target-chip.bsim-tip-target { display: inline-flex; align-items: center; gap: 0.32rem; }
+    .bsim-q {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      font-size: 0.64rem;
+      font-weight: 700;
+      line-height: 1;
+      color: #94a3b8;
+      border: 1px solid rgba(148, 163, 184, 0.42);
+      background: rgba(15, 23, 42, 0.55);
+      flex-shrink: 0;
+      text-transform: none;
+      letter-spacing: 0;
+    }
+    .bsim-tip-target:hover .bsim-q, .bsim-tip-target:focus-visible .bsim-q {
+      color: #e0f2fe;
+      border-color: rgba(56, 189, 248, 0.8);
+      background: rgba(56, 189, 248, 0.2);
+    }
+    .bsim-th-tip {
+      border-bottom: 1px dotted rgba(148, 163, 184, 0.55);
+      padding-bottom: 1px;
+    }
+    .bsim-table th.bsim-tip-target:hover .bsim-th-tip,
+    .bsim-table th.bsim-tip-target:focus-visible .bsim-th-tip {
+      color: #e0f2fe;
+      border-bottom-color: #38bdf8;
+    }
+    #bsim-parity-txt.bsim-tip-target {
+      border-bottom: 1px dotted rgba(148, 163, 184, 0.5);
+    }
+    #bsim-tooltip {
+      position: fixed;
+      z-index: 9999;
+      max-width: min(275px, calc(100vw - 20px));
+      padding: 0.48rem 0.65rem;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.96);
+      color: #e2e8f0;
+      border: 1px solid rgba(56, 189, 248, 0.48);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      font-size: 0.76rem;
+      font-weight: 400;
+      line-height: 1.4;
+      pointer-events: none;
+      white-space: normal;
+    }
+    #bsim-tooltip[hidden] { display: none !important; }
+    .bsim-glossary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.65rem 1.15rem;
+      margin: 0.8rem 0 0;
+      padding: 0;
+    }
+    .bsim-gitem {
+      padding: 0.5rem 0.65rem;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.38);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .bsim-gitem dt {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: #e2e8f0;
+      margin: 0 0 0.18rem;
+    }
+    .bsim-gitem dd {
+      margin: 0;
+      font-size: 0.77rem;
+      color: var(--muted, #94a3b8);
+      line-height: 1.4;
+    }
     @media (max-width: 640px) {
       .bsim-two-col { grid-template-columns: 1fr; }
       .bsim-chart-box { height: 250px; }
@@ -409,7 +489,7 @@
         </div>
         <div class="bsim-meta-bar">
           <span id="bsim-window-txt">Window: --</span>
-          <span id="bsim-parity-txt">Parity: --</span>
+          <span id="bsim-parity-txt" class="bsim-tip-target" tabindex="0" data-tip="Compares 1-minute power integration against the HK1000 cumulative kWh registers. Within ±1–2% confirms clean replay data.">Parity: --</span>
           <span id="bsim-baseline-txt">Baseline: --</span>
           <span id="bsim-seasons-wrap">
             <span class="bsim-season-chip" data-season="summer">Sum 0d</span>
@@ -430,6 +510,7 @@
             <div class="bsim-card-sub">Replays measured net grid flow (<code>meter_archive.grid_export_w</code>) — independent of the ABB estimator.</div>
           </div>
           <div class="bsim-pills">
+            <button type="button" class="bsim-pbtn" id="bsim-btn-glossary" title="Open the plain-English term glossary">? Glossary</button>
             <button type="button" class="bsim-pbtn" id="bsim-btn-recalc" title="Bypass cache and re-read meter_archive">↻ Refresh Series</button>
             <button type="button" class="bsim-pbtn" id="bsim-btn-reset">Reset Defaults</button>
           </div>
@@ -624,19 +705,19 @@
           <table class="bsim-table" id="bsim-sweep-table">
             <thead>
               <tr>
-                <th>Size (Use)</th>
-                <th>Imp Cut</th>
-                <th>T1 %</th>
-                <th>Arb</th>
-                <th>$/day</th>
-                <th>$/yr (Adj)</th>
-                <th>+$/kWh</th>
-                <th>Cyc/yr</th>
-                <th>Full / Emp</th>
-                <th>ClpC / D</th>
-                <th>Est. Net $</th>
-                <th>Max Buy*</th>
-                <th>Payback</th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Battery usable size in kWh. Bracketed figure is the daily cycled window after keeping your backup reserve."><span class="bsim-th-tip">Size (Use)</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Average daily grid import avoided (kWh/day) and % drop versus no battery."><span class="bsim-th-tip">Imp Cut</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Share of battery charging taken from AGL&apos;s higher Tier-1 export allowance (first 8 kWh/day @ 8c) instead of 2c excess exports."><span class="bsim-th-tip">T1 %</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Effective arbitrage: net cents saved per kWh discharged after deducting lost feed-in tariff and round-trip losses."><span class="bsim-th-tip">Arb</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Average observed bill reduction per complete replayed day (before seasonal scaling)."><span class="bsim-th-tip">$/day</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Estimated Year-1 bill savings after scaling to 365 days and applying your Seasonal Factor."><span class="bsim-th-tip">$/yr (Adj)</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Marginal $/yr gained per extra kWh compared with the next smaller battery row. Highlights diminishing returns."><span class="bsim-th-tip">+$/kWh</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Projected full-capacity charge/discharge cycles per year (seasonally adjusted)."><span class="bsim-th-tip">Cyc/yr</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="% of days the battery reached 100% full vs. % of nights it emptied down to your backup reserve floor."><span class="bsim-th-tip">Full / Emp</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Average kWh/day clipped by the inverter&apos;s max charge (ClpC) or discharge (ClpD) power cap."><span class="bsim-th-tip">ClpC / D</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Estimated net installed price after rebate. Your selected row uses your entered quote; others use the sweep curve."><span class="bsim-th-tip">Est. Net $</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Maximum net installed price (AUD) that pays back within your target years after LFP fade and tariff escalation."><span class="bsim-th-tip" id="bsim-th-max-label">Max Buy*</span></th>
+                <th class="bsim-tip-target" tabindex="0" data-tip="Simple payback (Est. Net Cost ÷ Seasonally Adjusted Year-1 Savings), ignoring battery fade and escalation."><span class="bsim-th-tip">Payback</span></th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -656,21 +737,44 @@
             <table class="bsim-table" id="bsim-daily-table">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Rows</th>
-                  <th>Imp 0→1</th>
-                  <th>Saved</th>
-                  <th>Exp 0→1</th>
-                  <th>T1 Lost</th>
-                  <th>Saved $</th>
-                  <th>Min / Max / End SoC</th>
-                  <th>ClpC</th>
-                  <th>ClpD</th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="Complete AEST calendar day (click any row to load its 5-minute replay chart above)."><span class="bsim-th-tip">Date</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="1-minute meter_archive samples present (1,440 = full day; days under 95% coverage are excluded)."><span class="bsim-th-tip">Rows</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="Daily grid import in kWh: baseline (no battery) → post-battery remaining import."><span class="bsim-th-tip">Imp 0→1</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="Grid import avoided on this day (kWh supplied by the battery to the house)."><span class="bsim-th-tip">Saved</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="Daily solar export in kWh: baseline (no battery) → remaining export after charging the battery."><span class="bsim-th-tip">Exp 0→1</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="kWh of AGL&apos;s higher Tier-1 export allowance (first 8 kWh/day) diverted into the battery instead of exported."><span class="bsim-th-tip">T1 Lost</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="Exact bill reduction on this day: import avoided × usage rate minus forfeited Tier-1 &amp; Tier-2 feed-in credits."><span class="bsim-th-tip">Saved $</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="Lowest, highest, and 23:55 midnight carryover State of Charge (%) for this day."><span class="bsim-th-tip">Min / Max / End SoC</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="Solar export kWh missed because surplus exceeded the inverter&apos;s max charge speed while not yet full."><span class="bsim-th-tip">ClpC</span></th>
+                  <th class="bsim-tip-target" tabindex="0" data-tip="House load kWh drawn from the grid because a spike exceeded the inverter&apos;s max discharge speed."><span class="bsim-th-tip">ClpD</span></th>
                 </tr>
               </thead>
               <tbody></tbody>
             </table>
           </div>
+        </details>
+      </section>
+
+      <!-- 8. Collapsible Plain-English Glossary -->
+      <section class="card" id="bsim-glossary-card">
+        <details id="bsim-glossary-drawer">
+          <summary style="cursor:pointer; font-weight:600; color:#7dd3fc;">Plain-English Glossary (what these terms mean)</summary>
+          <dl class="bsim-glossary-grid">
+            <div class="bsim-gitem"><dt>Verdict Pill (WAIT / BORDERLINE / WORTH A QUOTE)</dt><dd>Compares your net quote against the <strong>Max Buy</strong> target. <em>Worth a Quote</em> meets your target payback; <em>Borderline</em> breaks even inside the 10-year warranty; <em>Wait</em> exceeds it.</dd></div>
+            <div class="bsim-gitem"><dt>State of Charge (SoC %)</dt><dd>The battery&apos;s fuel gauge. <code>100%</code> is full and <code>10%</code> (default) is the backup reserve floor. This simulator never charges the battery from the grid.</dd></div>
+            <div class="bsim-gitem"><dt>Size vs. Usable Window</dt><dd>Nameplate usable capacity minus your backup reserve. For example, a <code>15 kWh</code> pack with a <code>10%</code> reserve cycles <code>13.5 kWh</code> per full fill.</dd></div>
+            <div class="bsim-gitem"><dt>Effective Arbitrage (c/kWh)</dt><dd>True net cents saved per kWh pulled out of the battery after subtracting lost feed-in credits and ~10% round-trip conversion loss (~34.4c max on 2c exports; ~27.8c on 8c exports).</dd></div>
+            <div class="bsim-gitem"><dt>Tier-1 FiT (T1 % / T1 Lost)</dt><dd>AGL Solar Savers pays a higher rate on the first <code>8 kWh/day</code> exported. <em>T1 %</em> shows how much battery charging ate into that 8c tier instead of cheaper 2c excess exports.</dd></div>
+            <div class="bsim-gitem"><dt>Seasonal Factor (0.85×)</dt><dd>Scales short recording windows so sunny summer days don&apos;t inflate full-year projections. Slide it to <code>1.00×</code> once all four seasons are logged.</dd></div>
+            <div class="bsim-gitem"><dt>Curve Fade vs. Linear Fade</dt><dd><strong>Linear</strong> cuts annual savings by 2%/yr straight off. <strong>Curve</strong> shrinks battery size by 2%/yr and reads savings off your real size curve — usually kinder because the lost top kWh are the least used.</dd></div>
+            <div class="bsim-gitem"><dt>10-Yr Net &amp; IRR</dt><dd>Net profit after recovering upfront cost over 10 years, and the equivalent annual return rate (<em>IRR</em>) so you can compare against a mortgage offset or savings account.</dd></div>
+            <div class="bsim-gitem"><dt>10-Yr vs. Offset PV</dt><dd>Present value of 10 years of battery savings discounted at your offset/HISA rate — the top price worth paying to beat leaving that cash earning risk-free interest.</dd></div>
+            <div class="bsim-gitem"><dt>Marginal +$/kWh</dt><dd>Extra annual savings earned by each extra kWh going up from the previous battery size. Shows where bigger batteries hit diminishing returns.</dd></div>
+            <div class="bsim-gitem"><dt>Clipping (ClpC / ClpD)</dt><dd>Solar export (<em>ClpC</em>) or house load (<em>ClpD</em>) in kWh/day that missed the battery because flow exceeded the inverter&apos;s kW speed cap. On a flat tariff, only <em>ClpC</em> reduces savings when the pack empties nightly.</dd></div>
+            <div class="bsim-gitem"><dt>Cycles/yr &amp; Warranty Throughput</dt><dd>Full-capacity equivalents discharged per year. Most warranties end at <strong>10 years OR a total MWh cap</strong>, whichever comes first.</dd></div>
+            <div class="bsim-gitem"><dt>Whole-Home vs. GoodWe Only</dt><dd><em>Whole-Home</em> lets excess solar from the separate ABB inverter AC-charge the battery too. <em>GoodWe Only</em> restricts charging to the GoodWe hybrid inverter&apos;s own output.</dd></div>
+            <div class="bsim-gitem"><dt>HK1000 Parity</dt><dd>Sanity check comparing 1-minute power snapshots against the HK1000 cumulative kWh counters. Within ±1–2% confirms the replay math matches metered reality.</dd></div>
+          </dl>
         </details>
       </section>
     </div>
@@ -1906,9 +2010,9 @@
         $("bsim-verdict-detail").textContent = verdict.detail || "";
 
         $("bsim-targets").innerHTML =
-          `<div class="bsim-target-chip">Max ${esc(verdict.target_payback_yr)}yr buy: <strong>${fmtAud(verdict.max_buy_target_aud)}</strong></div>` +
-          `<div class="bsim-target-chip">Max 10yr warranty: <strong>${fmtAud(verdict.max_buy_10yr_aud)}</strong></div>` +
-          `<div class="bsim-target-chip">10yr vs. offset PV: <strong>${fmtAud(selected.max_buy_offset_pv_10yr_aud)}</strong></div>`;
+          `<div class="bsim-target-chip bsim-tip-target" tabindex="0" data-tip="Highest net price (AUD) that breaks even inside your ${esc(verdict.target_payback_yr)}-year target after LFP fade &amp; tariff escalation.">Max ${esc(verdict.target_payback_yr)}yr buy: <strong>${fmtAud(verdict.max_buy_target_aud)}</strong><span class="bsim-q" aria-hidden="true">?</span></div>` +
+          `<div class="bsim-target-chip bsim-tip-target" tabindex="0" data-tip="Highest net price (AUD) that breaks even by Year 10 when typical residential warranties expire.">Max 10yr warranty: <strong>${fmtAud(verdict.max_buy_10yr_aud)}</strong><span class="bsim-q" aria-hidden="true">?</span></div>` +
+          `<div class="bsim-target-chip bsim-tip-target" tabindex="0" data-tip="Highest net price (AUD) to beat leaving that same cash in an offset/HISA account at ${esc(meta.params.offset_rate_pct)}% over 10 years.">10yr vs. offset PV: <strong>${fmtAud(selected.max_buy_offset_pv_10yr_aud)}</strong><span class="bsim-q" aria-hidden="true">?</span></div>`;
 
         // Metadata bar
         $("bsim-window-txt").textContent =
@@ -1953,32 +2057,32 @@
         const dropTxt = verdict.pct_drop_for_target > 0 ? `${verdict.pct_drop_for_target.toFixed(0)}% drop needed for ${verdict.target_payback_yr}y` : "At or below target price";
         $("bsim-kpis").innerHTML = `
           <div class="bsim-kpi">
-            <span class="bsim-kpi-lbl">Est. Annual Savings</span>
+            <span class="bsim-kpi-lbl bsim-tip-target" tabindex="0" data-tip="Observed daily bill savings scaled to 365 days and multiplied by your Seasonal Factor (${meta.seasonal_factor.toFixed(2)}×). Raw shows 1.00× unadjusted.">Est. Annual Savings<span class="bsim-q" aria-hidden="true">?</span></span>
             <span class="bsim-kpi-val pos">${fmtAud(selected.annual_savings_aud)}/yr</span>
             <span class="bsim-kpi-sub">${fmtAud(selected.savings_per_day_aud, 2)}/d observed · raw ${fmtAud(selected.annual_savings_raw_aud)}/yr</span>
           </div>
           <div class="bsim-kpi">
-            <span class="bsim-kpi-lbl">Break-Even (Curve Fade)</span>
+            <span class="bsim-kpi-lbl bsim-tip-target" tabindex="0" data-tip="Years to recover your net quote. Curve fade shrinks battery size by ${meta.params.degradation_pct}%/yr along your real replay curve; linear trims savings directly; simple ignores fade.">Break-Even (Curve Fade)<span class="bsim-q" aria-hidden="true">?</span></span>
             <span class="bsim-kpi-val ${pbCls}">${fmtYr(selected.curve_breakeven_yr)}</span>
             <span class="bsim-kpi-sub">Simple ${fmtYr(selected.simple_payback_yr)} · linear ${fmtYr(selected.deg_breakeven_yr)} · ${esc(dropTxt)}</span>
           </div>
           <div class="bsim-kpi">
-            <span class="bsim-kpi-lbl">10-Yr Net / IRR</span>
+            <span class="bsim-kpi-lbl bsim-tip-target" tabindex="0" data-tip="Total profit (or shortfall) after 10 years once the upfront quote is repaid. IRR is the equivalent annual return rate to compare against an offset/savings account.">10-Yr Net / IRR<span class="bsim-q" aria-hidden="true">?</span></span>
             <span class="bsim-kpi-val ${net10Cls}">${fmtAudSigned(selected.net_10yr_curve_aud)}</span>
             <span class="bsim-kpi-sub">IRR ${selected.irr_10yr_curve_pct == null ? "--" : selected.irr_10yr_curve_pct.toFixed(1) + "%"} (linear ${fmtAudSigned(selected.net_10yr_aud)})</span>
           </div>
           <div class="bsim-kpi">
-            <span class="bsim-kpi-lbl">Grid Import Cut</span>
+            <span class="bsim-kpi-lbl bsim-tip-target" tabindex="0" data-tip="Share of your baseline grid imports displaced by the battery across the replayed window. Remaining kWh/day is still purchased from the grid.">Grid Import Cut<span class="bsim-q" aria-hidden="true">?</span></span>
             <span class="bsim-kpi-val">${selected.import_cut_pct.toFixed(0)}%</span>
             <span class="bsim-kpi-sub">${selected.import_saved_kwh_day.toFixed(1)} saved · ${selected.import_remaining_kwh_day.toFixed(1)} kWh/d still bought</span>
           </div>
           <div class="bsim-kpi">
-            <span class="bsim-kpi-lbl">Effective Arbitrage</span>
+            <span class="bsim-kpi-lbl bsim-tip-target" tabindex="0" data-tip="Net cents saved per kWh discharged after deducting lost Tier-1/Tier-2 feed-in tariff and round-trip loss. ABB uplift shows extra $/yr from AC-charging the ABB array&apos;s surplus.">Effective Arbitrage<span class="bsim-q" aria-hidden="true">?</span></span>
             <span class="bsim-kpi-val">${selected.effective_arb_c_kwh.toFixed(1)}c</span>
             <span class="bsim-kpi-sub">ABB AC-charge uplift: ${fmtAudSigned(selected.abb_coupling_uplift_aud_yr)}/yr</span>
           </div>
           <div class="bsim-kpi">
-            <span class="bsim-kpi-lbl">Cycling &amp; Clipping</span>
+            <span class="bsim-kpi-lbl bsim-tip-target" tabindex="0" data-tip="Full-capacity cycles per year (watch against warranty throughput limits), % of days full / nights empty, and average kWh/day clipped by charge / discharge kW caps.">Cycling &amp; Clipping<span class="bsim-q" aria-hidden="true">?</span></span>
             <span class="bsim-kpi-val">${Math.round(selected.cycles_per_year)} cyc/yr</span>
             <span class="bsim-kpi-sub">Full ${selected.pct_days_full.toFixed(0)}% · empty ${selected.pct_nights_empty.toFixed(0)}% · Clp ${selected.clipped_chg_kwh_day.toFixed(2)}/${selected.clipped_dis_kwh_day.toFixed(2)} kWh/d</span>
           </div>
@@ -2651,7 +2755,7 @@
         }
         tblWrap.innerHTML = `
           <table class="bsim-table" style="margin-top:0.5rem;">
-            <thead><tr><th>Month</th><th>Days</th><th>Imp/d</th><th>Saved/d</th><th>Exp/d</th><th>Bill/d</th><th>Save $/d</th></tr></thead>
+            <thead><tr><th class="bsim-tip-target" tabindex="0" data-tip="Calendar month (AEST)."><span class="bsim-th-tip">Month</span></th><th class="bsim-tip-target" tabindex="0" data-tip="Complete days logged in this month (≥95% coverage)."><span class="bsim-th-tip">Days</span></th><th class="bsim-tip-target" tabindex="0" data-tip="Baseline grid import (kWh/day) before battery."><span class="bsim-th-tip">Imp/d</span></th><th class="bsim-tip-target" tabindex="0" data-tip="Grid import avoided by the battery (kWh/day)."><span class="bsim-th-tip">Saved/d</span></th><th class="bsim-tip-target" tabindex="0" data-tip="Baseline solar export (kWh/day) before battery."><span class="bsim-th-tip">Exp/d</span></th><th class="bsim-tip-target" tabindex="0" data-tip="Average daily AGL bill without a battery."><span class="bsim-th-tip">Bill/d</span></th><th class="bsim-tip-target" tabindex="0" data-tip="Average daily bill reduction with the selected battery."><span class="bsim-th-tip">Save $/d</span></th></tr></thead>
             <tbody>
               ${list.map((m) => `
                 <tr>
@@ -2668,8 +2772,14 @@
       }
 
       function renderSweepTable(sweep, targetYr) {
-        const thMax = document.querySelector("#bsim-sweep-table thead th:nth-child(12)");
-        if (thMax) thMax.textContent = `Max ${targetYr}y*`;
+        const thMaxLbl = $("bsim-th-max-label");
+        if (thMaxLbl) {
+          thMaxLbl.textContent = `Max ${targetYr}y*`;
+          const thEl = thMaxLbl.closest("th");
+          if (thEl) {
+            thEl.dataset.tip = `Maximum net installed price (AUD) that pays back within ${targetYr} years after LFP fade & tariff escalation.`;
+          }
+        }
         const tbody = document.querySelector("#bsim-sweep-table tbody");
         tbody.innerHTML = (sweep || [])
           .map((r) => `
@@ -2835,6 +2945,86 @@
 
         $("bsim-btn-reset").addEventListener("click", resetDefaults);
         $("bsim-btn-recalc").addEventListener("click", () => scheduleFetch(10, true));
+        const glossBtn = $("bsim-btn-glossary");
+        if (glossBtn) {
+          glossBtn.addEventListener("click", () => {
+            const drw = $("bsim-glossary-drawer");
+            if (drw) {
+              drw.open = true;
+              drw.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+          });
+        }
+
+        // Viewport-clamped floating tooltip (avoids overflow clipping in scrollable tables)
+        let tipEl = $("bsim-tooltip");
+        if (!tipEl) {
+          tipEl = document.createElement("div");
+          tipEl.id = "bsim-tooltip";
+          tipEl.setAttribute("role", "tooltip");
+          tipEl.hidden = true;
+          document.body.appendChild(tipEl);
+        }
+        let tipOwner = null;
+        const hideTip = () => {
+          if (tipOwner) {
+            tipOwner.removeAttribute("aria-describedby");
+            tipOwner = null;
+          }
+          tipEl.hidden = true;
+        };
+        const showTip = (target) => {
+          const text = target && target.dataset ? target.dataset.tip : "";
+          if (!text) { hideTip(); return; }
+          if (tipOwner && tipOwner !== target) tipOwner.removeAttribute("aria-describedby");
+          tipOwner = target;
+          target.setAttribute("aria-describedby", "bsim-tooltip");
+          tipEl.textContent = text;
+          tipEl.hidden = false;
+          const r = target.getBoundingClientRect();
+          const tw = tipEl.offsetWidth;
+          const th = tipEl.offsetHeight;
+          const pad = 10;
+          let left = r.left + r.width / 2 - tw / 2;
+          left = Math.max(pad, Math.min(window.innerWidth - tw - pad, left));
+          let top = r.top - th - 8;
+          if (top < pad) top = Math.min(window.innerHeight - th - pad, r.bottom + 8);
+          tipEl.style.left = Math.round(left) + "px";
+          tipEl.style.top = Math.round(top) + "px";
+        };
+        const rootView = $("battery-sim-view");
+        rootView.addEventListener("mouseover", (e) => {
+          const t = e.target.closest("[data-tip]");
+          if (t && rootView.contains(t)) showTip(t);
+        });
+        rootView.addEventListener("mouseout", (e) => {
+          if (!tipOwner) return;
+          if (e.relatedTarget && tipOwner.contains(e.relatedTarget)) return;
+          const next = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest("[data-tip]") : null;
+          if (next && rootView.contains(next)) showTip(next);
+          else hideTip();
+        });
+        rootView.addEventListener("focusin", (e) => {
+          const t = e.target.closest("[data-tip]");
+          if (t && rootView.contains(t)) showTip(t);
+        });
+        rootView.addEventListener("focusout", (e) => {
+          if (tipOwner && (!e.relatedTarget || !tipOwner.contains(e.relatedTarget))) hideTip();
+        });
+        rootView.addEventListener("click", (e) => {
+          const t = e.target.closest("[data-tip]");
+          if (t && rootView.contains(t)) {
+            if (tipOwner === t && !tipEl.hidden) hideTip();
+            else showTip(t);
+          } else {
+            hideTip();
+          }
+        });
+        document.addEventListener("keydown", (e) => {
+          if (e.key === "Escape" && !tipEl.hidden) hideTip();
+        });
+        window.addEventListener("scroll", hideTip, true);
+        window.addEventListener("resize", hideTip);
 
         [
           "bsim-cap-slider", "bsim-target-slider", "bsim-season-slider",

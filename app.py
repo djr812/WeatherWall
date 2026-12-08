@@ -8895,4 +8895,208 @@ async def get_home_solar_forecast(
     }
 
 # Serve static frontend files at the root path
+
+# ---------------------------------------------------------------------------
+# Dynamic Open Graph share card (/og/current.jpg) & root SSR meta injection
+# ---------------------------------------------------------------------------
+import datetime as _og_dt
+import html as _og_html
+import json as _og_json
+import re as _og_re
+import threading as _og_threading
+import time as _og_time
+from pathlib import Path as _OgPath
+
+from fastapi import Request as _OgRequest
+from fastapi.responses import Response as _OgResponse
+
+import og_card as _og_card
+
+_OG_INDEX_PATH = _OgPath(__file__).resolve().parent / "static" / "index.html"
+_OG_META_BLOCK_RE = _og_re.compile(r"<!-- OG_META_START -->.*?<!-- OG_META_END -->", _og_re.S)
+_OG_PUBLIC_BASE = os.getenv("PUBLIC_BASE_URL", "https://weather.djrogers.net.au").rstrip("/")
+_OG_META_TTL_S = 60.0
+_OG_LOCK = _og_threading.Lock()
+_OG_INDEX_CACHE: dict[str, object] = {"mtime_ns": None, "text": ""}
+_OG_META_CACHE: dict[str, object] = {"ts": 0.0, "block": None}
+
+
+def _og_pick_alert(cur: dict) -> tuple[str | None, str]:
+    """Return (alert_text, alert_level) from local WH57 lightning or heavy rain."""
+    now_ts = _og_time.time()
+
+    # 1. Active WH57 lightning proximity (within 30 minutes)
+    try:
+        lp = _OgPath("/tmp/weatherwall_lightning_cache.json")
+        if lp.is_file():
+            ld = _og_json.loads(lp.read_text(encoding="utf-8"))
+            fetched = float(ld.get("fetched_epoch") or lp.stat().st_mtime)
+            if (now_ts - fetched) <= 1800.0:
+                phase = str(ld.get("phase") or "").strip().lower()
+                sev = ld.get("banner_severity")
+                s15 = int(ld.get("strikes_15m") or 0)
+                c30 = ld.get("closest_30m_km")
+                active = (
+                    bool(sev)
+                    or phase not in ("", "quiet", "none", "all_clear", "clear")
+                    or (s15 > 0 and c30 is not None and float(c30) <= 30.0)
+                )
+                if active:
+                    if c30 is not None and s15 > 0:
+                        noun = "strike" if s15 == 1 else "strikes"
+                        return f"Lightning {float(c30):.0f} km · {s15} {noun} (15m)", "lightning"
+                    lkm = ld.get("last_strike_km")
+                    lage = ld.get("last_strike_age_min")
+                    if lkm is not None and lage is not None and float(lage) <= 45.0:
+                        return f"Lightning {float(lkm):.0f} km ({int(round(float(lage)))}m ago)", "lightning"
+                    plbl = " ".join(str(ld.get("phase_label") or "").split())
+                    if plbl:
+                        return f"Lightning: {plbl}", "lightning"
+    except Exception:
+        pass
+
+    # 2. Heavy live rainfall fallback (>= 25 mm/h)
+    try:
+        rr = cur.get("rain_rate")
+        if rr is not None and float(rr) >= 25.0:
+            return f"Heavy Rain: {float(rr):.1f} mm/h", "watch"
+    except (TypeError, ValueError):
+        pass
+
+    return None, "warning"
+
+
+def _og_build_snapshot() -> dict:
+    cur = get_current_weather() or {}
+    cond = cur.get("condition")
+    cond_txt = cond.get("text") if isinstance(cond, dict) else (str(cond) if cond else "")
+    upd_ts = None
+    if cur.get("updated_iso"):
+        try:
+            upd_ts = _og_dt.datetime.fromisoformat(str(cur["updated_iso"])).timestamp()
+        except ValueError:
+            upd_ts = None
+    alert_text, alert_level = _og_pick_alert(cur)
+    resume = cur.get("cam_resume")
+    return {
+        "temp_c": cur.get("temp"),
+        "feels_like_c": cur.get("feels_like"),
+        "dew_point_c": cur.get("dewpoint"),
+        "humidity_pct": cur.get("humidity"),
+        "condition": cond_txt,
+        "rain_today_mm": cur.get("rain_today"),
+        "rain_rate_mm_h": cur.get("rain_rate"),
+        "wind_kmh": cur.get("wind_speed"),
+        "wind_gust_kmh": cur.get("wind_gust"),
+        "wind_dir": cur.get("wind_dir_cardinal") or cur.get("wind_dir_deg"),
+        "pressure_hpa": cur.get("barometer"),
+        "pressure_trend": cur.get("barometer_trend"),
+        "uv_index": cur.get("uv"),
+        "updated_ts": upd_ts,
+        "is_night": bool(cur.get("cam_is_night", False)),
+        "cam_resume_label": f"Resumes at {resume} AEST" if resume else None,
+        "alert_text": alert_text,
+        "alert_level": alert_level,
+    }
+
+
+def _og_read_index_template() -> str:
+    st = _OG_INDEX_PATH.stat()
+    with _OG_LOCK:
+        if _OG_INDEX_CACHE["mtime_ns"] == st.st_mtime_ns and _OG_INDEX_CACHE["text"]:
+            return str(_OG_INDEX_CACHE["text"])
+    text = _OG_INDEX_PATH.read_text(encoding="utf-8")
+    with _OG_LOCK:
+        _OG_INDEX_CACHE["mtime_ns"] = st.st_mtime_ns
+        _OG_INDEX_CACHE["text"] = text
+    return text
+
+
+def _og_get_dynamic_meta_block() -> str | None:
+    now_mono = _og_time.monotonic()
+    with _OG_LOCK:
+        cached_block = _OG_META_CACHE["block"]
+        if cached_block and (now_mono - float(_OG_META_CACHE["ts"])) < _OG_META_TTL_S:
+            return str(cached_block)
+    try:
+        snap = _og_build_snapshot()
+        meta = _og_card.format_og_meta(snap)
+        title_esc = _og_html.escape(meta["og_title"], quote=True)
+        desc_esc = _og_html.escape(meta["og_description"], quote=True)
+        img_url = _og_html.escape(f"{_OG_PUBLIC_BASE}/og/current.jpg?t={meta['cache_bucket']}", quote=True)
+        page_url = _og_html.escape(f"{_OG_PUBLIC_BASE}/", quote=True)
+        alt_esc = _og_html.escape(meta.get("og_image_alt") or meta["og_title"], quote=True)
+        block = (
+            "<!-- OG_META_START -->\n"
+            '  <meta name="theme-color" content="#38bdf8" />\n'
+            '  <meta property="og:type" content="website" />\n'
+            '  <meta property="og:locale" content="en_AU" />\n'
+            f'  <meta property="og:url" content="{page_url}" />\n'
+            f'  <meta property="og:title" content="{title_esc}" />\n'
+            f'  <meta property="og:description" content="{desc_esc}" />\n'
+            f'  <meta property="og:image" content="{img_url}" />\n'
+            f'  <meta property="og:image:secure_url" content="{img_url}" />\n'
+            '  <meta property="og:image:type" content="image/jpeg" />\n'
+            f'  <meta property="og:image:width" content="{_og_card.WIDTH}" />\n'
+            f'  <meta property="og:image:height" content="{_og_card.HEIGHT}" />\n'
+            f'  <meta property="og:image:alt" content="{alt_esc}" />\n'
+            '  <meta name="twitter:card" content="summary_large_image" />\n'
+            f'  <meta name="twitter:title" content="{title_esc}" />\n'
+            f'  <meta name="twitter:description" content="{desc_esc}" />\n'
+            f'  <meta name="twitter:image" content="{img_url}" />\n'
+            f'  <meta name="twitter:image:alt" content="{alt_esc}" />\n'
+            "  <!-- OG_META_END -->"
+        )
+        with _OG_LOCK:
+            _OG_META_CACHE["ts"] = now_mono
+            _OG_META_CACHE["block"] = block
+        return block
+    except Exception:
+        return None
+
+
+@app.api_route("/og/current.jpg", methods=["GET", "HEAD"])
+def get_og_current_card(request: _OgRequest):
+    """Serve cached 1200x630 live Open Graph JPEG share card (unauthenticated)."""
+    ttl = _og_card.og_cache_ttl()
+    try:
+        data, info = _og_card.get_or_render_og_jpeg(
+            _og_build_snapshot,
+            cam_dir=CAM_IMAGE_DIR,
+            ttl_seconds=ttl,
+        )
+        cache_hdr = f"public, max-age={ttl}, stale-while-revalidate=60"
+        cache_state = str(info.get("cache", "miss"))
+    except Exception:
+        data, _ = _og_card.render_og_card({}, cam_dir=CAM_IMAGE_DIR)
+        cache_hdr = "no-store"
+        cache_state = "fallback"
+
+    headers = {
+        "Cache-Control": cache_hdr,
+        "Content-Length": str(len(data)),
+        "Content-Disposition": 'inline; filename="ferny-grove-weather.jpg"',
+        "X-Content-Type-Options": "nosniff",
+        "X-OG-Cache": cache_state,
+    }
+    body = b"" if request.method == "HEAD" else data
+    return _OgResponse(content=body, media_type="image/jpeg", headers=headers)
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+def serve_root_index(request: _OgRequest):
+    """Serve static/index.html with live Open Graph & Twitter Card meta tags."""
+    html_text = _og_read_index_template()
+    dyn_block = _og_get_dynamic_meta_block()
+    if dyn_block:
+        html_text = _OG_META_BLOCK_RE.sub(lambda _m: dyn_block, html_text, count=1)
+    payload = html_text.encode("utf-8")
+    headers = {
+        "Cache-Control": "public, max-age=60",
+        "Content-Length": str(len(payload)),
+    }
+    body = b"" if request.method == "HEAD" else payload
+    return _OgResponse(content=body, media_type="text/html; charset=utf-8", headers=headers)
+
+
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
