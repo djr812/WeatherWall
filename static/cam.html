@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Weather Wall — Sky Cam Archive</title>
+  <meta name="description" content="Ferny Grove WittCam archive: browse 5-minute daylight still frames, dated daily timelapse videos, and pinned storm and sunrise favourites." />
+  <meta name="theme-color" content="#38bdf8" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="stylesheet" href="/styles.css?v=61" />
+  <script src="/app.js?v=58" defer></script>
+  <script src="/cam.js?v=3" defer></script>
+  <style>
+    .cam-wrap { max-width: 1180px; margin: 0 auto; padding: 14px 16px 36px; display: grid; gap: 14px; }
+    .card.cam-head-card { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; text-align: left; }
+    .cam-title-grp { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; min-width: 0; }
+    .cam-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .card.cam-head-card .cam-title-grp h2 { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.2; text-transform: none; letter-spacing: normal; color: var(--text, #e2e8f0); }
+    .cam-stats { font-size: 0.82rem; color: var(--muted, #94a3b8); margin: 0; text-align: left; }
+    .cam-admin-pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; line-height: 1.3; background: rgba(56,189,248,0.18); color: #38bdf8; border: 1px solid rgba(56,189,248,0.4); white-space: nowrap; }
+    .cam-head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; }
+    .cam-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .cam-tab, .cam-pill, .cam-btn { background: rgba(148,163,184,0.12); color: var(--text, #e2e8f0); border: 1px solid rgba(148,163,184,0.24); border-radius: 8px; padding: 7px 12px; font-size: 0.85rem; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+    .cam-tab:hover, .cam-pill:hover, .cam-btn:hover { border-color: rgba(56,189,248,0.6); }
+    .cam-tab.active, .cam-pill.active { background: rgba(56,189,248,0.2); border-color: #38bdf8; color: #f0f9ff; font-weight: 600; }
+    .cam-btn-primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+    .cam-btn-pin.is-pinned { background: rgba(245,158,11,0.2); border-color: #f59e0b; color: #fde68a; }
+    .cam-btn-danger { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+    .cam-badge-ct { background: rgba(255,255,255,0.14); padding: 1px 6px; border-radius: 999px; font-size: 0.74rem; }
+    .card.cam-date-bar { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; }
+    .card.cam-date-bar select, .card.cam-date-bar input[type="date"] { width: auto; flex: 0 1 auto; background: rgba(15,23,42,0.85); color: var(--text, #e2e8f0); border: 1px solid rgba(148,163,184,0.3); border-radius: 8px; padding: 6px 10px; font-size: 0.86rem; }
+    .card.cam-date-bar .cam-btn { width: auto; flex: 0 0 auto; white-space: nowrap; }
+    .card.cam-date-bar .spacer { flex: 1 1 auto; min-width: 8px; }
+    .cam-stage { position: relative; aspect-ratio: 4 / 3; background: #070d18; border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(148,163,184,0.18); }
+    .cam-stage img, .cam-stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .cam-stage img { cursor: zoom-in; }
+    .cam-stage-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; color: var(--muted, #94a3b8); font-size: 0.94rem; }
+    .cam-stage-badges { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; pointer-events: none; }
+    .cam-tag-badge { padding: 3px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; backdrop-filter: blur(6px); background: rgba(15,23,42,0.78); color: #e2e8f0; border: 1px solid rgba(148,163,184,0.35); text-transform: capitalize; }
+    .cam-tag-live { border-color: #22c55e; color: #86efac; }
+    .cam-tag-pin { border-color: #f59e0b; color: #fde68a; }
+    .cam-controls { display: grid; gap: 10px; margin-top: 12px; }
+    .cam-ctrl-row { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .cam-ctrl-row .cam-btn, .cam-ctrl-row .cam-pill { width: auto; flex: 0 0 auto; white-space: nowrap; }
+    .cam-time-readout { font-size: 1.05rem; font-weight: 700; min-width: 84px; }
+    .cam-sub-readout { font-size: 0.82rem; color: var(--muted, #94a3b8); }
+    .cam-slider { width: 100%; accent-color: #38bdf8; cursor: pointer; height: 26px; }
+    .cam-ticks { display: flex; justify-content: space-between; font-size: 0.74rem; color: var(--muted, #94a3b8); margin-top: -6px; }
+    .cam-pin-note { font-size: 0.82rem; color: #fde68a; }
+    .cam-thumbs-details { margin-top: 12px; border-top: 1px solid rgba(148,163,184,0.16); padding-top: 10px; }
+    .cam-thumbs-details summary { cursor: pointer; font-size: 0.86rem; font-weight: 600; color: #7dd3fc; user-select: none; }
+    .cam-thumbs-grid { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; max-height: 420px; overflow-y: auto; padding-right: 2px; }
+    .cam-thumb-btn { padding: 0; border: 2px solid transparent; border-radius: 7px; overflow: hidden; background: #0b1220; cursor: pointer; position: relative; text-align: left; }
+    .cam-thumb-btn.active { border-color: #38bdf8; }
+    .cam-thumb-btn img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; }
+    .cam-thumb-cap { display: flex; justify-content: space-between; padding: 3px 6px; font-size: 0.71rem; color: #cbd5e1; }
+    .cam-day-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(148,163,184,0.16); }
+    .cam-pin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-top: 10px; }
+    .cam-pin-card { background: rgba(15,23,42,0.55); border: 1px solid rgba(148,163,184,0.2); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+    .cam-pin-card img, .cam-pin-card video { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #070d18; display: block; }
+    .cam-pin-card img { cursor: zoom-in; }
+    .cam-pin-body { padding: 9px 11px; display: grid; gap: 6px; font-size: 0.82rem; }
+    .cam-pin-meta { display: flex; justify-content: space-between; align-items: center; color: var(--muted, #94a3b8); font-size: 0.76rem; }
+    .cam-pin-title { font-weight: 600; color: var(--text, #e2e8f0); word-break: break-word; }
+    .cam-pin-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+    .cam-sec-hdr { margin: 14px 0 4px; font-size: 0.92rem; color: var(--muted, #94a3b8); text-transform: uppercase; letter-spacing: 0.04em; }
+    .cam-dialog { background: #0f172a; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.35); border-radius: 12px; padding: 18px; width: min(420px, calc(100vw - 28px)); }
+    .cam-dialog::backdrop { background: rgba(2,6,23,0.78); }
+    .cam-dialog label { display: grid; gap: 4px; font-size: 0.84rem; margin-top: 10px; }
+    .cam-dialog input, .cam-dialog select { background: #020617; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.32); border-radius: 8px; padding: 8px 10px; font-size: 0.9rem; }
+    .cam-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+    .cam-dialog-err { color: #fca5a5; font-size: 0.82rem; margin-top: 8px; min-height: 1.1em; }
+    .cam-lb { background: #020617; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.3); border-radius: 12px; padding: 10px; max-width: min(1280px, 96vw); max-height: 94vh; }
+    .cam-lb::backdrop { background: rgba(2,6,23,0.88); }
+    .cam-lb img, .cam-lb video { max-width: 92vw; max-height: 80vh; display: block; margin: 0 auto; border-radius: 6px; }
+    .cam-lb-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; font-size: 0.84rem; color: #cbd5e1; }
+    .cam-toast { position: fixed; bottom: 18px; right: 18px; background: #0f172a; color: #f8fafc; border: 1px solid #38bdf8; border-radius: 8px; padding: 9px 14px; font-size: 0.84rem; z-index: 60; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+    .card.cam-hl-card { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+    .cam-hl-head { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+    .cam-hl-head h3 { margin: 0; font-size: 1.02rem; }
+    .cam-hl-sub { font-size: 0.8rem; color: var(--muted, #94a3b8); }
+    .cam-hl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; }
+    .cam-hl-item { background: rgba(15,23,42,0.58); border: 1px solid rgba(148,163,184,0.22); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; transition: border-color 0.15s ease; }
+    .cam-hl-item:hover { border-color: rgba(56,189,248,0.55); }
+    .cam-hl-thumb { position: relative; display: block; width: 100%; padding: 0; border: 0; background: #070d18; cursor: pointer; aspect-ratio: 4 / 3; overflow: hidden; text-align: left; }
+    .cam-hl-thumb img, .cam-hl-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s ease, filter 0.2s ease; }
+    .cam-hl-thumb:hover img, .cam-hl-thumb:hover video { transform: scale(1.03); filter: brightness(1.06); }
+    .cam-hl-play { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 46px; height: 46px; border-radius: 999px; background: rgba(2,6,23,0.72); border: 2px solid rgba(248,250,252,0.88); color: #f8fafc; display: flex; align-items: center; justify-content: center; font-size: 1.05rem; padding-left: 3px; box-shadow: 0 6px 18px rgba(0,0,0,0.45); transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease; pointer-events: none; }
+    .cam-hl-thumb:hover .cam-hl-play { transform: translate(-50%, -50%) scale(1.08); border-color: #38bdf8; background: rgba(2,132,199,0.86); }
+    .cam-hl-chip-tl { position: absolute; top: 8px; left: 8px; pointer-events: none; }
+    .cam-hl-chip-br { position: absolute; right: 8px; bottom: 8px; padding: 2px 7px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgba(2,6,23,0.78); color: #f8fafc; border: 1px solid rgba(148,163,184,0.3); pointer-events: none; }
+    .cam-hl-body { padding: 9px 11px; display: flex; flex-direction: column; gap: 5px; flex: 1 1 auto; }
+    .cam-hl-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.74rem; color: var(--muted, #94a3b8); }
+    .cam-hl-title { font-size: 0.9rem; font-weight: 700; color: var(--text, #e2e8f0); background: none; border: 0; padding: 0; text-align: left; cursor: pointer; line-height: 1.25; }
+    .cam-hl-title:hover { color: #7dd3fc; }
+    .cam-hl-blurb { font-size: 0.78rem; line-height: 1.35; color: #cbd5e1; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .cam-hl-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; padding-top: 6px; }
+    .cam-hl-actions .cam-btn { padding: 4px 8px; font-size: 0.75rem; }
+    dialog.cam-hl-modal, dialog.cam-dialog, dialog.cam-lb { position: fixed; inset: 0; margin: auto; height: fit-content; }
+    .cam-hl-modal { padding: 0; background: #0b1220; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.35); border-radius: 12px; width: min(980px, 94vw); max-height: 92vh; overflow: hidden; box-shadow: 0 20px 50px rgba(0,0,0,0.65); }
+    .cam-hl-modal::backdrop { background: rgba(2,6,23,0.86); backdrop-filter: blur(4px); }
+    .cam-hl-modal-inner { display: flex; flex-direction: column; max-height: 92vh; overflow-y: auto; }
+    .cam-hl-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid rgba(148,163,184,0.18); }
+    .cam-hl-modal-title-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .cam-hl-modal-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .cam-hl-modal-title-row h3 { margin: 0; font-size: 1.05rem; color: #f8fafc; }
+    .cam-hl-modal-meta { font-size: 0.8rem; color: var(--muted, #94a3b8); }
+    .cam-hl-modal-close { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.3); background: rgba(148,163,184,0.12); color: #f8fafc; font-size: 1.05rem; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    .cam-hl-modal-close:hover { border-color: #38bdf8; background: rgba(56,189,248,0.22); }
+    .cam-hl-modal-video { width: 100%; max-height: 68vh; background: #020617; display: block; object-fit: contain; }
+    .cam-hl-modal-foot { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid rgba(148,163,184,0.18); }
+    .cam-hl-modal-blurb { margin: 0; font-size: 0.88rem; line-height: 1.45; color: #cbd5e1; }
+    .cam-hl-modal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    @media (max-width: 780px) {
+      .cam-hl-grid { grid-template-columns: 1fr; }
+    }
+    .cam-tag-storm { border-color: #f87171; color: #fecaca; }
+    .cam-tag-sunrise { border-color: #fbbf24; color: #fef08a; }
+    .cam-tag-sunset { border-color: #fb923c; color: #fed7aa; }
+    .cam-tag-fog { border-color: #94a3b8; color: #e2e8f0; }
+    [hidden] { display: none !important; }
+    @media (max-width: 640px) {
+      .cam-wrap { padding: 10px 10px 28px; }
+      .cam-head-actions { margin-left: 0; justify-content: flex-start; width: 100%; }
+      .cam-date-bar .spacer { display: none; }
+      .cam-thumbs-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+    }
+  </style>
+</head>
+<body data-page="cam">
+  <header class="topbar">
+    <a class="brand brand-link" href="/" data-preserve-preview="1">
+      <h1>Weather Wall</h1>
+      <span class="subtitle">weather.djrogers.net.au</span>
+    </a>
+    <div class="sun-pill" id="sun-pill" title="Ferny Grove solar &amp; lunar status">
+      <span class="sun-item sun-rise">
+        <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3v5m0-5-2.5 2.5M12 3l2.5 2.5M4.5 18h15M7 18a5 5 0 0 1 10 0M5.6 11.6l1.4 1.4M18.4 11.6l-1.4 1.4" />
+        </svg>
+        <span class="sun-label">Sunrise</span>
+        <strong id="sunrise-time">--</strong>
+      </span>
+
+      <span class="sun-divider" aria-hidden="true"></span>
+
+      <span class="sun-item sun-set">
+        <svg class="sun-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 8V3m0 5-2.5-2.5M12 8l2.5-2.5M4.5 18h15M7 18a5 5 0 0 1 10 0M5.6 11.6l1.4 1.4M18.4 11.6l-1.4 1.4" />
+        </svg>
+        <span class="sun-label">Sunset</span>
+        <strong id="sunset-time">--</strong>
+      </span>
+
+      <span class="sun-divider" aria-hidden="true"></span>
+
+      <span class="sun-item sun-countdown" id="sun-countdown-wrap">
+        <span class="sun-label" id="sun-countdown-label">Daylight left</span>
+        <strong id="sun-countdown-value">--</strong>
+      </span>
+
+      <span class="sun-divider" aria-hidden="true"></span>
+
+      <span class="sun-item moon-item" id="moon-item" title="Moon phase">
+        <span class="moon-icon-wrap" id="moon-icon" aria-hidden="true"></span>
+        <span class="moon-meta" id="moon-label">--</span>
+      </span>
+    </div>
+    <div class="status-pill" id="status-pill">
+      <span class="dot"></span>
+      <span id="status-text">Connecting...</span>
+      <span class="divider">•</span>
+      <span id="last-updated">--</span>
+    </div>
+  </header>
+
+  <nav class="site-nav" aria-label="WeatherWall sections">
+    <div class="site-nav-inner">
+      <a class="site-nav-link" href="/" data-preserve-preview="1">Live Overview</a>
+      <a class="site-nav-link" href="/forecast" data-preserve-preview="1">Forecast &amp; Trends</a>
+      <a class="site-nav-link" href="/storms" data-preserve-preview="1">Radar &amp; Hazards <span class="nav-alert-dot" id="nav-storms-dot" hidden aria-hidden="true"></span></a>
+      <a class="site-nav-link" href="/climate" data-preserve-preview="1">Rainfall &amp; Records</a>
+      <a class="site-nav-link" href="/weather-log" data-preserve-preview="1">Weather Log</a>
+      <a class="site-nav-link active" href="/cam" aria-current="page" data-preserve-preview="1">Sky Cam Archive</a>
+      <a class="site-nav-link" href="/station" data-preserve-preview="1">Station Information</a>
+    </div>
+  </nav>
+
+  <section class="warnings-banner" id="warnings-banner" aria-live="polite" hidden></section>
+
+  <main class="cam-wrap">
+    <section class="card cam-head-card">
+      <div class="cam-title-grp">
+        <div class="cam-title-row">
+          <h2>WittCam Sky Archive</h2>
+          <span class="cam-admin-pill" id="cam-admin-pill" hidden>Admin &middot; Pin Enabled</span>
+        </div>
+        <div class="cam-stats" id="cam-stats-bar">Loading archive summary...</div>
+      </div>
+      <div class="cam-head-actions">
+        <div class="cam-tabs" role="tablist" aria-label="Archive view">
+          <button type="button" class="cam-tab active" role="tab" aria-selected="true" data-tab="stills">Stills Scrubber</button>
+          <button type="button" class="cam-tab" role="tab" aria-selected="false" data-tab="timelapses">Daily Timelapses</button>
+          <button type="button" class="cam-tab" role="tab" aria-selected="false" data-tab="pinned">Pinned <span class="cam-badge-ct" id="cam-pin-badge">0</span></button>
+        </div>
+        <button type="button" class="cam-btn" id="cam-refresh-btn" title="Refresh archive">&#8635; Refresh</button>
+      </div>
+    </section>
+
+    <section class="card cam-hl-card" id="cam-highlights-section" hidden>
+      <div class="cam-hl-head">
+        <div>
+          <h3>Suggested Clips</h3>
+          <div class="cam-hl-sub" id="cam-hl-sub">Auto-detected from WeeWX telemetry &amp; sky frames</div>
+        </div>
+        <button type="button" class="cam-btn" id="cam-hl-scan-btn" hidden>Scan Now</button>
+      </div>
+      <div class="cam-hl-grid" id="cam-hl-grid"></div>
+      <div class="cam-sub-readout" id="cam-hl-empty" hidden>No suggested clips detected yet.</div>
+    </section>
+
+    <section class="card cam-date-bar" id="cam-date-bar">
+      <button type="button" class="cam-btn" id="cam-prev-day" title="Older day">&larr; Prev</button>
+      <select id="cam-day-select" aria-label="Select archived date"></select>
+      <input type="date" id="cam-date-input" aria-label="Jump to date" />
+      <button type="button" class="cam-btn" id="cam-next-day" title="Newer day">Next &rarr;</button>
+      <span class="spacer"></span>
+      <button type="button" class="cam-btn" id="cam-latest-btn">Latest</button>
+    </section>
+
+    <section class="card" id="panel-stills" role="tabpanel">
+      <div class="cam-stage">
+        <img id="still-img" alt="Archived WittCam sky shot" hidden />
+        <div class="cam-stage-empty" id="still-empty">Loading still frames...</div>
+        <div class="cam-stage-badges">
+          <span class="cam-tag-badge cam-tag-live" id="still-src-badge" hidden>Live</span>
+          <span class="cam-tag-badge cam-tag-pin" id="still-pin-badge" hidden>Pinned</span>
+        </div>
+      </div>
+
+      <div class="cam-controls">
+        <div class="cam-ctrl-row">
+          <button type="button" class="cam-btn" id="still-step-back" title="Previous frame (Left Arrow)">&minus;5m</button>
+          <button type="button" class="cam-btn cam-btn-primary" id="still-play-btn" title="Play / Pause (Space)">&#9654; Play</button>
+          <button type="button" class="cam-btn" id="still-step-fwd" title="Next frame (Right Arrow)">+5m</button>
+          <button type="button" class="cam-pill" data-fps="1">1 fps</button>
+          <button type="button" class="cam-pill active" data-fps="3">3 fps</button>
+          <button type="button" class="cam-pill" data-fps="6">6 fps</button>
+          <span class="cam-time-readout" id="still-time-label">--:--</span>
+          <span class="cam-sub-readout" id="still-index-label">0 / 0</span>
+        </div>
+
+        <input type="range" class="cam-slider" id="still-slider" min="0" max="0" value="0" aria-label="Scrub 5-minute still frames" />
+        <div class="cam-ticks" id="still-ticks"></div>
+
+        <div class="cam-ctrl-row">
+          <a class="cam-btn" id="still-download-btn" href="#" download hidden>Download JPG</a>
+          <button type="button" class="cam-btn cam-btn-pin" id="still-pin-btn" hidden>&#9734; Pin Frame</button>
+          <span class="cam-pin-note" id="still-pin-note" hidden></span>
+        </div>
+      </div>
+
+      <details class="cam-thumbs-details" id="still-thumbs-details">
+        <summary id="still-thumbs-summary">Contact sheet thumbnails</summary>
+        <div class="cam-thumbs-grid" id="still-thumbs-grid"></div>
+      </details>
+    </section>
+
+    <section class="card" id="panel-timelapses" role="tabpanel" hidden>
+      <div class="cam-stage">
+        <video id="tl-video" controls playsinline preload="metadata" hidden></video>
+        <div class="cam-stage-empty" id="tl-empty">No timelapse video available for this date.</div>
+        <div class="cam-stage-badges">
+          <span class="cam-tag-badge cam-tag-pin" id="tl-pin-badge" hidden>Pinned</span>
+        </div>
+      </div>
+
+      <div class="cam-controls">
+        <div class="cam-ctrl-row">
+          <span class="cam-time-readout" id="tl-date-label">--</span>
+          <span class="cam-sub-readout" id="tl-meta-label"></span>
+          <button type="button" class="cam-pill tl-rate-btn" data-rate="0.5">0.5&times;</button>
+          <button type="button" class="cam-pill tl-rate-btn active" data-rate="1">1&times;</button>
+          <button type="button" class="cam-pill tl-rate-btn" data-rate="1.5">1.5&times;</button>
+          <button type="button" class="cam-pill tl-rate-btn" data-rate="2">2&times;</button>
+          <a class="cam-btn" id="tl-download-btn" href="#" download hidden>Download MP4</a>
+          <button type="button" class="cam-btn cam-btn-pin" id="tl-pin-btn" hidden>&#9734; Pin Timelapse</button>
+          <span class="cam-pin-note" id="tl-pin-note" hidden></span>
+        </div>
+      </div>
+
+      <div class="cam-day-chips" id="tl-days-list"></div>
+    </section>
+
+    <section class="card" id="panel-pinned" role="tabpanel" hidden>
+      <div class="cam-ctrl-row">
+        <button type="button" class="cam-pill pin-kind-btn active" data-kind="all">All</button>
+        <button type="button" class="cam-pill pin-kind-btn" data-kind="video">Timelapses</button>
+        <button type="button" class="cam-pill pin-kind-btn" data-kind="still">Stills</button>
+        <span id="pin-tag-filters" class="cam-ctrl-row"></span>
+      </div>
+      <div class="cam-sub-readout" id="pinned-empty" style="padding:18px 2px;" hidden>No pinned storms or sunrises yet.</div>
+      <div id="pinned-videos-section" hidden>
+        <h3 class="cam-sec-hdr">Pinned Timelapses</h3>
+        <div class="cam-pin-grid" id="pinned-videos-grid"></div>
+      </div>
+      <div id="pinned-stills-section" hidden>
+        <h3 class="cam-sec-hdr">Pinned Still Frames</h3>
+        <div class="cam-pin-grid" id="pinned-stills-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="cam-dialog" id="pin-modal">
+    <form id="pin-modal-form" method="dialog">
+      <h3 id="pin-modal-title" style="margin:0;">Pin Favourite</h3>
+      <div class="cam-sub-readout" id="pin-modal-sub" style="margin-top:3px;"></div>
+      <label>
+        <span>Label (optional, max 100 chars)</span>
+        <input type="text" id="pin-label-input" maxlength="100" placeholder="e.g. Shelf cloud rolling in from SW" />
+      </label>
+      <label>
+        <span>Category Tag</span>
+        <select id="pin-tag-select">
+          <option value="">None</option>
+          <option value="storm">Storm</option>
+          <option value="sunrise">Sunrise</option>
+          <option value="sunset">Sunset</option>
+          <option value="lightning">Lightning</option>
+          <option value="rainbow">Rainbow</option>
+          <option value="fog">Fog</option>
+          <option value="cloud">Cloud</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      <div class="cam-dialog-err" id="pin-modal-err"></div>
+      <div class="cam-dialog-actions">
+        <button type="button" class="cam-btn cam-btn-danger" id="pin-unpin-btn" hidden>Unpin</button>
+        <button type="button" class="cam-btn" id="pin-cancel-btn">Cancel</button>
+        <button type="submit" class="cam-btn cam-btn-primary" id="pin-save-btn">Save Pin</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="cam-lb" id="cam-lightbox">
+    <img id="lb-img" alt="Full-size WittCam frame" hidden />
+    <video id="lb-video" controls playsinline hidden></video>
+    <div class="cam-lb-bar">
+      <span id="lb-caption"></span>
+      <button type="button" class="cam-btn" id="lb-close">Close</button>
+    </div>
+  </dialog>
+
+  <div class="cam-toast" id="cam-toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog class="cam-hl-modal" id="cam-hl-modal" aria-labelledby="cam-hl-modal-title">
+    <div class="cam-hl-modal-inner">
+      <div class="cam-hl-modal-head">
+        <div class="cam-hl-modal-title-wrap">
+          <div class="cam-hl-modal-title-row">
+            <span class="cam-tag-badge" id="cam-hl-modal-tag"></span>
+            <h3 id="cam-hl-modal-title">Suggested Clip</h3>
+          </div>
+          <div class="cam-hl-modal-meta" id="cam-hl-modal-meta"></div>
+        </div>
+        <button type="button" class="cam-hl-modal-close" id="cam-hl-modal-close" aria-label="Close video">&times;</button>
+      </div>
+      <video class="cam-hl-modal-video" id="cam-hl-modal-video" controls playsinline muted></video>
+      <div class="cam-hl-modal-foot">
+        <p class="cam-hl-modal-blurb" id="cam-hl-modal-blurb"></p>
+        <div class="cam-hl-modal-actions" id="cam-hl-modal-actions"></div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

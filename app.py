@@ -1879,6 +1879,237 @@ def get_timelapse():
         headers={"Cache-Control": "public, max-age=3600"},
     )
 
+import cam_archive as _cam_archive
+
+_CAM_ARCHIVE_PAGE = Path("/home/dave/WeatherWall/static/cam.html")
+_CAM_NO_STORE = {"Cache-Control": "no-store, private"}
+
+
+def _cam_archive_cfg() -> dict:
+    cfg = {}
+    if CAM_IMAGE_DIR:
+        cfg["live_dir"] = CAM_IMAGE_DIR
+    if TIMELAPSE_VIDEO_PATH:
+        cfg["latest_video_path"] = TIMELAPSE_VIDEO_PATH
+    return cfg
+
+
+def _cam_can_pin(request: Request) -> bool:
+    if not request.cookies.get(home_auth.HOME_SESSION_COOKIE_NAME):
+        return False
+    try:
+        return bool(home_auth.is_admin_user(require_home_auth(request)))
+    except Exception:
+        return False
+
+
+@app.get("/cam", include_in_schema=False)
+def get_cam_archive_page():
+    if not _CAM_ARCHIVE_PAGE.is_file():
+        raise HTTPException(status_code=404, detail="cam.html not yet installed")
+    return FileResponse(
+        _CAM_ARCHIVE_PAGE,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/api/cam/archive/days")
+def get_cam_archive_days(request: Request):
+    data = _cam_archive.list_archive_days(**_cam_archive_cfg())
+    data["ok"] = True
+    data["can_pin"] = _cam_can_pin(request)
+    return JSONResponse(data, headers=_CAM_NO_STORE)
+
+
+@app.get("/api/cam/archive/days/{day}")
+def get_cam_archive_day(day: str, request: Request):
+    data = _cam_archive.list_day_frames(day, **_cam_archive_cfg())
+    if data is None:
+        raise HTTPException(status_code=400, detail="Invalid date (expected YYYY-MM-DD)")
+    data["ok"] = True
+    data["can_pin"] = _cam_can_pin(request)
+    return JSONResponse(data, headers=_CAM_NO_STORE)
+
+
+@app.api_route("/api/cam/archive/stills/{day}/{filename}", methods=["GET", "HEAD"])
+def get_cam_archive_still(day: str, filename: str, thumb: int = Query(default=0)):
+    path, source = _cam_archive.resolve_still_path(day, filename, **_cam_archive_cfg())
+    if path is None:
+        raise HTTPException(status_code=404, detail="Still frame not found")
+    cc = "public, max-age=86400, immutable" if source == "archive" else "public, max-age=300"
+    if thumb:
+        try:
+            jpg, state = _cam_archive.get_or_build_thumbnail(path)
+            return Response(content=jpg, media_type="image/jpeg", headers={"Cache-Control": cc, "X-Thumb-Cache": state})
+        except OSError:
+            pass
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": cc})
+
+
+@app.api_route("/api/cam/archive/timelapses/{day}.mp4", methods=["GET", "HEAD"])
+def get_cam_archive_timelapse(day: str):
+    path = _cam_archive.resolve_timelapse_path(day, **_cam_archive_cfg())
+    if path is None:
+        raise HTTPException(status_code=404, detail="Timelapse video not found")
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/api/cam/archive/pinned")
+def get_cam_archive_pinned(request: Request):
+    data = _cam_archive.list_pins(**_cam_archive_cfg())
+    data["ok"] = True
+    data["can_pin"] = _cam_can_pin(request)
+    return JSONResponse(data, headers=_CAM_NO_STORE)
+
+
+@app.api_route("/api/cam/archive/pinned/{kind}/{pin_id}", methods=["GET", "HEAD"])
+def get_cam_archive_pinned_media(kind: str, pin_id: str, thumb: int = Query(default=0)):
+    path = _cam_archive.resolve_pinned_path(kind, pin_id, **_cam_archive_cfg())
+    if path is None:
+        raise HTTPException(status_code=404, detail="Pinned item not found")
+    cc = "public, max-age=86400"
+    if kind == "still" and thumb:
+        try:
+            jpg, state = _cam_archive.get_or_build_thumbnail(path)
+            return Response(content=jpg, media_type="image/jpeg", headers={"Cache-Control": cc, "X-Thumb-Cache": state})
+        except OSError:
+            pass
+    media_type = "image/jpeg" if kind == "still" else "video/mp4"
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": cc})
+
+
+@app.post("/api/cam/archive/pin", include_in_schema=False)
+async def post_cam_archive_pin(request: Request, admin_user: str = Depends(require_home_admin)):
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    kind = str(body.get("kind") or "").strip().lower()
+    day = str(body.get("date") or "").strip()
+    label = body.get("label") or ""
+    tag = body.get("tag") or ""
+    try:
+        if kind == "still":
+            filename = str(body.get("filename") or "").strip()
+            item = _cam_archive.pin_still(day, filename, label=label, tag=tag, pinned_by=admin_user, **_cam_archive_cfg())
+        elif kind == "video":
+            item = _cam_archive.pin_timelapse(day, label=label, tag=tag, pinned_by=admin_user, **_cam_archive_cfg())
+        else:
+            raise ValueError("kind must be 'still' or 'video'")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse({"ok": True, "pin": item}, status_code=201, headers=_CAM_NO_STORE)
+
+
+@app.patch("/api/cam/archive/pin/{kind}/{pin_id}", include_in_schema=False)
+async def patch_cam_archive_pin(kind: str, pin_id: str, request: Request, admin_user: str = Depends(require_home_admin)):
+    if kind not in ("still", "video"):
+        raise HTTPException(status_code=400, detail="Invalid pin kind")
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    try:
+        item = _cam_archive.update_pin_meta(
+            kind, pin_id, label=body.get("label") or "", tag=body.get("tag") or "",
+            updated_by=admin_user, **_cam_archive_cfg(),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse({"ok": True, "pin": item}, headers=_CAM_NO_STORE)
+
+
+@app.delete("/api/cam/archive/pin/{kind}/{pin_id}", include_in_schema=False)
+def delete_cam_archive_pin(kind: str, pin_id: str, _admin: str = Depends(require_home_admin)):
+    if kind not in ("still", "video"):
+        raise HTTPException(status_code=400, detail="Invalid pin kind")
+    if not _cam_archive.unpin_item(kind, pin_id, **_cam_archive_cfg()):
+        raise HTTPException(status_code=404, detail="Pinned item not found")
+    return JSONResponse({"ok": True, "deleted_id": pin_id, "kind": kind}, headers=_CAM_NO_STORE)
+
+
+import cam_highlights as _cam_highlights
+
+
+@app.get("/api/cam/archive/highlights")
+def get_cam_archive_highlights(request: Request, limit: int = Query(default=3, ge=1, le=12)):
+    data = _cam_highlights.list_highlights(limit=limit, **_cam_archive_cfg())
+    data["ok"] = True
+    data["can_pin"] = _cam_can_pin(request)
+    return JSONResponse(data, headers=_CAM_NO_STORE)
+
+
+@app.api_route("/api/cam/archive/highlights/{clip_id}.mp4", methods=["GET", "HEAD"])
+def get_cam_archive_highlight_video(clip_id: str):
+    path = _cam_highlights.resolve_highlight_media(clip_id, "video")
+    if path is None:
+        raise HTTPException(status_code=404, detail="Highlight clip not found")
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.api_route("/api/cam/archive/highlights/{clip_id}.jpg", methods=["GET", "HEAD"])
+def get_cam_archive_highlight_poster(clip_id: str, thumb: int = Query(default=0)):
+    path = _cam_highlights.resolve_highlight_media(clip_id, "poster")
+    if path is None:
+        raise HTTPException(status_code=404, detail="Highlight poster not found")
+    cc = "public, max-age=3600"
+    if thumb:
+        try:
+            jpg, state = _cam_archive.get_or_build_thumbnail(path)
+            return Response(content=jpg, media_type="image/jpeg", headers={"Cache-Control": cc, "X-Thumb-Cache": state})
+        except OSError:
+            pass
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": cc})
+
+
+@app.post("/api/cam/archive/highlights/{clip_id}/pin", include_in_schema=False)
+async def post_cam_archive_highlight_pin(
+    clip_id: str, request: Request, admin_user: str = Depends(require_home_admin)
+):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        item = _cam_highlights.pin_highlight(
+            clip_id,
+            label=body.get("label") or "",
+            tag=body.get("tag") or "",
+            pinned_by=admin_user,
+            **_cam_archive_cfg(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse({"ok": True, "pin": item}, status_code=201, headers=_CAM_NO_STORE)
+
+
+@app.delete("/api/cam/archive/highlights/{clip_id}", include_in_schema=False)
+def delete_cam_archive_highlight(clip_id: str, _admin: str = Depends(require_home_admin)):
+    if not _cam_highlights.dismiss_highlight(clip_id):
+        raise HTTPException(status_code=404, detail="Highlight clip not found")
+    return JSONResponse({"ok": True, "dismissed_id": clip_id}, headers=_CAM_NO_STORE)
+
+
+@app.post("/api/cam/archive/highlights/scan", include_in_schema=False)
+async def post_cam_archive_highlights_scan(
+    days: int = Query(default=2, ge=1, le=7), _admin: str = Depends(require_home_admin)
+):
+    import asyncio
+    res = await asyncio.to_thread(_cam_highlights.scan_and_build, days=days, **_cam_archive_cfg())
+    return JSONResponse({"ok": True, "scan": res}, headers=_CAM_NO_STORE)
+
 async def _fetch_one_capital(client: httpx.AsyncClient, city: dict):
     url = "https://api.weatherapi.com/v1/forecast.json"
     params = {
@@ -5093,6 +5324,7 @@ SITEMAP_PUBLIC_PAGES = (
     ("/climate", None),
     ("/weather-log", None),
     ("/station", _Path("/home/dave/WeatherWall/static/station.html")),
+    ("/cam", _Path("/home/dave/WeatherWall/static/cam.html")),
 )
 
 

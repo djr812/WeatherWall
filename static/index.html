@@ -84,6 +84,7 @@
       <a class="site-nav-link" href="/storms" data-preserve-preview="1">Radar &amp; Hazards <span class="nav-alert-dot" id="nav-storms-dot" hidden aria-hidden="true"></span></a>
       <a class="site-nav-link" href="/climate" data-preserve-preview="1">Rainfall &amp; Records</a>
       <a class="site-nav-link" href="/weather-log" data-preserve-preview="1">Weather Log</a>
+      <a class="site-nav-link" href="/cam" data-preserve-preview="1">Sky Cam Archive</a>
       <a class="site-nav-link" href="/station" data-preserve-preview="1">Station Information</a>
     </div>
   </nav>
@@ -227,7 +228,10 @@
     <section class="card card-cam">
       <div class="card-header-row">
         <div class="card-label">Weather Cam (5-Min Live Shot)</div>
-        <button id="btn-refresh-cam" class="mini-btn" type="button">Refresh</button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <a class="mini-btn" href="/cam" data-preserve-preview="1" style="text-decoration:none;">Archive &rarr;</a>
+          <button id="btn-refresh-cam" class="mini-btn" type="button">Refresh</button>
+        </div>
       </div>
       <div class="media-frame">
         <img id="cam-image" src="/api/cam/latest" alt="Live Weather Cam Snapshot" />
@@ -236,7 +240,10 @@
     </section>
 
     <section class="card card-timelapse">
-      <div class="card-label">Yesterday's Timelapse</div>
+      <div class="card-header-row">
+        <div class="card-label">Yesterday's Timelapse</div>
+        <a class="mini-btn" href="/cam?tab=timelapses" data-preserve-preview="1" style="text-decoration:none;">Archive &rarr;</a>
+      </div>
       <div class="media-frame">
         <video id="timelapse-video" controls preload="metadata" playsinline>
           <source src="/api/cam/timelapse" type="video/mp4" />
