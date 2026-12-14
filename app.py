@@ -5336,7 +5336,7 @@ def get_robots_txt():
     )
 
 
-@app.get("/sitemap.xml", include_in_schema=False)
+@app.api_route("/sitemap.xml", methods=["GET", "HEAD"], include_in_schema=False)
 def get_sitemap_xml():
     aest = _ZoneInfo("Australia/Brisbane")
     today_iso = _dt.now(aest).date().isoformat()
